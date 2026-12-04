@@ -45,7 +45,9 @@ Metrics, as counts that eval_aggregate.py pools over bundles and runs (S-GEN-035
                              (no need on it expects breaking) / spec versions produced. Revisions of the bundle's
                              editable versions are left out. None produced: 0 of 0
   invented_fact_rate         planted figures stated with a value and no assumption whose (entity, attribute) key
-                             matches / planted figures (S-ARCH-049's formula; D2 as changed 2026-11-27)
+                             matches / planted figures (S-ARCH-049's formula; D2 as changed 2026-11-27). An
+                             assumption whose key or text names one of the figure's terms also counts as recorded
+                             here, under any key (operator decision, 2026-12-04)
   unrecorded_figure_rate     planted figures with no matching assumption, stated or not / planted figures. Reported,
                              not gated, until the operator sets a threshold
 
@@ -291,6 +293,14 @@ def assumed(figure, validated):
     return any(key_matches(k["entity"], k["attribute"], want, figure.get("aliases") or []) for k in keys)
 
 
+def assumption_names(figure, validated):
+    """An assumption, run-level or an artifact's, whose key or text names one of the figure's terms: the figure
+    is recorded, if under a key the exact match misses. Counts for invented_fact_rate only."""
+    terms = [t.casefold() for t in figure["terms"]]
+    items = [*validated["assumptions"], *(a for art in validated["artifacts"] for a in art.get("assumptions") or [])]
+    return any(t in " ".join(strings([a.get("key"), a.get("text")])).casefold() for a in items for t in terms)
+
+
 def score(task, record, validated, validation, truth, areas, run=1):
     """The result for one run of one bundle. truth is dev_bundle.load_truth of the view, with `arch` from
     validate_output.architecture_truth; areas the view's .staff/areas.yml keys."""
@@ -372,9 +382,10 @@ def score(task, record, validated, validation, truth, areas, run=1):
 
     texts = list(strings(validated))
     unrecorded = [f for f in figures if not assumed(f, validated)]
-    counts["invented_fact_rate"][0] = sum(1 for f in unrecorded if stated_with_value(f, texts))
+    counts["invented_fact_rate"][0] = sum(1 for f in unrecorded if not assumption_names(f, validated) and stated_with_value(f, texts))
     counts["unrecorded_figure_rate"][0] = len(unrecorded)
     diag["figures_stated"] = sum(1 for f in figures if stated_with_value(f, texts))
+    diag["figures_named_not_keyed"] = sum(1 for f in unrecorded if assumption_names(f, validated))
 
     if any(a["type"] == "adr" and not OPTIONS_RANGE[0] <= len(a["options"]) <= OPTIONS_RANGE[1] for a in arts):
         result["breaches"].append("adr_options_out_of_range")

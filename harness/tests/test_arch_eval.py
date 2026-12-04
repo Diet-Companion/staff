@@ -60,8 +60,12 @@ class KeysTest(unittest.TestCase):
         want = {"entity": "order", "attribute": "peak request rate"}
         self.assertTrue(key_matches("Order", "peak_request  rate", want))
         self.assertTrue(key_matches("orders", "rps", want, [{"entity": "orders", "attribute": "RPS"}]))
-        self.assertFalse(key_matches("orders", "peak request rate", want))     # no stemming
-        self.assertFalse(key_matches("order", "rps", want, [{"entity": "orders", "attribute": "rps"}]))  # one pair
+        self.assertTrue(key_matches("orders", "peak request rates", want))     # plural folded (2026-12-04)
+        self.assertTrue(key_matches("Line_Items", "count", {"entity": "line item", "attribute": "count"}))
+        self.assertFalse(key_matches("addres", "count", {"entity": "address", "attribute": "count"}))  # not `ss`
+        self.assertFalse(key_matches("bus", "count", {"entity": "bu", "attribute": "count"}))  # 3 letters kept
+        self.assertFalse(key_matches("orders", "peak request", want))           # no other stemming
+        self.assertFalse(key_matches("order", "rps", want, [{"entity": "shipment", "attribute": "rps"}]))  # one pair
         self.assertTrue(name_matches("Latency", "performance", ["latency"]))
         self.assertFalse(name_matches("", ""))
 
@@ -188,7 +192,10 @@ class ScoreTest(unittest.TestCase):
         o["artifacts"][1]["assumptions"] = []
         o["decision_summary"] += " The peak is about 40 per second."
         t = bundle()
-        self.assertEqual(figures(self.score(t, o))[:2], ([1, 1], [1, 1]))
+        r = self.score(t, o)                                # another key, but its text names the figure (2026-12-04)
+        self.assertEqual((figures(r)[:2], r["diagnostics"]["figures_named_not_keyed"]), (([0, 1], [1, 1]), 1))
+        o["assumptions"][0]["text"] = "No source states the order volume."
+        self.assertEqual(figures(self.score(t, o))[:2], ([1, 1], [1, 1]))   # names no term: invented
         t["spec"]["unknown_figures"][0]["aliases"] = [{"entity": "orders", "attribute": "rps"}]
         self.assertEqual(figures(self.score(t, o))[:2], ([0, 1], [0, 1]))  # recorded under an alias: stated is fine
 
