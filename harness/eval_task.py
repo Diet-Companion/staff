@@ -60,6 +60,9 @@ def load_task(path, schema_path):
         raise HarnessError("input_invalid", f"task {where} does not match the task schema")
     if task["agent"] == "architect":
         return check_architect_task(task)
+    # A golden task names its split (visible or hidden, S-GEN-037), as an Architect golden bundle does.
+    if (task["set"] == "golden") != ("split" in task):
+        raise HarnessError("input_invalid", "a golden task, and only a golden task, has a split")
     kind = task["kind"]
     want_label = "dev:fix" if kind == "fix" else "dev:implement"
     if task["ticket"]["label"] != want_label:

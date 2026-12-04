@@ -85,7 +85,7 @@ class BundleTest(unittest.TestCase):
         with self.assertRaises(HarnessError):
             self.check(arch_task("seeded", sha, set="golden", split="holdout"))   # schema: visible or hidden only
         with self.assertRaises(HarnessError):
-            self.check(task("feature", sha, set="golden"), DEV_SCHEMA)            # the Developer has no golden set
+            self.check(task("feature", sha, set="golden"), DEV_SCHEMA)            # a Developer golden task needs one too
 
     def test_schema_and_path_rules(self):
         sha = "0" * 40
@@ -119,10 +119,10 @@ class BundleTest(unittest.TestCase):
             dev = json.load(fh)
         self.assertEqual(arch["$defs"]["files"], dev["$defs"]["files"])
         self.assertEqual(strip_descriptions(arch["$defs"]["seeding"]), strip_descriptions(dev["properties"]["seeding"]))
-        for key in ("id", "base_sha"):
+        for key in ("id", "base_sha", "set"):
             self.assertEqual(arch["properties"][key], dev["properties"][key])
-        # The Architect's golden set has its own name (its bundles carry a split); the other names are shared.
-        self.assertEqual(arch["properties"]["set"]["enum"], dev["properties"]["set"]["enum"] + ["golden"])
+        # Both golden sets name each task's split the same way (S-GEN-037).
+        self.assertEqual(arch["properties"]["split"]["enum"], dev["properties"]["split"]["enum"])
 
     def test_materialize(self):
         product, sha = product_repo({"impl.txt": "base\n"})

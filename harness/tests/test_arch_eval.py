@@ -590,7 +590,7 @@ class GoldenAggregateTest(unittest.TestCase):
             self.assertEqual(json.load(fh)["regression"]["verdict"], "no detectable difference")
         res = run_cli("eval_aggregate.py", "--results", results, "--set-id", "s", "--staff-sha", "0" * 40, "--model", "m",
                       "--expected", "20", "--out", os.path.join(d, "x.json"), "--baseline", first)
-        self.assertIn("input_invalid", res.stderr)                      # the Developer path takes no --baseline
+        self.assertIn("input_invalid", res.stderr)                      # Architect results on the Developer path
         third = os.path.join(d, "third.json")
         res = run_cli(*base, "--out", third, "--fingerprint", "a" * 64, "--reused-from", "123", "--reused-cells", "7")
         self.assertEqual(res.returncode, 0, res.stderr)

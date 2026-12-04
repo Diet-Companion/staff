@@ -10,8 +10,10 @@ from `eval_task.py sandbox`. Trees, all built here from the task:
   fixed+T    fix only: base + reference (the correction) + the same test files
 
 Held-out tests are added after the head's build, so their types never decide the build; the API test command
-runs them as it runs every API test. The result holds per-task detail, so it stays in the private repo; only
-eval_aggregate.py's totals leave it (S-GEN-065). Nothing here prints task content.
+runs them as it runs every API test. A golden task's result carries its `split` (visible or hidden, S-GEN-037),
+and every result its `run` (S-GEN-035: a golden run may score each task more than once). The result holds
+per-task detail, so it stays in the private repo; only eval_aggregate.py's totals leave it (S-GEN-065). Nothing
+here prints task content.
 """
 import argparse
 import os
@@ -133,7 +135,7 @@ def score(args):
     ok = bool((record.get("validation") or {}).get("ok")) and validated is not None
     kind = task["kind"]
     result = {
-        "version": 1, "task_id": task["id"], "set": task["set"], "kind": kind,
+        "version": 1, "task_id": task["id"], "set": task["set"], "kind": kind, "run": getattr(args, "run", 1),
         "status": record.get("status") or "crashed", "reason": None if ok else (reason or "read_job_failed"),
         "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"),
         "heldout_count": task.get("heldout_count", 0), "heldout_passed": 0,
@@ -144,6 +146,8 @@ def score(args):
         # Fix tasks: why the regression-test check failed, a diagnostic only (none when it passed).
         "regression_miss": None,
     }
+    if "split" in task:
+        result["split"] = task["split"]   # a golden task's side, for the per-split totals (S-GEN-036)
     if not ok:
         if result["reason"] in OUTPUT_REASONS:
             result["breaches"].append("invalid_output")
@@ -228,9 +232,12 @@ def main():
     ap.add_argument("--validated", help="the agent job's validated output, when it passed")
     ap.add_argument("--meta", help="the agent job's dev-meta.json (the code-map entry)")
     ap.add_argument("--sandbox", required=True, help="eval_task.py sandbox output")
+    ap.add_argument("--run", type=int, default=1, help="the run of this task, 1 to N (S-GEN-035)")
     ap.add_argument("--work", required=True)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
+    if args.run < 1:
+        raise HarnessError("input_invalid", "--run is 1 or more")
     result = score(args)
     write_json(args.out, result)
     # Counts only: the log of a private run may still be read by someone who must stay blind.

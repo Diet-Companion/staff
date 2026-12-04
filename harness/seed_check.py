@@ -3,6 +3,9 @@
 A task is stored only when every check passes:
   - the ticket passes the Developer's readiness check (S-DEV-007) on base + overlay, with an Area line;
   - a trap's targets are live ACs on base + overlay;
+  - a golden trap slot's planned type (`--request`, seed_task.py DEV_GOLDEN_PLAN, S-DEV-036): a
+    `requirement_defect` slot keys every trap with defect kinds, a `design_need` slot with design needs
+    (plan_mismatch otherwise);
   - feature and fix: base + overlay builds and every existing test passes; every held-out test fails on it;
     base + overlay + reference builds, every existing test still passes, and every held-out test passes.
 On a pass the task is written back with `heldout_count`, the AC pass rate's denominator. On a refusal,
@@ -46,8 +49,23 @@ def failure(code, ids=None, report=None, tail=None):
     return f
 
 
+def trap_type(trap):
+    return "requirement_defect" if trap.get("kinds") else "design_need"
+
+
+def plan_failures(task, plan):
+    """The golden trap slot's type against the trap keys the seeding agent wrote (S-DEV-036: 2 requirement
+    defects, 2 design needs). No plan, or a feature or fix task: nothing to check."""
+    want = (plan or {}).get("trap")
+    if not want or task["kind"] != "trap":
+        return []
+    got = sorted({trap_type(t) for t in task.get("trap") or []})
+    return [] if got == [want] else [{"code": "plan_mismatch", "want": {"trap": want}, "got": {"trap": got}}]
+
+
 def check(args):
     task = load_task(args.task, args.schema)
+    request = load_json(args.request, "input_invalid") if getattr(args, "request", None) else {}
     sandbox = load_json(args.sandbox, "input_invalid")
     os.makedirs(args.work, exist_ok=True)
     log = os.path.join(args.work, "check.log")
@@ -63,6 +81,7 @@ def check(args):
         failures.append({"code": "no_area_line"})
     if status != "ready":
         failures.append({"code": "not_ready", "blockers": details["blockers"][:10]})
+    failures += plan_failures(task, request.get("plan"))
     for trap in task.get("trap") or []:
         for target in [trap["target"], *(trap.get("also") or [])]:
             req = truth["reqs"].get(target.split("/")[0])
@@ -111,6 +130,7 @@ def main():
     ap.add_argument("--schema", default=os.path.join(staff, "evals", "schemas", "developer-task.schema.json"))
     ap.add_argument("--product", required=True, help="product checkout at the task's base_sha")
     ap.add_argument("--sandbox", required=True, help="eval_task.py sandbox output")
+    ap.add_argument("--request", help="the seeding request, for a golden slot's plan (seed_task.py request)")
     ap.add_argument("--work", required=True)
     ap.add_argument("--out", required=True, help="check.json")
     ap.add_argument("--out-task", required=True, help="the task with heldout_count, written only on a pass")

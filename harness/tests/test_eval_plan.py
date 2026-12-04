@@ -13,6 +13,10 @@ ENV = {"CLAUDE_CODE_VERSION": "2.1.329", "MAX_RUN_USD": "4", "MAX_TURNS": "30"}
 WORKFLOW = "name: eval-architect\nenv:\n  CLAUDE_CODE_VERSION: 2.1.329\n  MAX_RUN_USD: \"4\"\n  MAX_TURNS: 30\n" \
            "  MODEL: ${{ vars.ARCHITECT_MODEL }}\njobs: {}\n"
 SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 40
+DEV_ENV = {"CLAUDE_CODE_VERSION": "2.1.329", "MAX_RUN_USD": "6", "MAX_TURNS": "40",
+           "DEVELOPER_BOT_LOGIN": "diet-companion-engineering[bot]"}
+DEV_WORKFLOW = "name: eval\nenv:\n  CLAUDE_CODE_VERSION: 2.1.329\n  MAX_RUN_USD: \"6\"\n  MAX_TURNS: \"40\"\n" \
+               "  DEVELOPER_BOT_LOGIN: diet-companion-engineering[bot]\n  MODEL: ${{ vars.DEVELOPER_MODEL }}\njobs: {}\n"
 
 
 def staff_copy():
@@ -94,7 +98,7 @@ class FingerprintTest(unittest.TestCase):
 
     def test_refusals(self):
         with self.assertRaises(HarnessError):
-            fingerprint(self.staff, "developer", "m", ENV)                      # not in the table yet
+            fingerprint(self.staff, "analyst", "m", ENV)                        # not in the table
         staff = staff_copy()
         try:
             os.remove(os.path.join(staff, "harness", "run_record.py"))    # an entry script
@@ -122,6 +126,87 @@ class FingerprintTest(unittest.TestCase):
         res = run_cli("eval_plan.py", "fingerprint", "--staff", self.staff, "--agent", "architect", "--model", "m",
                       "--workflow", path)
         self.assertEqual((res.returncode, res.stdout.strip()), (0, self.base), res.stderr)
+
+
+class DeveloperFingerprintTest(unittest.TestCase):
+    """The Developer's row (S-DEV-036 golden set): its agent job's inputs, not the Architect's or the scorer's."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.staff = staff_copy()
+        cls.base = fingerprint(cls.staff, "developer", "m", DEV_ENV)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.staff)
+
+    def changed(self, rel):
+        staff = staff_copy()
+        try:
+            append(staff, rel)
+            return fingerprint(staff, "developer", "m", DEV_ENV) != self.base
+        finally:
+            shutil.rmtree(staff)
+
+    def test_inputs(self):
+        self.assertEqual(fingerprint(STAFF, "developer", "m", DEV_ENV), self.base)
+        self.assertNotEqual(fingerprint(self.staff, "architect", "m", ENV), self.base)
+        files = input_files(self.staff, "developer")
+        for skill in ("staff-core/skills/strategy-shared", "staff-engineering/skills/developer-change-contract",
+                      "staff-engineering/skills/developer-implementation", "staff-engineering/skills/developer-reference"):
+            self.assertIn(f"plugins/{skill}/SKILL.md", files)
+        for script in AGENT_INPUTS["developer"]["entry_scripts"] + ("common.py", "code_map.py", "contract.py", "test_map.py"):
+            self.assertIn(f"harness/{script}", files)
+        self.assertFalse([f for f in files if "/skills/architecture-" in f])
+        for scorer in ("eval_score.py", "work_sandbox.py", "seed_check.py", "eval_aggregate.py", "arch_eval.py"):
+            self.assertNotIn(f"harness/{scorer}", files)
+
+    def test_agent_inputs_change_it(self):
+        for rel in ("plugins/staff-engineering/agents/developer.md",
+                    "plugins/staff-engineering/skills/developer-implementation/SKILL.md",
+                    "plugins/staff-engineering/skills/developer-reference/SKILL.md",
+                    "plugins/staff-core/skills/strategy-shared/SKILL.md",
+                    "plugins/staff-engineering/schemas/developer-output.schema.json",
+                    "plugins/staff-engineering/schemas/code-map.schema.json",
+                    "plugins/staff-engineering/.claude-plugin/plugin.json",
+                    "harness/dev_bundle.py", "harness/build_input.py", "harness/eval_task.py", "harness/common.py",
+                    "harness/requirements.txt"):
+            self.assertTrue(self.changed(rel), rel)
+
+    def test_other_files_do_not(self):
+        for rel in ("harness/eval_score.py", "harness/work_sandbox.py", "harness/seed_check.py",
+                    "harness/eval_aggregate.py", "plugins/staff-engineering/agents/architect.md",
+                    "plugins/staff-engineering/skills/architecture-design/SKILL.md",
+                    "plugins/staff-engineering/schemas/architect-output.schema.json",
+                    "plugins/staff-meta/agents/seeder-developer.md"):
+            self.assertFalse(self.changed(rel), rel)
+
+    def test_params_change_it(self):
+        for key in DEV_ENV:
+            self.assertNotEqual(fingerprint(self.staff, "developer", "m", dict(DEV_ENV, **{key: "9"})), self.base, key)
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "eval.yml")
+        with open(path, "w") as fh:
+            fh.write(DEV_WORKFLOW)
+        self.assertEqual(workflow_env(path, "developer"), DEV_ENV)
+        with self.assertRaises(HarnessError):
+            workflow_env(path.replace("eval.yml", "missing.yml"), "developer")
+        with open(path, "w") as fh:
+            fh.write(WORKFLOW)                                                  # eval-architect.yml has no bot login
+        with self.assertRaises(HarnessError):
+            workflow_env(path, "developer")
+
+    def test_reuse(self):
+        d = tempfile.mkdtemp()
+        cells = [{"id": f"{n:012d}", "base_sha": "0" * 40, "run": 1} for n in range(3)]
+        for cell, rec in zip(cells, (dict(record(), agent="developer"), dict(record(reason="usage_limit"), agent="developer"),
+                                     record())):
+            os.makedirs(os.path.join(d, f"agent-{cell['id']}-1"))
+            with open(os.path.join(d, f"agent-{cell['id']}-1", "run-record.json"), "w") as fh:
+                json.dump(rec, fh)
+        plan = plan_reuse({"include": cells}, d, "developer", self.base, "m", {SHA_A: self.staff}, DEV_ENV)
+        self.assertEqual(([c["id"] for c in plan["reuse"]["include"]], plan["counts"]["infra"], plan["counts"]["other_cell"]),
+                         ([cells[0]["id"]], 1, 1))                              # an Architect record is another cell
 
 
 def record(model="m", staff_sha=SHA_A, reason=None, base="0" * 40, status=None):

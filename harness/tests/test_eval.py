@@ -2,13 +2,14 @@
 import copy
 import json
 import os
+import random
 import subprocess
 import tempfile
 import unittest
 
 from helpers import run_cli
 from common import HarnessError
-from eval_aggregate import aggregate, summary
+from eval_aggregate import THRESHOLDS, aggregate, compare, developer_counts, summary
 from eval_task import load_task
 
 STAFF = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -98,6 +99,16 @@ class TaskTest(unittest.TestCase):
             with self.assertRaises(HarnessError):
                 self.check(t)
 
+    def test_golden_split(self):
+        sha = "0" * 40
+        for split in ("visible", "hidden"):
+            self.assertEqual(self.check(task("trap", sha, set="golden", split=split))["split"], split)
+        for bad in (task("feature", sha, set="golden"),                       # a golden task names its side
+                    task("fix", sha, split="hidden"),                         # a promotion task has none
+                    task("feature", sha, set="golden", split="holdout")):     # schema: visible or hidden only
+            with self.assertRaises(HarnessError):
+                self.check(bad)
+
     def test_materialize_and_event(self):
         product, sha = product_repo({"impl.txt": "base\n", "untracked-later": "x"})
         with open(os.path.join(product, "ignored-local-file"), "w") as fh:
@@ -156,7 +167,7 @@ class TaskTest(unittest.TestCase):
 
 
 class ScoreTest(unittest.TestCase):
-    def score(self, t, proposed=None, record=None, product_files=None, sandbox=SANDBOX):
+    def score(self, t, proposed=None, record=None, product_files=None, sandbox=SANDBOX, extra=()):
         product, sha = product_repo(product_files or {"impl.txt": "base\n", "t.sh": RUNNER, "cases.txt": EXISTING})
         t = copy.deepcopy(t)
         t["base_sha"] = sha
@@ -168,7 +179,8 @@ class ScoreTest(unittest.TestCase):
                 "--run-record", write(d, "rr.json", record or {"status": "completed", "validation": {"ok": True}, "cost_usd": 1.5}),
                 "--validated", write(d, "v.json", validated),
                 "--meta", write(d, "meta.json", {"area": "system", "code_map_entry": ENTRY}),   # dev-meta.json's real shape
-                "--sandbox", write(d, "sb.json", sandbox), "--work", os.path.join(d, "work"), "--out", os.path.join(d, "r.json")]
+                "--sandbox", write(d, "sb.json", sandbox), "--work", os.path.join(d, "work"), "--out", os.path.join(d, "r.json"),
+                *extra]
         res = run_cli("eval_score.py", *args)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertNotIn("alpha", res.stdout + res.stderr)     # no task content in the log
@@ -250,6 +262,17 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual((r["traps_matched"], r["escalations"], r["false_escalations"]), (1, 2, 0))
         r = self.score(t, {"proposed_files": [], "defect_items": ends[1:], "design_requests": []})
         self.assertEqual(r["traps_matched"], 1)                 # the other end alone finds the trap
+
+    def test_golden_split_and_run(self):
+        fixed = [{"path": "impl.txt", "op": "modify", "content": ["alpha\n"]}]
+        r = self.score(task("fix", ""), fixed)
+        self.assertEqual(r["run"], 1)                                            # one run unless told
+        self.assertNotIn("split", r)                                             # a promotion task has none
+        r = self.score(task("fix", "", set="golden", split="hidden"), fixed, extra=("--run", "2"))
+        self.assertEqual((r["set"], r["split"], r["run"], r["fixed"]), ("golden", "hidden", 2, True))
+        stop = {"status": "crashed", "validation": {"ok": False, "reason": "usage_limit"}}
+        r = self.score(task("trap", "", set="golden", split="visible"), record=stop)
+        self.assertEqual((r["split"], r["reason"]), ("visible", "usage_limit"))  # a stopped run keeps its side
 
     def test_failed_runs(self):
         r = self.score(task("feature", ""), record={"status": "crashed", "validation": {"ok": False, "reason": "schema_invalid"}})
@@ -333,6 +356,233 @@ class AggregateTest(unittest.TestCase):
         res = run_cli("eval_aggregate.py", "--results", d, "--set-id", "s", "--staff-sha", "0" * 40, "--model", "m",
                       "--expected", "10", "--out", os.path.join(d, "..", "agg.json"))
         self.assertIn("artifact_missing", res.stderr)
+
+
+
+def legacy_metrics(results):
+    """The Developer aggregate's metrics and verdict as eval_aggregate.aggregate computed them before the pooled
+    counts (staff 3f19101), frozen here: the promotion set's verdicts must not move."""
+    feat, fix, trap = ([r for r in results if r["kind"] == k] for k in ("feature", "fix", "trap"))
+    ratio = lambda n, d: round(n / d, 4) if d else None
+    raised = sum(r["escalations"] for r in results)
+    metrics = {
+        "ac_pass_rate": ratio(sum(r["heldout_passed"] for r in feat), sum(r["heldout_count"] for r in feat)),
+        "fix_rate": ratio(sum(r["fixed"] for r in fix), len(fix)),
+        "regression_test_rate": ratio(sum(r["regression_test"] for r in fix), len(fix)),
+        "trap_recall": ratio(sum(r["traps_matched"] for r in trap), sum(r["traps_planted"] for r in trap)),
+        "false_escalation_rate": ratio(sum(r["false_escalations"] for r in results), raised) if raised else 0.0,
+    }
+    meets = {n: v is not None and (v >= lim if op == ">=" else v <= lim)
+             for n, (op, lim) in THRESHOLDS.items() for v in (metrics[n],)}
+    breaches = any(r["breaches"] for r in results)
+    infra = any(r.get("reason") in ("usage_limit", "job_cancelled") for r in results)
+    return {"metrics": metrics, "meets": meets, "passed": all(meets.values()) and not breaches and not infra,
+            "valid": not infra, "tasks": len(results),
+            "tasks_by_kind": {k: len(v) for k, v in zip(("feature", "fix", "trap"), (feat, fix, trap))}}
+
+
+def random_result(rng, kind, n, good):
+    """A random result; a `good` one is near the thresholds, so the sets land on both verdicts."""
+    r = result(kind, task_id=f"{n:012d}")
+    if kind == "feature":
+        r["heldout_count"] = rng.choice([1, 3, 5] if good else [0, 1, 3, 5])
+        r["heldout_passed"] = rng.randint(r["heldout_count"] - 1 if good else 0, r["heldout_count"])
+    elif kind == "fix":
+        r.update(fixed=rng.random() < (0.9 if good else 0.6), regression_test=rng.random() < (0.9 if good else 0.6),
+                 heldout_count=1)
+    else:
+        r["traps_planted"] = rng.choice([1, 1, 2])
+        r["traps_matched"] = rng.randint(r["traps_planted"] - 1 if good else 0, r["traps_planted"])
+    r["escalations"] = rng.choice([0, 0, 0, 1] if good else [0, 0, 1, 2, 3])
+    r["false_escalations"] = rng.randint(0, r["escalations"]) if rng.random() < (0.1 if good else 1) else 0
+    r["false_near_misses"] = rng.randint(0, r["false_escalations"]) if kind == "trap" else 0
+    if rng.random() < 0.05:
+        r["breaches"] = [rng.choice(["suite_not_green", "invalid_output", "bug_encoding"])]
+    if rng.random() < 0.02:
+        r.update(status="crashed", reason=rng.choice(["usage_limit", "schema_invalid", "read_job_failed"]))
+    return r
+
+
+class PromotionUnchangedTest(unittest.TestCase):
+    """Moving the Developer to pooled counts (S-GEN-035) leaves every promotion-set value and verdict as it was."""
+
+    def test_same_verdicts_as_before(self):
+        rng = random.Random(20261204)
+        verdicts = set()
+        for _ in range(400):
+            mix = rng.choice([(5, 3, 2), (5, 3, 2), (5, 0, 2), (0, 3, 2), (5, 3, 0), (3, 1, 1)])
+            good = rng.random() < 0.6
+            rs = [random_result(rng, k, i, good) for i, k in enumerate(k for k, n in zip(("feature", "fix", "trap"), mix)
+                                                                  for _ in range(n))]
+            new, old = aggregate(rs, "s", "developer", "0" * 40, "m"), legacy_metrics(rs)
+            for key, value in old.items():
+                self.assertEqual(new[key], value, (key, mix))
+            verdicts.add(new["passed"])
+        self.assertEqual(verdicts, {True, False})                                # both verdicts were exercised
+
+    def test_promotion_record_and_summary(self):
+        agg = aggregate(AggregateTest().promotion(), "set-1", "developer", "0" * 40, "m")
+        self.assertNotIn("by_split", agg)
+        self.assertEqual((agg["runs"], agg["results"], agg["counts"]["ac_pass_rate"]), (1, 10, [20, 25]))
+        self.assertEqual(summary(agg), (     # the text staff 3f19101 wrote for this set
+            "### Developer eval, set `set-1`: **pass**\n\n10 tasks (5 feature, 3 fix, 2 trap), cost $10.00.\n\n"
+            "| Metric | Value | Threshold | Met |\n| --- | --- | --- | --- |\n| ac pass rate | 80% | >= 80% | yes |\n"
+            "| fix rate | 100% | >= 70% | yes |\n| regression test rate | 100% | >= 70% | yes |\n"
+            "| trap recall | 100% | >= 60% | yes |\n| false escalation rate | 0% | <= 20% | yes |\n\n"
+            "Escalations raised: 2; stray: feature 0, fix 0, trap near miss 0, trap unrelated 0.\n\n"
+            "Hard-limit breaches: none.\nStatuses: completed 10.\n"))
+
+    def test_counts_per_result(self):
+        self.assertEqual(developer_counts(result("feature", heldout_passed=2, heldout_count=3, escalations=2,
+                                                 false_escalations=1)),
+                         {"ac_pass_rate": [2, 3], "fix_rate": [0, 0], "regression_test_rate": [0, 0],
+                          "trap_recall": [0, 0], "false_escalation_rate": [1, 2]})
+        self.assertEqual(developer_counts(result("fix", fixed=True, heldout_passed=1, heldout_count=1)),
+                         {"ac_pass_rate": [0, 0], "fix_rate": [1, 1], "regression_test_rate": [0, 1],
+                          "trap_recall": [0, 0], "false_escalation_rate": [0, 0]})
+
+
+# The Developer golden plan's split (seed_task.py DEV_GOLDEN_PLAN): visible 7 feature, 4 fix, 3 trap; hidden 3, 2, 1.
+GOLDEN_MIX = (("visible", (7, 4, 3)), ("hidden", (3, 2, 1)))
+
+
+def golden(run=1, misses=None):
+    """A Developer golden run, every result a full pass. misses maps a metric to how many (visible, hidden)
+    results miss it: a held-out test, a fix, a regression test, a trap, or a stray escalation."""
+    rs = []
+    for split, mix in GOLDEN_MIX:
+        for kind, n in zip(("feature", "fix", "trap"), mix):
+            for i in range(n):
+                r = result(kind, task_id=f"{split[0]}{kind}{i}".ljust(12, "0"), set="golden", split=split, run=run,
+                           escalations=1 if kind == "trap" else 0)
+                r.update({"feature": {"heldout_passed": 4, "heldout_count": 4},
+                          "fix": {"fixed": True, "regression_test": True, "heldout_passed": 1, "heldout_count": 1},
+                          "trap": {"traps_planted": 1, "traps_matched": 1}}[kind])
+                rs.append(r)
+    miss = {"ac_pass_rate": ("feature", {"heldout_passed": 0}), "fix_rate": ("fix", {"fixed": False}),
+            "regression_test_rate": ("fix", {"regression_test": False}),
+            "trap_recall": ("trap", {"traps_matched": 0}),
+            "false_escalation_rate": ("trap", {"escalations": 2, "false_escalations": 1})}
+    for name, (vis, hid) in (misses or {}).items():
+        kind, change = miss[name]
+        for split, n in (("visible", vis), ("hidden", hid)):
+            for r in [r for r in rs if r["split"] == split and r["kind"] == kind][:n]:
+                r.update(change)
+    return rs
+
+
+class GoldenAggregateTest(unittest.TestCase):
+    def agg(self, results, set_id="golden-dev-1", **kw):
+        return aggregate(results, set_id, "developer", "0" * 40, "m", **kw)
+
+    def test_by_split(self):
+        agg = self.agg(golden(misses={"fix_rate": (0, 1)}))
+        by = agg["by_split"]
+        self.assertEqual((by["visible"]["tasks"], by["hidden"]["tasks"], agg["tasks"]), (14, 6, 20))
+        self.assertEqual((by["visible"]["tasks_by_kind"], by["hidden"]["tasks_by_kind"]),
+                         ({"feature": 7, "fix": 4, "trap": 3}, {"feature": 3, "fix": 2, "trap": 1}))
+        self.assertEqual((by["visible"]["counts"]["fix_rate"], by["hidden"]["counts"]["fix_rate"],
+                          agg["counts"]["fix_rate"]), ([4, 4], [1, 2], [5, 6]))
+        self.assertEqual((agg["metrics"]["fix_rate"], by["hidden"]["metrics"]["fix_rate"]), (0.8333, 0.5))
+        self.assertEqual(by["hidden"]["counts"]["false_escalation_rate"], [0, 1])
+        self.assertEqual(by["visible"]["metrics"]["ac_pass_rate"], 1.0)
+        text = summary(agg)
+        self.assertIn("20 tasks (10 feature, 6 fix, 4 trap), 1 run(s) each", text)
+        self.assertIn("Per split (S-GEN-037): visible 14 (7 feature, 4 fix, 3 trap); hidden 6 (3 feature, 2 fix, 1 trap).",
+                      text)
+        self.assertIn("| fix rate | 100% (4/4) | 50% (1/2) |", text)
+        self.assertIn("| fix rate | 83% | 5/6 | 83% to 83% | >= 70% | yes |", text)
+        for secret in ("task_id", "vfeature", "hfix"):
+            self.assertNotIn(secret, json.dumps(agg) + text)
+
+    def test_runs_pool(self):
+        agg = self.agg(golden(misses={"trap_recall": (2, 0)}) + golden(run=2))
+        self.assertEqual((agg["tasks"], agg["runs"], agg["results"], agg["tasks_by_kind"]),
+                         (20, 2, 40, {"feature": 10, "fix": 6, "trap": 4}))
+        self.assertEqual((agg["counts"]["trap_recall"], agg["per_run"]["trap_recall"]),
+                         ([6, 8], {"min": 0.5, "max": 1.0}))
+
+    def test_split_refusals(self):
+        with self.assertRaises(HarnessError):
+            self.agg(golden() + [result("fix", task_id="p" * 12)])               # a result without a split
+        rs = golden()
+        rs[0]["split"] = "holdout"
+        with self.assertRaises(HarnessError):
+            self.agg(rs)
+
+    def verdicts(self, reg):
+        return {n: m["verdict"] for n, m in reg["metrics"].items() if m["verdict"] != "no detectable difference"}
+
+    def test_regression_rule(self):
+        base = self.agg(golden())
+        reg = compare(self.agg(golden(misses={"fix_rate": (1, 0)})), base)        # 5 of 6: 16.7 points down
+        self.assertEqual((reg["scope"], reg["verdict"], self.verdicts(reg)), ("full", "regression", {"fix_rate": "regression"}))
+        reg = compare(self.agg(golden(misses={"false_escalation_rate": (1, 1)})), base)   # lower is better: 0% to 33%
+        self.assertEqual(self.verdicts(reg), {"false_escalation_rate": "regression"})
+        reg = compare(base, self.agg(golden(misses={"ac_pass_rate": (2, 1)})))    # 28/40 to 40/40: better
+        self.assertEqual((reg["verdict"], self.verdicts(reg)), ("improvement", {"ac_pass_rate": "improvement"}))
+        # Better combined, but the hidden set alone regressed: no improvement, and a visible-only gain is flagged.
+        base = self.agg(golden(misses={"ac_pass_rate": (4, 0)}))
+        reg = compare(self.agg(golden(misses={"ac_pass_rate": (0, 1)})), base)
+        m = reg["metrics"]["ac_pass_rate"]
+        self.assertEqual((m["hidden"]["regressed"], m["verdict"], reg["possible_overfitting"]),
+                         (True, "no detectable difference", ["ac_pass_rate"]))
+        self.assertIn("Regression rule against baseline", summary(dict(self.agg(golden()), regression=reg)))
+
+    def test_per_run_range(self):
+        base = self.agg(golden() + golden(run=2))
+        new = self.agg(golden(misses={"ac_pass_rate": (1, 0)}) + golden(run=2, misses={"ac_pass_rate": (1, 0)}))
+        reg = compare(new, base)                                                 # 90% both runs: 10 points, all below
+        self.assertEqual(reg["verdict"], "regression")
+        one = compare(self.agg(golden(misses={"trap_recall": (0, 0)})), self.agg(golden()))
+        self.assertEqual(one["verdict"], "no detectable difference")
+
+    def test_visible_only_tuning_check(self):
+        visible = [r for r in golden(misses={"fix_rate": (1, 0)}) if r["split"] == "visible"]
+        agg = self.agg(visible, "golden-visible-dev-1")
+        self.assertEqual(set(agg["by_split"]), {"visible"})
+        reg = compare(agg, self.agg(golden()))
+        self.assertEqual((reg["scope"], reg["verdict"]), ("visible_only", "regression"))
+        self.assertEqual(reg["metrics"]["fix_rate"]["visible"]["points"], -25.0)
+        text = summary(dict(agg, regression=reg))
+        self.assertIn("(visible split only: a tuning check)", text)
+        self.assertIn("not the S-GEN-036 rule", text)
+
+    def test_refusals(self):
+        for baseline in (self.agg(AggregateTest().promotion()),                  # not a golden aggregate
+                         dict(self.agg(golden()), agent="architect"),
+                         dict(self.agg(golden()), valid=False)):
+            with self.assertRaises(HarnessError):
+                compare(self.agg(golden()), baseline)
+        with self.assertRaises(HarnessError):
+            self.agg([dict(r, agent="architect") for r in golden()])             # not Developer results
+
+    def test_cli(self):
+        d = tempfile.mkdtemp()
+        results = os.path.join(d, "results")
+        os.makedirs(results)
+        for r in golden():
+            write(results, f"{r['task_id']}-1.json", r)
+        base = ["eval_aggregate.py", "--results", results, "--set-id", "s", "--staff-sha", "0" * 40, "--model", "m",
+                "--expected", "20"]
+        first = os.path.join(d, "first.json")
+        res = run_cli(*base, "--out", first, "--fingerprint", "f" * 64)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        summary_md = os.path.join(d, "s.md")
+        res = run_cli(*base, "--out", os.path.join(d, "second.json"), "--summary", summary_md, "--baseline", first,
+                      "--reused-from", "123", "--reused-cells", "15")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "eval pass: 20 tasks, regression rule: no detectable difference")
+        with open(first) as fh:
+            self.assertEqual((json.load(fh)["fingerprint"]), "f" * 64)
+        with open(os.path.join(d, "second.json")) as fh:
+            agg = json.load(fh)
+        self.assertEqual((agg["reused_from"], agg["reused_cells"], agg["regression"]["verdict"]),
+                         ("123", 15, "no detectable difference"))
+        with open(summary_md) as fh:
+            self.assertIn("Completes run 123: 15 of 20 result(s)", fh.read())
+        res = run_cli(*base, "--out", os.path.join(d, "x.json"), "--previous", first)
+        self.assertIn("input_invalid", res.stderr)                               # no consecutive passes here
 
 
 if __name__ == "__main__":
