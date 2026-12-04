@@ -300,7 +300,7 @@ class SeedTest(unittest.TestCase):
         self.assertEqual(self.assemble(self.output("clean"), kind="clean", set_="golden",
                                        extra=("--slot", "5"))[0]["reason"], "input_invalid")
         self.assertEqual(self.assemble(self.output(), agent="developer", kind="trap", set_="golden",
-                                       extra=("--slot", "1"))[0]["reason"], "input_invalid")
+                                       extra=("--slot", "5"))[0]["reason"], "input_invalid")   # the Developer's plan
 
     def test_golden_request(self):
         d = tempfile.mkdtemp()
@@ -324,9 +324,9 @@ class SeedTest(unittest.TestCase):
             self.assertEqual(json.load(fh)["plan"], slot_plan("clean", "4", "golden"))
         for kind, slot in (("seeded", "17"), ("clean", "5")):
             self.assertIn("input_invalid", run_cli(*base, "--kind", kind, "--slot", slot).stderr, (kind, slot))
-        res = run_cli("seed_task.py", "request", "--kind", "trap", "--slot", "1", "--set", "golden",
+        res = run_cli("seed_task.py", "request", "--kind", "trap", "--slot", "5", "--set", "golden",
                       "--set-dir", os.path.join(d, "hidden"), "--out", out)
-        self.assertIn("input_invalid", res.stderr)                      # the golden set here is the Architect's
+        self.assertIn("input_invalid", res.stderr)                      # the Developer's golden plan has 4 traps
 
     def test_assemble(self):
         result, t = self.assemble(self.output())

@@ -1,4 +1,4 @@
-"""Plan an eval run's model work (S-GEN-052, S-ARCH-049): the agent-input fingerprint, and which cells to reuse.
+"""Plan an eval run's model work (S-GEN-052, S-ARCH-049, S-DEV-036): the agent-input fingerprint, and which cells to reuse.
 
 A golden eval costs a model run per cell. Two controls keep that to the runs that can tell something new:
 
@@ -6,8 +6,8 @@ A golden eval costs a model run per cell. Two controls keep that to the runs tha
                (its front matter plus the workflow's --skill), its plugin's schemas and manifest, the harness
                modules the agent job runs with their local imports (found by ast, transitively), the pinned
                harness dependencies, and the run parameters (agent, model, Claude Code version, caps). The
-               scorer (arch_eval.py, eval_aggregate.py) is not an input: a scorer-only change calls for a
-               re-score, not a model run. The eval workflow stores the fingerprint in the aggregate and refuses
+               scorer (arch_eval.py, eval_score.py and what only they import, eval_aggregate.py) is not an
+               input: a scorer-only change calls for a re-score, not a model run. The eval workflow stores the fingerprint in the aggregate and refuses
                a new run when a valid earlier run of the same set has the same one.
   reuse        A targeted re-run completes an earlier run: a cell keeps that run's agent output when its run
                record is readable, failed for no infrastructure reason (eval_aggregate.INFRA_REASONS), names the
@@ -18,7 +18,7 @@ A golden eval costs a model run per cell. Two controls keep that to the runs tha
 The run parameters other than the model come from the workflow file's top-level env (AGENT_INPUTS "env"), so
 an earlier run's are read from the workflow at that run's commit.
 
-CLI:
+CLI (`--agent architect` with eval-architect.yml, `--agent developer` with eval.yml):
   eval_plan.py fingerprint --staff DIR --agent architect --model M --workflow eval-architect.yml [--list]
   eval_plan.py reuse --matrix matrix.json --agents DIR --agent architect --fingerprint FP --model M
                      --staff-at SHA=DIR ... --earlier-workflow FILE --out plan.json
@@ -56,6 +56,21 @@ AGENT_INPUTS = {
         "entry_scripts": ("eval_task.py", "contract.py", "build_input.py", "redact_check.py", "prepare_agent.py",
                           "validate_output.py", "run_record.py"),
         "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS"),
+    },
+    # The Developer's agent job in eval.yml, for its golden set (S-DEV-036; the eval cost controls are an operator
+    # decision, 2026-12-04): its agent file and preloaded skills, the two schemas the job reads (its output schema,
+    # and the code-map schema dev_bundle.py checks the area's entry against), the plugin manifest, and the scripts
+    # the job runs. The bot login goes into build_input.py's input, so it is a run parameter too. The scorer
+    # (eval_score.py and work_sandbox.py) runs in the score job and is not an input.
+    "developer": {
+        "agent_file": "plugins/staff-engineering/agents/developer.md",
+        "extra_skills": ("staff-engineering:developer-reference",),
+        "paths": ("plugins/staff-engineering/schemas/developer-output.schema.json",
+                  "plugins/staff-engineering/schemas/code-map.schema.json",
+                  "plugins/staff-engineering/.claude-plugin", "harness/requirements.txt"),
+        "entry_scripts": ("eval_task.py", "build_input.py", "redact_check.py", "dev_bundle.py", "prepare_agent.py",
+                          "validate_output.py", "run_record.py"),
+        "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "DEVELOPER_BOT_LOGIN"),
     },
 }
 FORMAT = "eval-plan fingerprint v1"

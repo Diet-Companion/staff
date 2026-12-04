@@ -7,12 +7,15 @@ outcome store, a job summary, or a promotion report).
 
 `--agent developer` (the default) reads eval_score.py results. Any other agent in AGENT_THRESHOLDS
 (`architect`: arch_eval.py score results) reads results that carry a [num, den] count per metric: they are
-pooled over task x run, sum(num) / sum(den) (S-GEN-035), with the per-run range reported beside them.
+pooled over task x run, sum(num) / sum(den) (S-GEN-035), with the per-run range reported beside them. The
+Developer's results are turned into the same counts here (developer_counts: each S-DEV-036 formula as a
+[num, den] per result), so its metrics pool the same way and a promotion set's values are the ones the
+per-kind formulas gave before.
 `--previous` names the last aggregate of the same set: `consecutive` is true only when that one passed for the
 same agent, set, staff commit and model, and this one passes too. Promotion needs two (D4).
 
-Golden results carry a `split`, visible or hidden (S-GEN-037): the aggregate then also holds the pooled
-totals per split (`by_split`). `--baseline` names an earlier golden aggregate of the agent, and `regression`
+Golden results carry a `split`, visible or hidden (S-GEN-037), for either agent: the aggregate then also holds
+the pooled totals per split (`by_split`). `--baseline` names an earlier golden aggregate of the agent, and `regression`
 applies the S-GEN-036 rule to each primary metric, on visible and hidden combined:
   regression                 more than 5 points worse than the baseline, or the per-run range entirely worse
                              than the baseline's (when both sides have 2 or more runs; one run has no range)
@@ -63,10 +66,11 @@ AGENT_THRESHOLDS = {
         "invented_fact_rate": ("<=", 0.05),
     },
 }
-AGENT_KINDS = {"architect": ("seeded", "clean")}
+AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "trap")}
 # Metrics scored and reported but not gated: no threshold yet (operator decision, 2026-11-27).
 AGENT_REPORTED = {"architect": ("unrecorded_figure_rate",)}
-ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate"}   # no spec version produced: none was breaking
+# No spec version produced: none was breaking. No escalation raised: none was false (S-DEV-036).
+ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate", "false_escalation_rate"}
 
 # Golden sets (S-GEN-037, S-GEN-036): the two sides of the split, and the regression rule's margin.
 SPLITS = ("visible", "hidden")
@@ -74,6 +78,35 @@ MARGIN_POINTS = 5   # "more than 5 percentage points"
 # Reasons a cell fails that say nothing about the agent: the run is invalid, and a targeted re-run runs the cell
 # again (eval_plan.py reuse). `job_cancelled` is written by the eval workflow's run-record step only.
 INFRA_REASONS = ("usage_limit", "job_cancelled")
+
+
+def metric_thresholds(agent):
+    """The primary metrics and their stage 1->2 thresholds: S-DEV-036 for the Developer, else AGENT_THRESHOLDS."""
+    if agent == "developer":
+        return THRESHOLDS
+    if agent not in AGENT_THRESHOLDS:
+        raise HarnessError("input_invalid", f"no thresholds for agent {agent}")
+    return AGENT_THRESHOLDS[agent]
+
+
+def developer_counts(r):
+    """One Developer result's [num, den] per primary metric, each the S-DEV-036 formula's share of this result, so
+    the metrics pool over task x run (S-GEN-035) and split (S-GEN-036) as a count-based agent's do. Summed over a
+    set they give exactly the per-kind formulas: held-out tests over feature tasks, fixed and regression-tested
+    fix tasks over fix tasks, matched over planted traps, and stray over raised escalations on every task."""
+    kind = r["kind"]
+    return {
+        "ac_pass_rate": [r["heldout_passed"], r["heldout_count"]] if kind == "feature" else [0, 0],
+        "fix_rate": [int(bool(r["fixed"])), 1] if kind == "fix" else [0, 0],
+        "regression_test_rate": [int(bool(r["regression_test"])), 1] if kind == "fix" else [0, 0],
+        "trap_recall": [r["traps_matched"], r["traps_planted"]] if kind == "trap" else [0, 0],
+        "false_escalation_rate": [r["false_escalations"], r["escalations"]],
+    }
+
+
+def task_ids(results, kind=None):
+    """The distinct tasks among these results (a result without a task ID is its own task)."""
+    return {r.get("task_id", f"#{i}") for i, r in enumerate(results) if kind is None or r["kind"] == kind}
 
 
 def ratio(num, den):
@@ -94,16 +127,16 @@ def pooled_value(num, den, name):
 
 def totals(results, agent):
     """The pooled counts, values and per-run range of each primary metric over these results (S-GEN-035)."""
-    names = AGENT_THRESHOLDS[agent]
+    names = metric_thresholds(agent)
     runs = sorted({r.get("run", 1) for r in results})
     counts = {name: pool(results, name) for name in names}
     per_run = {name: [v for v in (pooled_value(*pool([r for r in results if r.get("run", 1) == n], name), name)
                                   for n in runs) if v is not None] for name in names}
     return {
-        "tasks": len({r["task_id"] for r in results}),
+        "tasks": len(task_ids(results)),
         "runs": len(runs),
         "results": len(results),
-        "tasks_by_kind": {k: len({r["task_id"] for r in results if r["kind"] == k}) for k in AGENT_KINDS[agent]},
+        "tasks_by_kind": {k: len(task_ids(results, k)) for k in AGENT_KINDS[agent]},
         "counts": counts,
         "metrics": {name: pooled_value(*counts[name], name) for name in names},
         "per_run": {name: {"min": min(v) if v else None, "max": max(v) if v else None} for name, v in per_run.items()},
@@ -147,7 +180,7 @@ def compare_visible(agg, baseline):
     if "visible" not in baseline["by_split"]:
         raise HarnessError("input_invalid", "the baseline has no visible results to compare with")
     metrics = {}
-    for name, (op, _) in AGENT_THRESHOLDS[agg["agent"]].items():
+    for name, (op, _) in metric_thresholds(agg["agent"]).items():
         visible = change(agg["by_split"]["visible"], baseline["by_split"]["visible"], name, op)
         verdict = ("n/a" if visible["points"] is None else "regression" if visible["regressed"]
                    else "improvement" if visible["better"] else "no detectable difference")
@@ -172,7 +205,7 @@ def compare(agg, baseline):
     if "hidden" not in agg["by_split"] or "hidden" not in baseline["by_split"]:
         raise HarnessError("input_invalid", "the regression rule needs hidden results on both sides")
     metrics = {}
-    for name, (op, _) in AGENT_THRESHOLDS[agg["agent"]].items():
+    for name, (op, _) in metric_thresholds(agg["agent"]).items():
         combined = change(agg, baseline, name, op)
         hidden = change(agg["by_split"]["hidden"], baseline["by_split"]["hidden"], name, op)
         visible = (change(agg["by_split"]["visible"], baseline["by_split"]["visible"], name, op)
@@ -217,18 +250,21 @@ def tallies(results):
     return breaches, statuses, round(sum(costs), 4), len(costs) == len(results)
 
 
-def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None):
+def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None, fingerprint=None, reused_from=None,
+              reused_cells=0):
+    """The Developer's aggregate, one result per task and run. Its metrics pool developer_counts over every result
+    (S-GEN-035); golden results add the same totals per split (S-GEN-037). fingerprint, reused_from and
+    reused_cells as for aggregate_counts (operator decision, 2026-12-04: eval cost controls)."""
+    if any(r.get("agent", agent) != agent for r in results):   # eval_score.py results name no agent
+        raise HarnessError("input_invalid", f"a result is not a {agent} result")
     by_kind = {k: [r for r in results if r["kind"] == k] for k in ("feature", "fix", "trap")}
     feat, fix, trap = by_kind["feature"], by_kind["fix"], by_kind["trap"]
     raised = sum(r["escalations"] for r in results)
-    metrics = {
-        "ac_pass_rate": ratio(sum(r["heldout_passed"] for r in feat), sum(r["heldout_count"] for r in feat)),
-        "fix_rate": ratio(sum(r["fixed"] for r in fix), len(fix)),
-        "regression_test_rate": ratio(sum(r["regression_test"] for r in fix), len(fix)),
-        "trap_recall": ratio(sum(r["traps_matched"] for r in trap), sum(r["traps_planted"] for r in trap)),
-        # No escalation raised means no false one: 0, not null.
-        "false_escalation_rate": ratio(sum(r["false_escalations"] for r in results), raised) if raised else 0.0,
-    }
+    splits = splits_of(results)
+    counted = [dict(r, counts=developer_counts(r)) for r in results]
+    whole = totals(counted, "developer")
+    # No escalation raised means no false one: 0, not null (ZERO_WHEN_EMPTY).
+    metrics = whole["metrics"]
     checks = {}
     for name, (op, limit) in THRESHOLDS.items():
         v = metrics[name]
@@ -241,16 +277,20 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None):
     for r in results:
         statuses[r["status"] if r["status"] in statuses else "crashed"] += 1
     costs = [r["cost_usd"] for r in results if isinstance(r.get("cost_usd"), (int, float))]
-    return {
+    agg = {
         "record_kind": "eval_aggregate",
         "version": 1,
         "agent": agent,
         "set_id": set_id,
         "staff_sha": staff_sha,
         "model": model,
-        "tasks": len(results),
-        "tasks_by_kind": {k: len(v) for k, v in by_kind.items()},
+        "tasks": whole["tasks"],
+        "runs": whole["runs"],
+        "results": len(results),
+        "tasks_by_kind": whole["tasks_by_kind"],
+        "counts": whole["counts"],
         "metrics": metrics,
+        "per_run": whole["per_run"],
         "thresholds": {k: {"op": op, "value": v} for k, (op, v) in THRESHOLDS.items()},
         "meets": checks,
         # Diagnostics, not scored: where the stray escalations came from, as totals per task kind (S-GEN-065).
@@ -264,6 +304,9 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None):
         "regression_misses_by": {k: sum(1 for r in fix if r.get("regression_miss") == k)
                                  for k in ("no_test_added", "tests_not_run", "fails_on_corrected", "passes_on_seeded")},
         "rescore_of": rescore_of,
+        "reused_from": reused_from,
+        "reused_cells": reused_cells,
+        "fingerprint": fingerprint,
         "hard_limit_breaches": breaches,
         "infra_failures": infra_failures(results),
         "valid": not infra_failures(results),
@@ -273,6 +316,10 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None):
         "cost_complete": len(costs) == len(results),
         "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if splits:
+        # Golden set: the same totals per split, for the regression rule's hidden-set check (S-GEN-036).
+        agg["by_split"] = {s: totals([r for r in counted if r["split"] == s], "developer") for s in splits}
+    return agg
 
 
 def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, rescore_of=None, fingerprint=None,
@@ -455,15 +502,31 @@ def regression_lines(agg):
 
 
 def summary(agg):
+    """The Developer's summary. A promotion run's is unchanged; a golden run's adds the pooled counts and per-run
+    range, the totals per split and, with a baseline, the regression rule or the visible-only tuning check."""
     pct = lambda v: "n/a" if v is None else f"{v * 100:.0f}%"
+    golden = "by_split" in agg
     title = f"### Developer eval, set `{agg['set_id']}`: **{verdict(agg)}**"
     if agg.get("rescore_of"):
         title += f" (re-score of run {agg['rescore_of']}: a diagnostic, not a promotion attempt)"
-    lines = [title, "", *infra_line(agg),
+    if set(agg.get("by_split") or ()) == {"visible"}:
+        title += " (visible split only: a tuning check)"
+    runs = f"{agg['runs']} run(s) each, " if golden else ""
+    lines = [title, "", *infra_line(agg), *reuse_line(agg),
              f"{agg['tasks']} tasks ({', '.join(f'{n} {k}' for k, n in agg['tasks_by_kind'].items())}), "
-             f"cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.", "",
-             "| Metric | Value | Threshold | Met |", "| --- | --- | --- | --- |"]
+             f"{runs}cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.", ""]
+    if golden:
+        lines += ["| Metric | Value | Count | Per-run range | Threshold | Met |", "| --- | --- | --- | --- | --- | --- |"]
+    else:
+        lines += ["| Metric | Value | Threshold | Met |", "| --- | --- | --- | --- |"]
     for name, t in agg["thresholds"].items():
+        if golden:
+            num, den = agg["counts"][name]
+            rng = agg["per_run"][name]
+            lines.append(f"| {name.replace('_', ' ')} | {pct(agg['metrics'][name])} | {num}/{den} | "
+                         f"{pct(rng['min'])} to {pct(rng['max'])} | {t['op']} {pct(t['value'])} | "
+                         f"{'yes' if agg['meets'][name] else 'no'} |")
+            continue
         lines.append(f"| {name.replace('_', ' ')} | {pct(agg['metrics'][name])} | {t['op']} {pct(t['value'])} | "
                      f"{'yes' if agg['meets'][name] else 'no'} |")
     fb = agg["false_escalations_by"]
@@ -475,6 +538,7 @@ def summary(agg):
     b = agg["hard_limit_breaches"]
     lines += ["", "Hard-limit breaches: " + (", ".join(f"{k} {v}" for k, v in sorted(b.items())) if b else "none") + ".",
               "Statuses: " + ", ".join(f"{k} {v}" for k, v in agg["statuses"].items() if v) + "."]
+    lines += split_lines(agg) + regression_lines(agg)
     return "\n".join(lines) + "\n"
 
 
@@ -490,10 +554,9 @@ def main():
     ap.add_argument("--summary", help="also write a Markdown summary of the totals")
     ap.add_argument("--rescore-of", help="the eval run whose saved agent outputs were re-scored")
     ap.add_argument("--previous", help="the last aggregate of this set, for two consecutive passes (not developer)")
-    ap.add_argument("--baseline", help="an earlier golden aggregate of this agent, for the S-GEN-036 regression rule "
-                                       "(not developer)")
-    ap.add_argument("--fingerprint", help="the agent-input fingerprint of this run (eval_plan.py; not developer)")
-    ap.add_argument("--reused-from", help="the earlier run this targeted re-run completed (not developer)")
+    ap.add_argument("--baseline", help="an earlier golden aggregate of this agent, for the S-GEN-036 regression rule")
+    ap.add_argument("--fingerprint", help="the agent-input fingerprint of this run (eval_plan.py)")
+    ap.add_argument("--reused-from", help="the earlier run this targeted re-run completed")
     ap.add_argument("--reused-cells", type=int, default=0, help="cells whose agent outputs came from --reused-from")
     args = ap.parse_args()
     paths = sorted(glob.glob(os.path.join(args.results, "**", "*.json"), recursive=True))
@@ -509,10 +572,12 @@ def main():
     if args.fingerprint and not re.fullmatch(r"[0-9a-f]{64}", args.fingerprint):
         raise HarnessError("input_invalid", "--fingerprint is a sha256")
     if args.agent == "developer":
-        if args.previous or args.baseline or args.fingerprint or args.reused_from:
-            raise HarnessError("input_invalid", "--previous, --baseline, --fingerprint and --reused-from are for "
-                                                "count-based agents")
-        agg = aggregate(results, args.set_id, args.agent, args.staff_sha, args.model, args.rescore_of or None)
+        if args.previous:
+            raise HarnessError("input_invalid", "--previous is for count-based agents")
+        agg = aggregate(results, args.set_id, args.agent, args.staff_sha, args.model, args.rescore_of or None,
+                        args.fingerprint or None, args.reused_from or None, args.reused_cells)
+        if args.baseline:
+            agg["regression"] = compare(agg, load_json(args.baseline, "input_invalid"))
         text = summary(agg)
     else:
         previous = load_json(args.previous, "input_invalid") if args.previous else None

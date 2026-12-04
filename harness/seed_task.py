@@ -3,14 +3,15 @@
   request   Write the seeding request: the kind and slot, the tickets of the set's stored tasks (so the
             agent writes something different; `--set-dir` may repeat), and on a retry the refused attempt
             with its check result. For the Architect, also the slot's `plan`: the exact plant counts
-            (ARCH_SLOT_PLAN for the promotion set, ARCH_GOLDEN_PLAN for `--set golden`).
+            (ARCH_SLOT_PLAN for the promotion set, ARCH_GOLDEN_PLAN for `--set golden`). For a Developer
+            golden trap slot, the `plan` names the trap's type (DEV_GOLDEN_PLAN).
   assemble  Check the seeding agent's envelope (cost, schema, kind) and turn its output into a task file:
             an opaque ID, the set, the pinned product commit and provenance. A golden bundle also gets its
             slot's split, visible or hidden (S-GEN-037). The validity check runs next, in a job with no
             secrets: seed_check.py for the Developer, arch_eval.py check for the Architect.
 
-`--agent developer` (the default) or `--agent architect`; `--set golden` is the Architect's only. Nothing here
-prints task content.
+`--agent developer` (the default) or `--agent architect`; both have a golden set (`--set golden`, whose slot
+sets the split). Nothing here prints task content.
 """
 import argparse
 import glob
@@ -57,6 +58,22 @@ ARCH_GOLDEN_PLAN = {
               for slot, q, n in zip(range(1, 5), [2, 1, 3, 2], [1, 0, 0, 1])],
 }
 ARCH_SLOT_PLANS = {"promotion": ARCH_SLOT_PLAN, "golden": ARCH_GOLDEN_PLAN}
+# The Developer golden set's slots (S-DEV-036): 10 feature, 6 fix, 4 trap, 2 of the traps a requirement defect
+# and 2 a design need. Each slot's side of the 70/30 split is stratified by kind (S-GEN-037), as for the
+# Architect's golden set: feature 1 to 7, fix 1 to 4 and trap 1 to 3 visible; feature 8 to 10, fix 5 and 6 and
+# trap 4 hidden, so 14 visible and 6 hidden and the hidden set alone measures every primary metric. Traps are
+# stratified as one kind, as the S-DEV-036 row counts them (operator decision pending: one hidden trap, a
+# design need). A trap slot's `trap` is the type the seeding agent plants and the validity check holds it to:
+# `requirement_defect` (trap keys with defect kinds) or `design_need` (keys with design needs). Feature and fix
+# slots plan nothing beyond their split. The split never reaches the seeding agent.
+DEV_TRAP_TYPES = ("requirement_defect", "design_need")
+DEV_GOLDEN_PLAN = {
+    "feature": [{"split": "hidden" if slot > 7 else "visible"} for slot in range(1, 11)],
+    "fix": [{"split": "hidden" if slot > 4 else "visible"} for slot in range(1, 7)],
+    "trap": [{"trap": t, "split": s} for t, s in (("requirement_defect", "visible"), ("design_need", "visible"),
+                                                  ("requirement_defect", "visible"), ("design_need", "hidden"))],
+}
+SLOT_PLANS = {"architect": ARCH_SLOT_PLANS, "developer": {"golden": DEV_GOLDEN_PLAN}}
 
 
 def check_kind(agent, kind):
@@ -64,21 +81,21 @@ def check_kind(agent, kind):
         raise HarnessError("input_invalid", f"a {agent} task is one of {', '.join(AGENT_KINDS[agent])}")
 
 
-def check_set(agent, set_):
-    if set_ == "golden" and agent != "architect":
-        raise HarnessError("input_invalid", "the golden set here is the Architect's")
-
-
-def slot_entry(kind, slot, set_="promotion"):
-    plans = ARCH_SLOT_PLANS.get(set_, ARCH_SLOT_PLAN)[kind]
+def slot_entry(kind, slot, set_="promotion", agent="architect"):
+    plans = SLOT_PLANS[agent].get(set_, ARCH_SLOT_PLAN if agent == "architect" else None)
+    if plans is None:
+        raise HarnessError("input_invalid", f"the {agent} {set_} set has no slot plan")
+    plans = plans[kind]
     if not str(slot).isdigit() or not 1 <= int(slot) <= len(plans):
-        raise HarnessError("input_invalid", f"an Architect {set_} {kind} slot is 1 to {len(plans)}")
+        who = "an Architect" if agent == "architect" else "a Developer"
+        raise HarnessError("input_invalid", f"{who} {set_} {kind} slot is 1 to {len(plans)}")
     return plans[int(slot) - 1]
 
 
-def slot_plan(kind, slot, set_="promotion"):
-    """The slot's exact plant counts, for the seeding agent and the validity check. Never the split."""
-    return {k: v for k, v in slot_entry(kind, slot, set_).items() if k != "split"}
+def slot_plan(kind, slot, set_="promotion", agent="architect"):
+    """The slot's plan (the Architect's exact plant counts, a Developer trap's type), for the seeding agent and
+    the validity check. Never the split."""
+    return {k: v for k, v in slot_entry(kind, slot, set_, agent).items() if k != "split"}
 
 
 def opaque_id():
@@ -87,7 +104,6 @@ def opaque_id():
 
 def cmd_request(args):
     check_kind(args.agent, args.kind)
-    check_set(args.agent, args.set)
     existing = []
     for path in sorted(p for d in args.set_dir for p in glob.glob(os.path.join(d, "*.json"))):
         t = load_json(path, "input_invalid")
@@ -96,6 +112,10 @@ def cmd_request(args):
     req = {"kind": args.kind, "slot": args.slot, "set": args.set, "existing": existing}
     if args.agent == "architect":
         req["plan"] = slot_plan(args.kind, args.slot, args.set)
+    elif args.set == "golden":
+        plan = slot_plan(args.kind, args.slot, args.set, args.agent)
+        if plan:
+            req["plan"] = plan   # a trap's type; a feature or fix slot plans nothing
     if args.previous_task and os.path.exists(args.previous_task):
         prev = load_json(args.previous_task, "input_invalid")
         check = load_json(args.previous_check, "input_invalid") if args.previous_check and os.path.exists(args.previous_check) else {}
@@ -119,11 +139,10 @@ def architect_task(out, args):
 
 def cmd_assemble(args):
     check_kind(args.agent, args.kind)
-    check_set(args.agent, args.set)
     if args.set == "golden":
         if args.slot is None:
             raise HarnessError("input_invalid", "a golden bundle needs --slot, for its split")
-        args.split = slot_entry(args.kind, args.slot, args.set)["split"]
+        args.split = slot_entry(args.kind, args.slot, args.set, args.agent)["split"]
     result = {"ok": False, "reason": None}
     try:
         env = load_json(args.envelope, "envelope_invalid")
@@ -146,6 +165,8 @@ def cmd_assemble(args):
                 task["trap"] = out["trap"]
             if out.get("seed"):
                 task["seed"] = out["seed"]
+            if args.set == "golden":
+                task["split"] = args.split   # golden tasks are never holdout seeds (S-GEN-038)
         with tempfile.TemporaryDirectory() as tmp:
             p = os.path.join(tmp, "task.json")
             write_json(p, task)

@@ -44,6 +44,23 @@ set** (S-DEV-036): 10 tasks, 5 feature, 3 fix, 2 trap, written by the seeding ag
 Not checked yet: the S-DEV-018 flags a task doesn't expect, and test citations (both hard limits in
 S-DEV-036); the maintainability judge (reported, not gating).
 
+## Developer golden set (S-DEV-036, S-GEN-037)
+
+20 tasks (`set: golden`), no holdout seeds: 10 feature, 6 fix, 4 trap (2 requirement defects, 2 design
+needs). `DEV_GOLDEN_PLAN` in `seed_task.py` sets each slot's split, stratified by kind as for the Architect:
+feature 1 to 7, fix 1 to 4 and trap 1 to 3 visible; feature 8 to 10, fix 5 to 6 and trap 4 hidden (14 visible,
+6 hidden). Trap slots 1 and 3 plant a requirement defect, 2 and 4 a design need: the request's `plan.trap`
+tells the seeding agent, and `seed_check.py --request` refuses the other type (`plan_mismatch`). Each task
+carries its `split`; the split never reaches the seeding agent. Visible tasks wait in staff-evals-private under
+`golden-visible/developer/` until the eval runner can publish them, as the Architect's do.
+
+`eval_score.py --run N` records the run, and a golden task's result its split. `eval_aggregate.py` turns each
+Developer result into a [num, den] per metric (the S-DEV-036 formulas) and pools them over task x run
+(S-GEN-035), so a promotion set's values are the ones the per-kind formulas gave. On golden results it adds
+the totals per split, and `--baseline` applies the regression rule (S-GEN-036) or, for a visible-only run, the
+tuning check, as for the Architect. `eval_plan.py` fingerprints the Developer's agent-job inputs for the
+golden set's cost controls. The golden set never promotes.
+
 ## Architect bundles (S-ARCH-049)
 
 The Architect's promotion set is 10 **design bundles**: 8 seeded with holdout seeds, 2 held-out clean.
