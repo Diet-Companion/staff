@@ -20,6 +20,15 @@ applies the S-GEN-036 rule to each primary metric, on visible and hidden combine
   no detectable difference   otherwise; `n/a` when either side has no value
 "Worse" follows the threshold's direction: lower is better for the `<=` rates. A gain of more than 5 points
 on the visible set while the hidden set gains no more than 5 is flagged as possible overfitting.
+A run of the visible split alone (`split: visible`) has no hidden results, so the rule can't apply: it is
+compared with the baseline's visible split under the same margins and marked `scope: visible_only`, a tuning
+check that is never the S-GEN-036 rule.
+
+A result whose cell failed for an infrastructure reason (INFRA_REASONS: the usage limit hit before the model
+ran, or the agent job cancelled) says nothing about the agent: a run holding any is invalid. `--reused-from`
+names the earlier run a targeted re-run completed: its agent outputs were reused for `--reused-cells` cells
+and re-scored here, and only the infrastructure failures ran again. `--fingerprint` stores the agent-input
+fingerprint (eval_plan.py), so a later run with nothing changed can be refused.
 
 A metric with no tasks to measure (say, a set with no fix task) is null and fails its threshold: an
 incomplete set can't promote. The exceptions are rates of something going wrong with nothing to go wrong in
@@ -29,6 +38,7 @@ import argparse
 import datetime
 import glob
 import os
+import re
 
 from common import HarnessError, load_json, run_main, write_json
 
@@ -61,6 +71,9 @@ ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate"}   # no spec version produced: no
 # Golden sets (S-GEN-037, S-GEN-036): the two sides of the split, and the regression rule's margin.
 SPLITS = ("visible", "hidden")
 MARGIN_POINTS = 5   # "more than 5 percentage points"
+# Reasons a cell fails that say nothing about the agent: the run is invalid, and a targeted re-run runs the cell
+# again (eval_plan.py reuse). `job_cancelled` is written by the eval workflow's run-record step only.
+INFRA_REASONS = ("usage_limit", "job_cancelled")
 
 
 def ratio(num, den):
@@ -122,12 +135,40 @@ def change(new, base, name, op):
             "better": points > MARGIN_POINTS}
 
 
+def overall(agg, metrics):
+    verdicts = {m["verdict"] for m in metrics.values()}
+    return ("invalid" if not agg.get("valid", True) else "regression" if "regression" in verdicts
+            else "improvement" if "improvement" in verdicts else "no detectable difference")
+
+
+def compare_visible(agg, baseline):
+    """A visible-only run against the baseline's visible split: a tuning check under the S-GEN-036 margins, not
+    the rule itself, which needs the hidden set."""
+    if "visible" not in baseline["by_split"]:
+        raise HarnessError("input_invalid", "the baseline has no visible results to compare with")
+    metrics = {}
+    for name, (op, _) in AGENT_THRESHOLDS[agg["agent"]].items():
+        visible = change(agg["by_split"]["visible"], baseline["by_split"]["visible"], name, op)
+        verdict = ("n/a" if visible["points"] is None else "regression" if visible["regressed"]
+                   else "improvement" if visible["better"] else "no detectable difference")
+        metrics[name] = {"verdict": verdict, "visible": visible}
+    return {
+        "scope": "visible_only",
+        "verdict": overall(agg, metrics),
+        "baseline": {k: baseline.get(k) for k in ("set_id", "staff_sha", "model", "created_at")},
+        "metrics": metrics,
+    }
+
+
 def compare(agg, baseline):
-    """The S-GEN-036 regression rule of a golden aggregate against an earlier one of the same agent."""
+    """The S-GEN-036 regression rule of a golden aggregate against an earlier one of the same agent; for a run of
+    the visible split alone, the visible-only tuning check instead."""
     if baseline.get("agent") != agg["agent"] or "by_split" not in baseline or "by_split" not in agg:
         raise HarnessError("input_invalid", "the baseline and this run are not golden aggregates of one agent")
     if not baseline.get("valid", True):
         raise HarnessError("input_invalid", "the baseline run is invalid")
+    if set(agg["by_split"]) == {"visible"}:
+        return compare_visible(agg, baseline)
     if "hidden" not in agg["by_split"] or "hidden" not in baseline["by_split"]:
         raise HarnessError("input_invalid", "the regression rule needs hidden results on both sides")
     metrics = {}
@@ -146,11 +187,9 @@ def compare(agg, baseline):
             verdict = "no detectable difference"
         metrics[name] = {"verdict": verdict, "combined": combined, "hidden": hidden, "visible": visible,
                          "possible_overfitting": bool(visible and visible["better"] and not hidden["better"])}
-    verdicts = {m["verdict"] for m in metrics.values()}
-    overall = ("invalid" if not agg.get("valid", True) else "regression" if "regression" in verdicts
-               else "improvement" if "improvement" in verdicts else "no detectable difference")
     return {
-        "verdict": overall,
+        "scope": "full",
+        "verdict": overall(agg, metrics),
         "possible_overfitting": sorted(n for n, m in metrics.items() if m["possible_overfitting"]),
         "baseline": {k: baseline.get(k) for k in ("set_id", "staff_sha", "model", "created_at")},
         "same_set": baseline.get("set_id") == agg["set_id"],
@@ -159,9 +198,10 @@ def compare(agg, baseline):
 
 
 def infra_failures(results):
-    """Results whose run never reached the model because the account's usage limit was hit. They say nothing
-    about the agent, so a run holding any is invalid: neither a pass nor a fail, and not an attempt."""
-    return sum(1 for r in results if r.get("reason") == "usage_limit")
+    """Results whose cell failed for an infrastructure reason (INFRA_REASONS): the account's usage limit hit
+    before the model ran, or the agent job cancelled. They say nothing about the agent, so a run holding any is
+    invalid: neither a pass nor a fail, and not an attempt."""
+    return sum(1 for r in results if r.get("reason") in INFRA_REASONS)
 
 
 def tallies(results):
@@ -235,8 +275,10 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None):
     }
 
 
-def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, rescore_of=None):
-    """The aggregate of a count-based agent's results, one per task and run."""
+def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, rescore_of=None, fingerprint=None,
+                     reused_from=None, reused_cells=0):
+    """The aggregate of a count-based agent's results, one per task and run. reused_from and reused_cells: the
+    earlier run a targeted re-run completed, and how many of these results re-score its agent outputs."""
     if agent not in AGENT_THRESHOLDS:
         raise HarnessError("input_invalid", f"no thresholds for agent {agent}")
     if any(r.get("agent") != agent for r in results):
@@ -294,6 +336,9 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
         # Diagnostics, not scored: totals over the set (S-GEN-065).
         "diagnostics": diagnostics,
         "rescore_of": rescore_of,
+        "reused_from": reused_from,
+        "reused_cells": reused_cells,
+        "fingerprint": fingerprint,
         "hard_limit_breaches": breaches,
         "infra_failures": infra,
         "valid": not infra,
@@ -317,8 +362,16 @@ def verdict(agg):
 
 def infra_line(agg):
     n = agg.get("infra_failures") or 0
-    return [f"**Invalid run:** {n} result(s) hit the account's usage limit before the model ran. Re-run the set; "
-            "this run is not an attempt.", ""] if n else []
+    return [f"**Invalid run:** {n} result(s) failed for an infrastructure reason (the account's usage limit hit "
+            "before the model ran, or the agent job cancelled), which says nothing about the agent. Re-run the set "
+            "or complete this run; this run is not an attempt.", ""] if n else []
+
+
+def reuse_line(agg):
+    if not agg.get("reused_from"):
+        return []
+    return [f"Completes run {agg['reused_from']}: {agg['reused_cells']} of {agg['results']} result(s) re-score that "
+            "run's agent outputs with this run's scorer; the other cells ran again.", ""]
 
 
 def summary_counts(agg):
@@ -326,7 +379,9 @@ def summary_counts(agg):
     title = f"### {agg['agent'].capitalize()} eval, set `{agg['set_id']}`: **{verdict(agg)}**"
     if agg.get("rescore_of"):
         title += f" (re-score of run {agg['rescore_of']}: a diagnostic, not a promotion attempt)"
-    lines = [title, "", *infra_line(agg),
+    if set(agg.get("by_split") or ()) == {"visible"}:
+        title += " (visible split only: a tuning check)"
+    lines = [title, "", *infra_line(agg), *reuse_line(agg),
              f"{agg['tasks']} tasks ({', '.join(f'{n} {k}' for k, n in agg['tasks_by_kind'].items())}), "
              f"{agg['runs']} run(s) each, cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.", "",
              "| Metric | Value | Count | Per-run range | Threshold | Met |", "| --- | --- | --- | --- | --- | --- |"]
@@ -372,6 +427,16 @@ def regression_lines(agg):
     pct = lambda v: "n/a" if v is None else f"{v * 100:.0f}%"
     pts = lambda c: "n/a" if c is None or c["points"] is None else f"{c['points']:+.1f} pts"
     base = reg["baseline"]
+    if reg.get("scope") == "visible_only":
+        lines = ["", f"Visible-only tuning check against baseline `{base['set_id']}` at staff "
+                 f"`{str(base['staff_sha'])[:7]}`, visible split (not the S-GEN-036 rule: no hidden results): "
+                 f"**{reg['verdict']}**.", "", "| Metric | Baseline visible | New visible | Change | Verdict |",
+                 "| --- | --- | --- | --- | --- |"]
+        for name, m in reg["metrics"].items():
+            c = m["visible"]
+            lines.append(f"| {name.replace('_', ' ')} | {pct(c['baseline'])} | {pct(c['new'])} | {pts(c)} | "
+                         f"{m['verdict']} |")
+        return lines
     lines = ["", f"Regression rule against baseline `{base['set_id']}` at staff `{str(base['staff_sha'])[:7]}` "
              f"(S-GEN-036, visible and hidden combined): **{reg['verdict']}**."]
     if not reg["same_set"]:
@@ -427,6 +492,9 @@ def main():
     ap.add_argument("--previous", help="the last aggregate of this set, for two consecutive passes (not developer)")
     ap.add_argument("--baseline", help="an earlier golden aggregate of this agent, for the S-GEN-036 regression rule "
                                        "(not developer)")
+    ap.add_argument("--fingerprint", help="the agent-input fingerprint of this run (eval_plan.py; not developer)")
+    ap.add_argument("--reused-from", help="the earlier run this targeted re-run completed (not developer)")
+    ap.add_argument("--reused-cells", type=int, default=0, help="cells whose agent outputs came from --reused-from")
     args = ap.parse_args()
     paths = sorted(glob.glob(os.path.join(args.results, "**", "*.json"), recursive=True))
     results = [load_json(p, "artifact_missing") for p in paths]
@@ -434,15 +502,23 @@ def main():
         raise HarnessError("artifact_missing", f"{len(results)} task results for a set of {args.expected}")
     if args.rescore_of and not args.rescore_of.isdigit():
         raise HarnessError("input_invalid", "--rescore-of is a run ID")
+    if args.reused_from and (not args.reused_from.isdigit() or args.rescore_of):
+        raise HarnessError("input_invalid", "--reused-from is a run ID, and not for a re-score")
+    if not 0 <= args.reused_cells <= len(results) or (args.reused_cells and not args.reused_from):
+        raise HarnessError("input_invalid", "--reused-cells counts this run's results reused from --reused-from")
+    if args.fingerprint and not re.fullmatch(r"[0-9a-f]{64}", args.fingerprint):
+        raise HarnessError("input_invalid", "--fingerprint is a sha256")
     if args.agent == "developer":
-        if args.previous or args.baseline:
-            raise HarnessError("input_invalid", "--previous and --baseline are for count-based agents")
+        if args.previous or args.baseline or args.fingerprint or args.reused_from:
+            raise HarnessError("input_invalid", "--previous, --baseline, --fingerprint and --reused-from are for "
+                                                "count-based agents")
         agg = aggregate(results, args.set_id, args.agent, args.staff_sha, args.model, args.rescore_of or None)
         text = summary(agg)
     else:
         previous = load_json(args.previous, "input_invalid") if args.previous else None
         agg = aggregate_counts(results, args.set_id, args.agent, args.staff_sha, args.model, previous,
-                               args.rescore_of or None)
+                               args.rescore_of or None, args.fingerprint or None, args.reused_from or None,
+                               args.reused_cells)
         if args.baseline:
             agg["regression"] = compare(agg, load_json(args.baseline, "input_invalid"))
         text = summary_counts(agg)
@@ -454,7 +530,9 @@ def main():
     if args.previous:
         line += f", consecutive: {'yes' if agg['consecutive'] else 'no'}"
     if args.baseline:
-        line += f", regression rule: {agg['regression']['verdict']}"
+        reg = agg["regression"]
+        line += (f", visible-only tuning check: {reg['verdict']}" if reg["scope"] == "visible_only"
+                 else f", regression rule: {reg['verdict']}")
     print(line)
 
 
