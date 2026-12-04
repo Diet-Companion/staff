@@ -308,7 +308,30 @@ class AggregateTest(unittest.TestCase):
         agg = self.agg(results, previous=dict(self.agg(self.promotion()), staff_sha="0" * 40))
         self.assertEqual((agg["valid"], agg["infra_failures"], agg["passed"], agg["consecutive"]), (False, 1, False, False))
         self.assertIn("**invalid**", summary_counts(agg))
-        self.assertIn("hit the account's usage limit", summary_counts(agg))
+        self.assertIn("1 result(s) failed for an infrastructure reason (the account's usage limit hit before the "
+                      "model ran, or the agent job cancelled)", summary_counts(agg))
+
+    def test_cancelled_job_makes_the_run_invalid(self):
+        results = self.promotion()
+        results[2] = dict(results[2], status="crashed", reason="job_cancelled", breaches=[])
+        results[5] = dict(results[5], status="crashed", reason="usage_limit", breaches=[])
+        agg = self.agg(results)
+        self.assertEqual((agg["valid"], agg["infra_failures"], agg["passed"]), (False, 2, False))
+        self.assertIn("**Invalid run:** 2 result(s) failed for an infrastructure reason", summary_counts(agg))
+        results[2] = dict(results[2], reason="stage_violation")                 # agent-caused: a fail, not invalid
+        results[5] = dict(results[5], reason="claude_timeout")
+        agg = self.agg(results)
+        self.assertEqual((agg["valid"], agg["infra_failures"]), (True, 0))
+
+    def test_reused_cells_and_fingerprint(self):
+        agg = aggregate_counts(self.promotion(), "set-1", "architect", "0" * 40, "m", fingerprint="f" * 64,
+                               reused_from="46131904152", reused_cells=4)
+        self.assertEqual((agg["fingerprint"], agg["reused_from"], agg["reused_cells"]), ("f" * 64, "46131904152", 4))
+        self.assertIn("Completes run 46131904152: 4 of 10 result(s) re-score that run's agent outputs with this "
+                      "run's scorer; the other cells ran again.", summary_counts(agg))
+        agg = self.agg(self.promotion())
+        self.assertEqual((agg["fingerprint"], agg["reused_from"], agg["reused_cells"]), (None, None, 0))
+        self.assertNotIn("Completes run", summary_counts(agg))
 
     def test_unrecorded_figures_are_reported_not_gated(self):
         rs = self.promotion()
@@ -513,7 +536,32 @@ class GoldenAggregateTest(unittest.TestCase):
             with self.assertRaises(HarnessError):
                 compare(self.agg(golden()), baseline)
         with self.assertRaises(HarnessError):                                       # no hidden results
-            compare(self.agg([r for r in golden() if r["split"] == "visible"]), self.agg(golden()))
+            compare(self.agg(golden()), self.agg([r for r in golden() if r["split"] == "visible"]))
+        self.assertEqual(compare(self.agg(golden()), self.agg(golden()))["scope"], "full")
+
+    def test_visible_only_tuning_check(self):
+        visible = lambda rs: [r for r in rs if r["split"] == "visible"]
+        base = self.agg(golden(misses={"conflict_recall": (0, 3)}))                 # hidden misses don't count here
+        new = self.agg(visible(golden(misses={"conflict_recall": (1, 0)})), "golden-v")   # 13 of 14: -7.1 points
+        reg = compare(new, base)
+        self.assertEqual((reg["scope"], reg["verdict"]), ("visible_only", "regression"))
+        self.assertEqual(reg["metrics"]["conflict_recall"]["visible"]["points"], -7.14)
+        self.assertNotIn("hidden", json.dumps(reg))
+        self.assertEqual(compare(self.agg(visible(golden()), "golden-v"), base)["verdict"], "no detectable difference")
+        self.assertEqual(compare(self.agg(visible(golden())), self.agg(visible(golden(misses={"conflict_recall": (2, 0)}))))
+                         ["verdict"], "improvement")                                # visible-only baseline: fine too
+        text = summary_counts(dict(new, regression=reg))
+        self.assertIn("(visible split only: a tuning check)", text)
+        self.assertIn("Visible-only tuning check against baseline `golden-1` at staff `0000000`, visible split (not the "
+                      "S-GEN-036 rule: no hidden results): **regression**.", text)
+        self.assertIn("| conflict recall | 100% | 93% | -7.1 pts | regression |", text)
+        self.assertNotIn("Regression rule", text)
+        self.assertNotIn("another set", text)                                       # its set always differs
+        with self.assertRaises(HarnessError):                                       # a baseline with no visible side
+            compare(new, self.agg([r for r in golden() if r["split"] == "hidden"]))
+        rs = visible(golden())
+        rs[0] = dict(rs[0], status="crashed", reason="job_cancelled")
+        self.assertEqual(compare(self.agg(rs), base)["verdict"], "invalid")
 
     def test_cli(self):
         d = tempfile.mkdtemp()
@@ -536,6 +584,28 @@ class GoldenAggregateTest(unittest.TestCase):
         res = run_cli("eval_aggregate.py", "--results", results, "--set-id", "s", "--staff-sha", "0" * 40, "--model", "m",
                       "--expected", "20", "--out", os.path.join(d, "x.json"), "--baseline", first)
         self.assertIn("input_invalid", res.stderr)                      # the Developer path takes no --baseline
+        third = os.path.join(d, "third.json")
+        res = run_cli(*base, "--out", third, "--fingerprint", "a" * 64, "--reused-from", "123", "--reused-cells", "7")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(third) as fh:
+            self.assertEqual({k: v for k, v in json.load(fh).items() if k in ("fingerprint", "reused_from", "reused_cells")},
+                             {"fingerprint": "a" * 64, "reused_from": "123", "reused_cells": 7})
+        for bad in (["--fingerprint", "xyz"], ["--reused-from", "abc"], ["--reused-cells", "3"],
+                    ["--reused-from", "1", "--reused-cells", "21"], ["--reused-from", "1", "--rescore-of", "2"]):
+            res = run_cli(*base, "--out", os.path.join(d, "bad.json"), *bad)
+            self.assertIn("input_invalid", res.stderr, bad)
+        res = run_cli("eval_aggregate.py", "--results", results, "--set-id", "s", "--staff-sha", "0" * 40, "--model", "m",
+                      "--expected", "20", "--out", os.path.join(d, "x.json"), "--fingerprint", "a" * 64)
+        self.assertIn("input_invalid", res.stderr)                      # nor --fingerprint
+        vis = os.path.join(d, "visible")
+        os.makedirs(vis)
+        for r in golden():
+            if r["split"] == "visible":
+                write(vis, f"{r['task_id']}.json", r)
+        res = run_cli("eval_aggregate.py", "--results", vis, "--set-id", "v", "--agent", "architect", "--staff-sha",
+                      "0" * 40, "--model", "m", "--expected", "14", "--out", os.path.join(d, "v.json"), "--baseline", first)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "eval pass: 14 tasks, visible-only tuning check: no detectable difference")
 
 
 if __name__ == "__main__":
