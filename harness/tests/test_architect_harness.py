@@ -1,11 +1,13 @@
 """The Architect's harness path: input, prompt, output checks, comments, run record."""
 import copy
+import datetime
 import json
 import os
 import re
 import tempfile
 import unittest
 
+import yaml
 from helpers import FIXTURES, STAFF, run_cli
 
 from build_input import build
@@ -13,7 +15,7 @@ from common import HarnessError
 from prepare_agent import build_prompt, cli_schema
 from render_architect import MAX_COMMENT_CHARS, fenced, render, req_tickets
 from run_record import role_fields
-from validate_output import architecture_truth, check_architect, check_schema, order_questions
+from validate_output import architecture_truth, check_architect, check_schema, normalise_architect, order_questions
 
 PLUGINS = os.path.join(STAFF, "plugins")
 AGENT = os.path.join(PLUGINS, "staff-engineering", "agents", "architect.md")
@@ -380,6 +382,146 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         with open(os.path.join(out, "00-failure.md")) as fh:
             self.assertTrue(re.match(r"Architect run 123-1 failed: `cost_cap`", fh.read()))
+
+
+class NormaliseArchitectTest(unittest.TestCase):
+    """The harness sets status and revision from main before the checks (operator decision 2026-12-04)."""
+    old = [{"date": "2026-11-20", "change": "Initial draft", "reason": "Design need", "source_ref": f"{REPO}#33"},
+           {"date": "2026-11-21", "change": "Owner signed off", "reason": "Answer", "source_ref": f"{REPO}#33 comment 5"}]
+    new = {"date": "2026-12-04", "change": "Responsibilities extended", "reason": "Design need", "source_ref": f"{REPO}#40"}
+
+    def art(self, doc, kind):
+        return next(a for a in doc["artifacts"] if a["type"] == kind)
+
+    def passes(self, doc, truth):
+        with open(SCHEMA, encoding="utf-8") as fh:
+            check_schema(doc, json.load(fh))
+        check_architect(doc, expect_for(doc), truth=truth)
+
+    def test_no_file_active_becomes_proposed(self):
+        doc = load("architect-design.json")
+        self.art(doc, "component")["status"] = "active"
+        self.art(doc, "adr")["status"] = "accepted"  # no decision: not an answered ADR
+        self.art(doc, "qas")["status"] = "accepted"
+        self.assertEqual(normalise_architect(doc, {}), {"status": 3, "revision": 0})
+        self.assertEqual([a.get("status") for a in doc["artifacts"]], ["draft", "proposed", "proposed", None])
+        self.passes(doc, {})
+        self.assertEqual(normalise_architect(doc, {}), {"status": 0, "revision": 0})  # idempotent
+
+    def test_no_file_version_approved_becomes_draft(self):
+        doc = load("architect-design.json")
+        iface = self.art(doc, "interface")
+        iface["versions"] = [dict(iface["versions"][0], status="approved"),
+                             dict(iface["versions"][0], version="2.0.0", status="deprecated")]
+        self.assertEqual(normalise_architect(doc, {})["status"], 2)
+        self.assertEqual([v["status"] for v in iface["versions"]], ["draft", "draft"])
+        # A version on main keeps its status there; one that isn't becomes a draft.
+        iface["versions"][0]["status"] = "draft"
+        truth = {"IF-003": {"id": "IF-003", "versions": [{"version": "1.0.0", "status": "approved"}]}}
+        self.assertEqual(normalise_architect(doc, truth)["status"], 1)
+        self.assertEqual([v["status"] for v in iface["versions"]], ["approved", "draft"])
+        self.passes(doc, truth)
+
+    def test_rewritten_revision_becomes_main_plus_one_new_entry(self):
+        doc = load("architect-design.json")
+        cmp_ = self.art(doc, "component")
+        on_main = copy.deepcopy(self.old)
+        on_main[0]["date"] = datetime.date(2026, 11, 20)  # YAML front matter reads dates as dates
+        truth = {cmp_["id"]: {"id": cmp_["id"], "status": "proposed", "revision": on_main}}
+        reworded = dict(self.old[1], change="Owner signed off the data owner")
+        earlier = dict(self.new, change="A first try at this run's entry")
+        for given in ([reworded, self.new],  # rewritten and one dropped
+                      [earlier, self.new],  # main's dropped; two new: the last one is kept
+                      list(reversed(self.old)) + [self.new],  # reordered
+                      copy.deepcopy(self.old) + [self.new]):  # already right
+            with self.subTest(given=given):
+                cmp_["revision"] = copy.deepcopy(given)
+                counts = normalise_architect(doc, truth)
+                self.assertEqual(cmp_["revision"], self.old + [self.new])
+                self.assertEqual(counts["revision"], 0 if given == self.old + [self.new] else 1)
+                self.passes(doc, truth)
+        cmp_["revision"] = [copy.deepcopy(self.old[0])]  # no new entry: main's entries only
+        normalise_architect(doc, truth)
+        self.assertEqual(cmp_["revision"], self.old)
+        # No revision on main: the agent's entries stay as they are.
+        cmp_["revision"] = [self.new, earlier]
+        self.assertEqual(normalise_architect(doc, {cmp_["id"]: {"id": cmp_["id"], "status": "proposed"}}),
+                         {"status": 0, "revision": 0})
+        self.assertEqual(cmp_["revision"], [self.new, earlier])
+
+    def test_human_set_status_on_main_is_copied(self):
+        doc = load("architect-design.json")
+        adr, cmp_, qas = self.art(doc, "adr"), self.art(doc, "component"), self.art(doc, "qas")
+        truth = {adr["id"]: {"id": adr["id"], "status": "accepted"},
+                 cmp_["id"]: {"id": cmp_["id"], "status": "active"},
+                 qas["id"]: {"id": qas["id"], "status": "draft"}}
+        for agent_status in ("proposed", "superseded", "rejected"):
+            adr["status"], cmp_["status"], qas["status"] = agent_status, "retired", "accepted"
+            normalise_architect(doc, truth)
+            with self.subTest(agent_status=agent_status):
+                self.assertEqual((adr["status"], cmp_["status"], qas["status"]), ("accepted", "active", "draft"))
+        # Main's value is copied only when the schema allows it; otherwise the check still refuses.
+        truth[cmp_["id"]]["status"] = "approved"
+        cmp_["status"] = "active"
+        normalise_architect(doc, truth)
+        self.assertEqual(cmp_["status"], "active")
+        with self.assertRaises(HarnessError) as ctx:
+            check_architect(doc, expect_for(doc), truth=truth)
+        self.assertEqual(ctx.exception.reason, "stage_violation")
+
+    def test_never_sets_a_human_owned_value(self):
+        doc = load("architect-design.json")
+        ref = f"{REPO}#40 comment 7"
+        adr = self.art(doc, "adr")
+        adr["decision"] = {"outcome": "rejected", "chosen": None, "decided_by": ref}
+        adr["status"] = "rejected"
+        doc["answers_applied"] = [{"target": adr["id"], "field": "decision", "comment_ref": ref}]
+        before = copy.deepcopy(doc)
+        self.assertEqual(normalise_architect(doc, {}), {"status": 0, "revision": 0})  # answered: left to the check
+        self.assertEqual(doc, before)
+        adr["status"] = "accepted"  # disagrees with the decision: not fixed, still refused
+        normalise_architect(doc, {})
+        self.assertEqual(adr["status"], "accepted")
+        with self.assertRaises(HarnessError):
+            check_architect(doc, expect_for(doc))
+        # Only status and revision change: owner fields are the checks' business.
+        doc = load("architect-design.json")
+        self.art(doc, "interface")["compatibility_policy"] = "public"
+        normalise_architect(doc, {})
+        self.assertEqual(self.art(doc, "interface")["compatibility_policy"], "public")
+        with self.assertRaises(HarnessError) as ctx:
+            check_architect(doc, expect_for(doc))
+        self.assertEqual(ctx.exception.reason, "owner_field_set")
+
+    def test_only_at_stage_one_for_status(self):
+        doc = load("architect-design.json")
+        self.art(doc, "component")["status"] = "active"
+        self.assertEqual(normalise_architect(doc, {}, stage=2), {"status": 0, "revision": 0})
+
+    def test_cli_records_counts(self):
+        d = tempfile.mkdtemp()
+        doc = load("architect-design.json")
+        self.art(doc, "component")["status"] = "active"
+        cmp_id = self.art(doc, "component")["id"]
+        self.art(doc, "component")["revision"] = [self.new]
+        os.makedirs(os.path.join(d, "product", "architecture", "catalog", "components"))
+        with open(os.path.join(d, "product", "architecture", "catalog", "components", f"{cmp_id}.md"), "w") as fh:
+            fh.write("---\n" + yaml.safe_dump({"id": cmp_id, "status": "proposed", "revision": self.old}) + "---\n")
+        env = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 6, "duration_ms": 1,
+               "total_cost_usd": 0.42, "result": "", "structured_output": doc}
+        paths = {k: os.path.join(d, f"{k}.json") for k in ("envelope", "input", "out", "result")}
+        for k, v in (("envelope", env), ("input", expect_for(doc))):
+            with open(paths[k], "w") as fh:
+                json.dump(v, fh)
+        res = run_cli("validate_output.py", "--agent", "architect", "--envelope", paths["envelope"],
+                      "--schema", SCHEMA, "--input", paths["input"], "--product-dir", os.path.join(d, "product"),
+                      "--max-run-usd", "4", "--out", paths["out"], "--result", paths["result"])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(paths["result"]) as fh:
+            self.assertEqual(json.load(fh)["normalised"], {"status": 1, "revision": 1})
+        with open(paths["out"]) as fh:
+            out = json.load(fh)
+        self.assertEqual(next(a for a in out["artifacts"] if a["id"] == cmp_id)["revision"], self.old + [self.new])
 
 
 class RunRecordTest(unittest.TestCase):

@@ -255,6 +255,63 @@ def check_assumption_ids(out, truth):
             raise HarnessError("assumption_id_used", f"{where}/id is used by {new[a['id']][1]} for another assumption")
 
 
+# The statuses each type's schema allows: main's value is copied only when it is one of them.
+ARCH_STATUSES = {"adr": {"proposed", "accepted", "rejected", "superseded", "deprecated"},
+                 "component": {"proposed", "active", "deprecated", "retired"},
+                 "qas": {"draft", "accepted", "retired"}}
+ARCH_VERSION_STATUSES = {"draft", "approved", "deprecated", "retired"}
+
+
+def _plain(value):
+    """Front matter as JSON values: YAML reads a date as a date object, the output carries its ISO text."""
+    return json.loads(json.dumps(value, default=str))
+
+
+def normalise_architect(out, truth, stage=1):
+    """Sets each artifact's status and revision bookkeeping from main, in place, before check_architect.
+
+    Operator decision 2026-12-04: the harness does step 10's bookkeeping, so the model can't get it wrong.
+    - Status (stage 1): an ID with a file on main gets main's status, else the stage-1 draft status. An
+      ADR with no file and a decision keeps its status: check_architect holds it to decision.outcome and
+      the decision to a cited operator answer. Each interface version: main's status, else draft.
+    - Revision: an ID whose file on main has revision entries gets those entries verbatim, then the
+      agent's last new entry: the last one not equal to any entry on main. With none, main's entries only.
+    It only ever copies main's value or lowers to the stage-1 status, never another value, so it can't
+    set anything a human owns. Returns how many fields it changed: {status: n, revision: n}."""
+    counts = {"status": 0, "revision": 0}
+
+    def set_status(node, value):
+        if node.get("status") != value:
+            node["status"] = value
+            counts["status"] += 1
+
+    for a in out["artifacts"]:
+        cur = truth.get(a["id"])
+        cur = cur if isinstance(cur, dict) else {}
+        if stage == 1 and a["type"] in ARCH_DRAFT_STATUS:
+            if cur:
+                if cur.get("status") in ARCH_STATUSES[a["type"]]:
+                    set_status(a, cur["status"])
+            elif not (a["type"] == "adr" and a.get("decision")):
+                set_status(a, ARCH_DRAFT_STATUS[a["type"]])
+        if stage == 1 and a["type"] == "interface":
+            kept = {v.get("version"): v.get("status") for v in cur.get("versions") or [] if isinstance(v, dict)}
+            for v in a["versions"]:
+                status = kept.get(v["version"], "draft")
+                if status in ARCH_VERSION_STATUSES:
+                    set_status(v, status)
+        old = cur.get("revision")
+        if isinstance(old, list) and old:
+            old = _plain(old)
+            on_main = {_canonical(e) for e in old}
+            new = [e for e in a.get("revision") or [] if _canonical(e) not in on_main]
+            revision = old + new[-1:]
+            if _canonical(revision) != _canonical(a.get("revision")):
+                a["revision"] = revision
+                counts["revision"] += 1
+    return counts
+
+
 def check_architect(out, expect, stage=1, truth=None):
     """Architect checks JSON Schema can't express (S-ARCH-037). Raises on the first failing check.
 
@@ -723,7 +780,8 @@ def main():
             result.update(metrics(env))
         check_run(env, args.max_run_usd)
         out = extract(env)
-        check_schema(out, load_json(args.schema, "agent_invalid"))
+        schema = load_json(args.schema, "agent_invalid")
+        check_schema(out, schema)
         if args.agent == "reviewer":
             if not args.input:
                 raise HarnessError("input_invalid", "--input is required with --agent reviewer")
@@ -736,6 +794,9 @@ def main():
                 raise HarnessError("input_invalid", "--input is required with --agent architect")
             truth = architecture_truth(args.product_dir) if args.product_dir else {}
             result["questions_reordered"] = order_questions(out)
+            # Status and revision come from main (step 10 of architect.md); the checks below stay as the net.
+            result["normalised"] = normalise_architect(out, truth, args.stage)
+            check_schema(out, schema)  # entries copied from main still fit the schema
             check_architect(out, load_json(args.input, "input_invalid"), args.stage, truth)
         elif args.agent == "developer":
             if not args.input:
