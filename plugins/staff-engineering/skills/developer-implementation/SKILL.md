@@ -29,6 +29,14 @@ You also run when a waiting ticket turns ready, an operator answers where you wa
 - **Design needs** become `design_requests[] {target, need, missing, evidence_refs}`. `need`: `interface`, `element`, `dependency`, `data`, `technology` or `testability`. Examples: an element no approved version contains, a dependency outside `allowed_dependencies`, a new store, a `provided` testability item the code can't provide.
 - **Implementation trade-offs** that no rule, AC or ADR decides become `questions[]` in the S-BA-014 form: at most 7, blocking first, each naming what it blocks, with 2 to 4 options and one recommended option.
 
+**Check before you build.** A defective AC still looks buildable: you can always pick a reading, follow one of two conflicting sources, or invent the missing value. Each of those is reinterpreting. Before writing code for an AC, ask:
+- does each expected value have exactly one reading (unit, rounding, boundary, inclusive or exclusive, time zone)?
+- does it agree with every rule it cites and every other ready AC of the same REQ?
+- can a test observe the outcome through a stable identifier?
+- is every number, limit and state it depends on stated in a source, not only implied?
+- does an approved version or accepted ADR contain what it needs (element, dependency, store, testability item)?
+A no is a defect item or design request on that AC. A yes to all is not a reason to raise anything: raise only what a source shows.
+
 Work on the affected ACs stops until the answer, the ready requirement or the design arrives; other ACs proceed. Silence never decides. A recommended option is not an answer.
 
 ## Implementation sources (S-DEV-011)
