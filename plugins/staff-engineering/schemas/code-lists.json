@@ -1,0 +1,864 @@
+{
+  "plugin": "staff-engineering",
+  "version": 1,
+  "decisions": [
+    "S-GEN-074",
+    "S-ARCH-055",
+    "S-DEV-046",
+    "S-DEVOPS-063"
+  ],
+  "agents": [
+    "architect",
+    "arch-upkeep",
+    "developer",
+    "dev-upkeep",
+    "devops",
+    "ci-upkeep"
+  ],
+  "checks": {
+    "ARCH: Schema, ID": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-005",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "schema_invalid": {},
+        "id_malformed": {},
+        "id_duplicate": {},
+        "check_error": {}
+      }
+    },
+    "ARCH: Lifecycle": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-011",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "merged_proposed": {},
+        "status_change": {},
+        "check_error": {}
+      }
+    },
+    "ARCH: Trace": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-030",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "cites_missing": {},
+        "cites_retired": {},
+        "check_error": {}
+      }
+    },
+    "ARCH: Compatibility": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-022",
+        "S-ARCH-023",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "breaking_without_major": {},
+        "removed_before_sunset": {},
+        "removed_with_consumer": {},
+        "semantic_change_unsigned": {
+          "signoff": true
+        },
+        "check_error": {}
+      }
+    },
+    "ARCH: Conformance": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-027",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "violation_added": {},
+        "differs_from_spec": {},
+        "unspecified_element": {},
+        "check_error": {}
+      }
+    },
+    "ARCH: Source-ref": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-020",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "source_unresolved": {},
+        "check_error": {}
+      }
+    },
+    "ARCH: Owner-field": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-020",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "owner_field_unanswered": {},
+        "check_error": {}
+      }
+    },
+    "ARCH: Gate": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-019",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "checks_failed": {},
+        "decision_incomplete": {},
+        "driver_invalid": {},
+        "ref_unknown": {},
+        "testability_incomplete": {},
+        "review_missing": {},
+        "conflict_undisposed": {},
+        "check_error": {}
+      }
+    },
+    "ARCH: Diff": {
+      "role": "ARCH",
+      "built": false,
+      "refs": [
+        "S-ARCH-044",
+        "S-ARCH-053",
+        "S-ARCH-045",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "adr_deleted": {},
+        "breaking_without_major": {},
+        "removed_before_sunset": {},
+        "removed_with_consumer": {},
+        "cmp_name_changed": {},
+        "upkeep_outside_code_paths": {},
+        "adr_decision_changed": {
+          "signoff": true
+        },
+        "adr_exception_added": {
+          "signoff": true
+        },
+        "adr_status_change": {
+          "signoff": true
+        },
+        "if_loosened": {
+          "signoff": true
+        },
+        "if_policy_changed": {
+          "signoff": true
+        },
+        "semantic_change_unsigned": {
+          "signoff": true
+        },
+        "cmp_widened": {
+          "signoff": true
+        },
+        "cmp_testability_reduced": {
+          "signoff": true
+        },
+        "cmp_remapped": {
+          "signoff": true
+        },
+        "qas_loosened": {
+          "signoff": true
+        },
+        "qas_gap": {
+          "signoff": true
+        },
+        "qas_retired_unreplaced": {
+          "signoff": true
+        },
+        "rule_loosened": {
+          "signoff": true
+        },
+        "overview_id_removed": {
+          "signoff": true
+        },
+        "checklist_item_changed": {
+          "signoff": true
+        },
+        "check_error": {}
+      }
+    },
+    "staff/citation-scan": {
+      "role": "DEV",
+      "built": true,
+      "refs": [
+        "S-DEV-016",
+        "S-DEV-027",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "cite_unknown": {},
+        "cite_retired": {},
+        "code_map_missing": {},
+        "check_error": {}
+      }
+    },
+    "staff/contract-check": {
+      "role": "DEV",
+      "built": true,
+      "refs": [
+        "S-DEV-010",
+        "S-DEV-007",
+        "S-DEV-027",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "summary_missing": {},
+        "block_invalid": {},
+        "prose_over_limit": {},
+        "multi_ticket": {},
+        "multi_area": {},
+        "size_over": {},
+        "unknown_id": {},
+        "ac_not_ready": {},
+        "design_pending": {},
+        "version_not_approved": {},
+        "fix_without_regression_test": {},
+        "drift_still_fires": {},
+        "code_map_missing": {},
+        "check_error": {}
+      }
+    },
+    "staff/diff-check": {
+      "role": "DEV",
+      "built": true,
+      "refs": [
+        "S-DEV-018",
+        "S-DEV-028",
+        "S-ARCH-053",
+        "S-DEV-027",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "flag_test_removed": {
+          "signoff": true
+        },
+        "flag_test_skipped": {
+          "signoff": true
+        },
+        "flag_assertion_removed": {
+          "signoff": true
+        },
+        "flag_assertion_uncited": {
+          "signoff": true
+        },
+        "flag_assertion_count": {
+          "signoff": true
+        },
+        "flag_assertion_in_refactor": {
+          "signoff": true
+        },
+        "flag_guard_line": {
+          "signoff": true
+        },
+        "flag_suppression": {
+          "signoff": true
+        },
+        "flag_protected": {
+          "signoff": true
+        },
+        "flag_verification_config": {
+          "signoff": true
+        },
+        "flag_dependency": {
+          "signoff": true
+        },
+        "flag_not_unit_observable": {
+          "signoff": true
+        },
+        "block_protected_delete": {},
+        "block_config_delete": {},
+        "block_assertion_in_refactor": {},
+        "code_map_missing": {},
+        "check_error": {}
+      }
+    },
+    "DEV: Generator check": {
+      "role": "DEV",
+      "built": false,
+      "refs": [
+        "S-DEV-043",
+        "S-DEV-027",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "generated_mismatch": {},
+        "code_map_missing": {},
+        "check_error": {}
+      }
+    },
+    "DEV: Regression-test check": {
+      "role": "DEV",
+      "built": false,
+      "refs": [
+        "S-DEV-029",
+        "S-DEV-027",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "regtest_no_base_build": {},
+        "regtest_no_assertion_failure": {},
+        "regtest_head_failing": {},
+        "code_map_missing": {},
+        "check_error": {}
+      }
+    },
+    "DEV: Replay check": {
+      "role": "DEV",
+      "built": false,
+      "refs": [
+        "S-DEV-030",
+        "S-DEV-027",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "replay_mismatch": {
+          "pass_reason": true
+        },
+        "residual_edits": {
+          "pass_reason": true
+        },
+        "excluded_path": {
+          "pass_reason": true
+        },
+        "suite_not_green": {
+          "pass_reason": true
+        },
+        "code_map_missing": {},
+        "check_error": {}
+      }
+    },
+    "DEVOPS: Contract": {
+      "role": "DEVOPS",
+      "built": false,
+      "refs": [
+        "S-DEVOPS-009",
+        "S-DEVOPS-046",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "summary_missing": {},
+        "block_invalid": {},
+        "prose_over_limit": {},
+        "base_not_main": {},
+        "multi_ticket": {},
+        "size_over": {},
+        "parse_failed": {},
+        "check_error": {}
+      }
+    },
+    "DEVOPS: Pipeline and build": {
+      "role": "DEVOPS",
+      "built": false,
+      "refs": [
+        "S-DEVOPS-042",
+        "S-DEVOPS-046",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "block_gate_neutralised": {},
+        "block_scan_removed": {},
+        "block_privileged_trigger": {},
+        "block_ref_not_digest": {},
+        "block_untrusted_interpolation": {},
+        "block_pr_code_off_isolated": {},
+        "block_id_token_isolated": {},
+        "block_staff_workflow": {},
+        "block_checks_write": {},
+        "block_key_secret_ref": {},
+        "flag_permissions": {
+          "signoff": true
+        },
+        "flag_secret_or_binding": {
+          "signoff": true
+        },
+        "flag_egress": {
+          "signoff": true
+        },
+        "flag_dependency": {
+          "signoff": true
+        },
+        "flag_timeout_or_concurrency": {
+          "signoff": true
+        },
+        "flag_pr_writable_cache": {
+          "signoff": true
+        },
+        "parse_failed": {},
+        "check_error": {}
+      }
+    },
+    "DEVOPS: IaC and environment": {
+      "role": "DEVOPS",
+      "built": false,
+      "refs": [
+        "S-DEVOPS-043",
+        "S-DEVOPS-046",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "plan_failed": {},
+        "block_production_in_test_env": {},
+        "block_out_of_region": {},
+        "block_seams_in_production": {},
+        "block_plaintext_secret": {},
+        "flag_destroy_or_replace": {
+          "signoff": true
+        },
+        "flag_protection_reduced": {
+          "signoff": true
+        },
+        "flag_policy_widened": {
+          "signoff": true
+        },
+        "flag_encryption_or_logging_off": {
+          "signoff": true
+        },
+        "flag_isolation_loosened": {
+          "signoff": true
+        },
+        "flag_production_stack": {
+          "signoff": true
+        },
+        "parse_failed": {},
+        "check_error": {}
+      }
+    },
+    "DEVOPS: Monitor and load": {
+      "role": "DEVOPS",
+      "built": false,
+      "refs": [
+        "S-DEVOPS-044",
+        "S-DEVOPS-046",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "block_threshold_mismatch": {},
+        "block_definition_removed": {},
+        "block_qas_not_monitor_owned": {},
+        "flag_alert_weakened": {
+          "signoff": true
+        },
+        "parse_failed": {},
+        "check_error": {}
+      }
+    },
+    "DEVOPS: Replay": {
+      "role": "DEVOPS",
+      "built": false,
+      "refs": [
+        "S-DEVOPS-049",
+        "S-DEVOPS-046",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "replay_mismatch": {},
+        "parse_failed": {},
+        "check_error": {}
+      }
+    },
+    "DEVOPS: Delivery, nightly and post-merge": {
+      "role": "DEVOPS",
+      "built": false,
+      "refs": [
+        "S-DEVOPS-045",
+        "S-DEVOPS-046",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "map_overlap": {},
+        "monitor_missing": {},
+        "deploy_unit_without_environment": {},
+        "seam_missing": {},
+        "parse_failed": {},
+        "check_error": {}
+      }
+    },
+    "DEVOPS: Placement, nightly": {
+      "role": "DEVOPS",
+      "built": false,
+      "refs": [
+        "S-DEVOPS-028",
+        "S-DEVOPS-046",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "region_mismatch": {},
+        "parse_failed": {},
+        "check_error": {}
+      }
+    },
+    "DEVOPS: Checklist diff, staff": {
+      "role": "DEVOPS",
+      "built": false,
+      "refs": [
+        "S-DEVOPS-045",
+        "S-DEVOPS-046",
+        "S-DEVOPS-063"
+      ],
+      "repo": "staff",
+      "codes": {
+        "checklist_item_changed": {},
+        "parse_failed": {},
+        "check_error": {}
+      }
+    }
+  },
+  "refusals": {
+    "architect, arch-upkeep": {
+      "agents": [
+        "architect",
+        "arch-upkeep"
+      ],
+      "refs": [
+        "S-ARCH-037",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "spec_invalid": {
+          "scope": "output"
+        },
+        "id_duplicate": {
+          "scope": "output"
+        },
+        "ref_unknown": {
+          "scope": "output"
+        },
+        "options_count": {
+          "scope": "output"
+        },
+        "owner_field_set": {
+          "scope": "output"
+        },
+        "status_invalid": {
+          "scope": "output"
+        },
+        "revision_rewritten": {
+          "scope": "output"
+        },
+        "defect_kind": {
+          "scope": "output"
+        },
+        "question_invalid": {
+          "scope": "output"
+        }
+      }
+    },
+    "developer, dev-upkeep": {
+      "agents": [
+        "developer",
+        "dev-upkeep"
+      ],
+      "refs": [
+        "S-DEV-021",
+        "S-DEV-042",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "path_out_of_scope": {
+          "scope": "output"
+        },
+        "parse_failed": {
+          "scope": "output"
+        },
+        "secret_found": {
+          "scope": "output"
+        },
+        "binary_content": {
+          "scope": "output"
+        },
+        "size_over": {
+          "scope": "output"
+        },
+        "unknown_target": {
+          "scope": "output"
+        },
+        "case_clash": {
+          "scope": "output"
+        },
+        "build_failed": {
+          "scope": "item"
+        },
+        "base_test_regressed": {
+          "scope": "item"
+        },
+        "added_test_failed": {
+          "scope": "item"
+        }
+      }
+    },
+    "dev-upkeep": {
+      "agents": [
+        "dev-upkeep"
+      ],
+      "refs": [
+        "S-DEV-030",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "upkeep_tool_unknown": {
+          "scope": "output"
+        }
+      }
+    },
+    "devops, ci-upkeep": {
+      "agents": [
+        "devops",
+        "ci-upkeep"
+      ],
+      "refs": [
+        "S-DEVOPS-013",
+        "S-DEV-021",
+        "S-DEV-046",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "validate_failed": {
+          "scope": "output"
+        },
+        "env_plan_failed": {
+          "scope": "output"
+        },
+        "emulated_run_failed": {
+          "scope": "output"
+        },
+        "path_out_of_scope": {
+          "scope": "output"
+        },
+        "parse_failed": {
+          "scope": "output"
+        },
+        "secret_found": {
+          "scope": "output"
+        },
+        "binary_content": {
+          "scope": "output"
+        },
+        "size_over": {
+          "scope": "output"
+        },
+        "case_clash": {
+          "scope": "output"
+        }
+      }
+    },
+    "devops": {
+      "agents": [
+        "devops"
+      ],
+      "refs": [
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "delivery_map_not_bootstrap": {
+          "scope": "output"
+        }
+      }
+    },
+    "ci-upkeep": {
+      "agents": [
+        "ci-upkeep"
+      ],
+      "refs": [
+        "S-DEVOPS-005",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "line_outside_pins": {
+          "scope": "output"
+        }
+      }
+    }
+  },
+  "defect_kinds": {
+    "architect": {
+      "agents": [
+        "architect"
+      ],
+      "refs": [
+        "S-ARCH-017",
+        "S-ARCH-055"
+      ],
+      "kinds": {
+        "untestable": {
+          "defined_in": "staff-product"
+        },
+        "contradicts": {
+          "defined_in": "staff-product"
+        },
+        "infeasible": {
+          "defined_in": "staff-product"
+        }
+      }
+    },
+    "developer": {
+      "agents": [
+        "developer"
+      ],
+      "refs": [
+        "S-DEV-008",
+        "S-DEV-046"
+      ],
+      "kinds": {
+        "ambiguous": {
+          "defined_in": "staff-product"
+        },
+        "contradicts": {
+          "defined_in": "staff-product"
+        },
+        "untestable": {
+          "defined_in": "staff-product"
+        },
+        "missing": {
+          "defined_in": "staff-product"
+        },
+        "infeasible": {
+          "defined_in": "staff-product"
+        }
+      }
+    },
+    "devops": {
+      "agents": [
+        "devops"
+      ],
+      "refs": [
+        "S-DEVOPS-008",
+        "S-DEVOPS-063"
+      ],
+      "kinds": {
+        "ambiguous": {
+          "defined_in": "staff-product"
+        },
+        "contradicts": {
+          "defined_in": "staff-product"
+        },
+        "untestable": {
+          "defined_in": "staff-product"
+        },
+        "missing": {
+          "defined_in": "staff-product"
+        },
+        "infeasible": {
+          "defined_in": "staff-product"
+        }
+      }
+    }
+  },
+  "design_request_needs": {
+    "developer": {
+      "agents": [
+        "developer"
+      ],
+      "refs": [
+        "S-DEV-008",
+        "S-DEV-046"
+      ],
+      "needs": {
+        "interface": {},
+        "element": {},
+        "dependency": {},
+        "data": {},
+        "technology": {},
+        "testability": {}
+      }
+    },
+    "devops": {
+      "agents": [
+        "devops"
+      ],
+      "refs": [
+        "S-DEVOPS-008",
+        "S-DEVOPS-063"
+      ],
+      "needs": {
+        "deployment": {},
+        "testability": {}
+      }
+    }
+  },
+  "questions": {
+    "architect": {
+      "agents": [
+        "architect"
+      ],
+      "refs": [
+        "S-ARCH-018",
+        "S-ARCH-028",
+        "S-ARCH-055"
+      ],
+      "kinds": {
+        "adr": {
+          "option_codes": {
+            "recommended": {},
+            "alternative": {}
+          }
+        },
+        "drift": {
+          "option_codes": {
+            "fix_code": {},
+            "change_design": {},
+            "exception": {}
+          }
+        },
+        "clarification": {
+          "option_codes": {
+            "recommended": {},
+            "alternative": {}
+          }
+        }
+      }
+    },
+    "developer": {
+      "agents": [
+        "developer"
+      ],
+      "refs": [
+        "S-DEV-021",
+        "S-DEV-046"
+      ],
+      "kinds": {
+        "trade_off": {},
+        "defect_fields": {},
+        "context_gap": {}
+      }
+    },
+    "devops": {
+      "agents": [
+        "devops"
+      ],
+      "refs": [
+        "S-DEVOPS-008",
+        "S-DEVOPS-063"
+      ],
+      "kinds": {
+        "control_weakening": {},
+        "trade_off": {},
+        "missing_fact": {}
+      }
+    }
+  }
+}

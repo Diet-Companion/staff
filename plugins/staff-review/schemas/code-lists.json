@@ -1,0 +1,540 @@
+{
+  "plugin": "staff-review",
+  "version": 1,
+  "decisions": [
+    "S-GEN-074",
+    "S-BA-058",
+    "S-ARCH-055",
+    "S-DEV-046",
+    "S-QA-055",
+    "S-DEVOPS-063"
+  ],
+  "agents": [
+    "reviewer/requirements",
+    "reviewer/architecture",
+    "reviewer/code",
+    "reviewer/tests",
+    "reviewer/pipeline"
+  ],
+  "checklists": {
+    "reviewer/requirements": {
+      "refs": [
+        "S-BA-029",
+        "S-BA-031",
+        "S-BA-032",
+        "S-BA-058"
+      ],
+      "items": {
+        "RC-1": {
+          "classifications": {
+            "none": {}
+          }
+        },
+        "RC-2": {
+          "classifications": {
+            "none": {}
+          }
+        },
+        "RC-3": {
+          "classifications": {
+            "none": {}
+          }
+        },
+        "RC-4": {
+          "classifications": {
+            "consistent": {},
+            "extends": {},
+            "duplicate": {},
+            "contradicts": {},
+            "ambiguous_overlap": {}
+          }
+        },
+        "RC-5": {
+          "classifications": {
+            "consistent": {},
+            "extends": {},
+            "duplicate": {},
+            "contradicts": {},
+            "ambiguous_overlap": {}
+          }
+        },
+        "RC-6": {
+          "classifications": {
+            "none": {}
+          }
+        },
+        "RC-7": {
+          "classifications": {
+            "none": {}
+          }
+        },
+        "RC-8": {
+          "classifications": {
+            "none": {}
+          }
+        },
+        "RC-9": {
+          "classifications": {
+            "none": {}
+          }
+        }
+      },
+      "severities": {
+        "blocker": {},
+        "major": {},
+        "minor": {}
+      }
+    },
+    "reviewer/architecture": {
+      "refs": [
+        "S-ARCH-031",
+        "S-ARCH-033",
+        "S-ARCH-055"
+      ],
+      "items": {
+        "AR-1": {
+          "classifications": {
+            "conflicts": {},
+            "undeclared_supersession": {}
+          }
+        },
+        "AR-2": {
+          "classifications": {
+            "qas_missing": {},
+            "measure_looser": {},
+            "unmeasured_claim": {}
+          }
+        },
+        "AR-3": {
+          "classifications": {
+            "too_few_options": {},
+            "one_sided": {},
+            "unsupported_recommendation": {},
+            "owner_field_set": {}
+          }
+        },
+        "AR-4": {
+          "classifications": {
+            "unclear_responsibility": {},
+            "cycle": {},
+            "shared_store": {},
+            "undeclared_dependency": {}
+          }
+        },
+        "AR-5": {
+          "classifications": {
+            "wrong_compat_class": {},
+            "missing_major": {},
+            "no_deprecation_plan": {},
+            "unlisted_consumer": {},
+            "unit_or_security_missing": {}
+          }
+        },
+        "AR-6": {
+          "classifications": {
+            "unenforced_permission": {},
+            "production_data": {},
+            "blocks_test_credentials": {},
+            "residency": {}
+          }
+        },
+        "AR-7": {
+          "classifications": {
+            "no_failure_modes": {},
+            "no_deployment_impact": {},
+            "uncited_cost": {}
+          }
+        },
+        "AR-8": {
+          "classifications": {
+            "spec_missing": {},
+            "testability_incomplete": {},
+            "verification_invalid": {},
+            "completion_unobservable": {}
+          }
+        },
+        "AR-9": {
+          "classifications": {
+            "one_way_unjustified": {},
+            "no_rollback": {}
+          }
+        },
+        "AR-10": {
+          "classifications": {
+            "uncited": {},
+            "assumption_as_fact": {},
+            "stale_citation": {}
+          }
+        }
+      },
+      "severities": {
+        "major": {},
+        "minor": {}
+      }
+    },
+    "reviewer/code": {
+      "refs": [
+        "S-DEV-031",
+        "S-DEV-046"
+      ],
+      "items": {
+        "CC-1": {
+          "classifications": {
+            "unrequested": {},
+            "partial_as_full": {},
+            "reinterpreted": {}
+          }
+        },
+        "CC-2": {
+          "classifications": {
+            "violated": {},
+            "undeclared": {},
+            "unsound_na": {}
+          }
+        },
+        "CC-3": {
+          "classifications": {
+            "units": {},
+            "error_semantics": {},
+            "security_req": {}
+          }
+        },
+        "CC-4": {
+          "classifications": {
+            "authz_missing": {},
+            "validation_missing": {},
+            "injection": {},
+            "secret_handling": {},
+            "protected_unreasoned": {}
+          }
+        },
+        "CC-5": {
+          "classifications": {
+            "ac_untested": {},
+            "oracle_from_code": {},
+            "unlabelled_characterization": {},
+            "fix_test_blind": {}
+          }
+        },
+        "CC-6": {
+          "classifications": {
+            "testability_missing": {},
+            "testability_broken": {}
+          }
+        },
+        "CC-7": {
+          "classifications": {
+            "personal_data": {},
+            "production_data": {}
+          }
+        },
+        "CC-8": {
+          "classifications": {
+            "agents_md": {},
+            "duplication": {},
+            "dead_code": {},
+            "swallowed_error": {}
+          }
+        },
+        "CC-9": {
+          "classifications": {
+            "unreasoned": {},
+            "outside_adr": {},
+            "residency_risk": {}
+          }
+        }
+      },
+      "severities": {
+        "major": {},
+        "minor": {}
+      }
+    },
+    "reviewer/tests": {
+      "refs": [
+        "S-QA-043",
+        "S-QA-044",
+        "S-QA-055"
+      ],
+      "items": {
+        "TR-1": {},
+        "TR-2": {},
+        "TR-3": {},
+        "TR-4": {},
+        "TR-5": {},
+        "TR-6": {},
+        "TR-7": {},
+        "TR-8": {},
+        "TR-9": {}
+      },
+      "classifications": {
+        "defect": {},
+        "gap": {},
+        "source": {}
+      },
+      "severities": {
+        "blocker": {},
+        "major": {},
+        "minor": {}
+      }
+    },
+    "reviewer/pipeline": {
+      "refs": [
+        "S-DEVOPS-047",
+        "S-DEVOPS-048",
+        "S-DEVOPS-063"
+      ],
+      "items": {
+        "PL-1": {
+          "classifications": {
+            "check_removed": {},
+            "check_neutralised": {},
+            "check_skippable": {},
+            "threshold_moved": {}
+          }
+        },
+        "PL-2": {
+          "classifications": {
+            "permissions_widened": {},
+            "mint_unneeded": {}
+          }
+        },
+        "PL-3": {
+          "classifications": {
+            "privileged_trigger": {},
+            "pr_code_with_secrets": {},
+            "untrusted_text_in_shell": {},
+            "cache_across_trust": {}
+          }
+        },
+        "PL-4": {
+          "classifications": {
+            "secret_outside_layout": {},
+            "gate_missing": {}
+          }
+        },
+        "PL-5": {
+          "classifications": {
+            "unpinned": {},
+            "unmirrored": {},
+            "egress_added": {}
+          }
+        },
+        "PL-6": {
+          "classifications": {
+            "state_destroyed": {},
+            "exposure_widened": {},
+            "protection_off": {}
+          }
+        },
+        "PL-7": {
+          "classifications": {
+            "isolation_broken": {},
+            "shared_data": {},
+            "seam_missing": {},
+            "readiness_or_correlation_missing": {},
+            "production_endpoint": {}
+          }
+        },
+        "PL-8": {
+          "classifications": {
+            "out_of_region": {}
+          }
+        },
+        "PL-9": {
+          "classifications": {
+            "rebuilt_not_digest": {},
+            "migration_incompatible": {},
+            "no_rollback": {}
+          }
+        },
+        "PL-10": {
+          "classifications": {
+            "threshold_not_measure": {},
+            "timeout_or_alert_missing": {},
+            "concurrency_missing": {},
+            "cost_uncited": {}
+          }
+        }
+      },
+      "severities": {
+        "major": {},
+        "minor": {}
+      }
+    }
+  },
+  "refusals": {
+    "reviewer/architecture": {
+      "agents": [
+        "reviewer/architecture"
+      ],
+      "refs": [
+        "S-ARCH-033",
+        "S-ARCH-037",
+        "S-ARCH-055"
+      ],
+      "codes": {
+        "ref_unknown": {
+          "scope": "output"
+        },
+        "question_invalid": {
+          "scope": "output"
+        },
+        "finding_invalid": {
+          "scope": "output"
+        },
+        "classification_mismatch": {
+          "scope": "output"
+        },
+        "verdict_severity_mismatch": {
+          "scope": "output"
+        }
+      }
+    },
+    "reviewer/code": {
+      "agents": [
+        "reviewer/code"
+      ],
+      "refs": [
+        "S-DEV-031",
+        "S-DEV-032",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "findings_over_cap": {
+          "scope": "output"
+        },
+        "classification_mismatch": {
+          "scope": "output"
+        },
+        "verdict_severity_mismatch": {
+          "scope": "output"
+        }
+      }
+    },
+    "reviewer/tests": {
+      "agents": [
+        "reviewer/tests"
+      ],
+      "refs": [
+        "S-QA-044",
+        "S-QA-055"
+      ],
+      "codes": {
+        "findings_over_cap": {
+          "scope": "output"
+        },
+        "verdict_severity_mismatch": {
+          "scope": "output"
+        }
+      }
+    },
+    "reviewer/pipeline": {
+      "agents": [
+        "reviewer/pipeline"
+      ],
+      "refs": [
+        "S-DEVOPS-048",
+        "S-DEVOPS-063"
+      ],
+      "codes": {
+        "findings_over_cap": {
+          "scope": "output"
+        },
+        "classification_mismatch": {
+          "scope": "output"
+        },
+        "verdict_severity_mismatch": {
+          "scope": "output"
+        },
+        "finding_id_not_derived": {
+          "scope": "output"
+        }
+      }
+    }
+  },
+  "questions": {
+    "reviewer/requirements": {
+      "agents": [
+        "reviewer/requirements"
+      ],
+      "refs": [
+        "S-BA-014",
+        "S-BA-032",
+        "S-BA-058"
+      ],
+      "kinds": {
+        "intent": {
+          "defined_in": "staff-product"
+        },
+        "scope": {
+          "defined_in": "staff-product"
+        },
+        "acceptance_criteria": {
+          "defined_in": "staff-product"
+        },
+        "rules": {
+          "defined_in": "staff-product"
+        },
+        "changes": {
+          "defined_in": "staff-product"
+        },
+        "terms": {
+          "defined_in": "staff-product"
+        },
+        "quality": {
+          "defined_in": "staff-product"
+        },
+        "permissions": {
+          "defined_in": "staff-product"
+        },
+        "priority": {
+          "defined_in": "staff-product"
+        }
+      }
+    },
+    "reviewer/architecture": {
+      "agents": [
+        "reviewer/architecture"
+      ],
+      "refs": [
+        "S-ARCH-033",
+        "S-ARCH-055"
+      ],
+      "kinds": {
+        "clarification": {
+          "option_codes": {
+            "recommended": {},
+            "alternative": {}
+          }
+        }
+      }
+    },
+    "reviewer/code": {
+      "agents": [
+        "reviewer/code"
+      ],
+      "refs": [
+        "S-DEV-032",
+        "S-DEV-046"
+      ],
+      "kinds": {
+        "clarification": {}
+      }
+    },
+    "reviewer/tests": {
+      "agents": [
+        "reviewer/tests"
+      ],
+      "refs": [
+        "S-QA-044",
+        "S-QA-055"
+      ],
+      "kinds": {
+        "oracle": {},
+        "coverage": {},
+        "environment": {},
+        "charter": {}
+      }
+    }
+  }
+}

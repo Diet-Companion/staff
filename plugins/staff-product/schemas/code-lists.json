@@ -1,0 +1,300 @@
+{
+  "plugin": "staff-product",
+  "version": 1,
+  "decisions": [
+    "S-GEN-074",
+    "S-BA-058"
+  ],
+  "agents": [
+    "analyst",
+    "analyst-interview",
+    "knowledge-drafting"
+  ],
+  "checks": {
+    "BA: Schema": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-006",
+        "S-BA-007",
+        "S-BA-008",
+        "S-BA-048",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "schema.invalid": {},
+        "schema.section_too_long": {},
+        "schema.not_run": {}
+      }
+    },
+    "BA: ID": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-005",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "id.format": {},
+        "id.taken": {},
+        "id.not_run": {}
+      }
+    },
+    "staff/ready-gate": {
+      "role": "BA",
+      "built": true,
+      "refs": [
+        "S-BA-009",
+        "S-BA-053",
+        "S-BA-017",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "lifecycle.no_transition": {},
+        "lifecycle.deleted": {},
+        "ready.check_failed": {},
+        "ready.blocking_open": {},
+        "ready.field_missing": {},
+        "ready.rule_untested": {},
+        "ready.no_review": {},
+        "ready.undisposed": {},
+        "lifecycle.not_run": {},
+        "ready.not_run": {}
+      }
+    },
+    "BA: Trace, PR part": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-021",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "trace.missing_id": {},
+        "trace.retired_id": {},
+        "trace.not_run": {}
+      }
+    },
+    "BA: Source-ref": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-007",
+        "S-BA-012",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "source.uncited": {},
+        "source.unknown_name": {},
+        "source.not_run": {}
+      }
+    },
+    "BA: Owner-field": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-015",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "owner.uncited": {},
+        "owner.not_run": {}
+      }
+    },
+    "BA: AC diff": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-046",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "ac.removed": {
+          "signoff": true
+        },
+        "ac.loosened": {
+          "signoff": true
+        },
+        "ac.negative_removed": {
+          "signoff": true
+        },
+        "ac.quality_loosened": {
+          "signoff": true
+        },
+        "ac.permission_removed": {
+          "signoff": true
+        },
+        "ac.not_run": {}
+      }
+    },
+    "BA: Rule diff": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-046",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "rule.file_deleted": {},
+        "rule.retired_or_changed": {
+          "signoff": true
+        },
+        "rule.checks_shrunk": {
+          "signoff": true
+        },
+        "rule.check_not_citing": {
+          "signoff": true
+        },
+        "rule.not_run": {}
+      }
+    },
+    "BA: Product-core diff": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-046",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "core.loosened": {
+          "signoff": true
+        },
+        "core.not_run": {}
+      }
+    },
+    "BA: Test-condition diff": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-046",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "tc.removed": {
+          "signoff": true
+        },
+        "tc.loosened": {
+          "signoff": true
+        },
+        "tc.last_negative_removed": {
+          "signoff": true
+        },
+        "tc.not_run": {}
+      }
+    },
+    "BA: Source check": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-046",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "codes": {
+        "sources.agent_write": {},
+        "sources.not_run": {}
+      }
+    },
+    "BA: Checklist diff (staff)": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-046",
+        "S-BA-051",
+        "S-BA-058"
+      ],
+      "repo": "staff",
+      "codes": {
+        "checklist.rc_changed": {
+          "signoff": true
+        },
+        "checklist.not_run": {}
+      }
+    }
+  },
+  "refusals": {
+    "analyst, knowledge-drafting": {
+      "agents": [
+        "analyst",
+        "knowledge-drafting"
+      ],
+      "refs": [
+        "S-BA-037",
+        "S-BA-044",
+        "S-BA-049",
+        "S-BA-058"
+      ],
+      "codes": {
+        "ba.over_limit": {
+          "scope": "output"
+        }
+      }
+    },
+    "analyst-interview": {
+      "agents": [
+        "analyst-interview"
+      ],
+      "refs": [
+        "S-BA-055",
+        "S-BA-056",
+        "S-BA-058"
+      ],
+      "codes": {
+        "ba.turn_schema": {
+          "scope": "item"
+        }
+      }
+    }
+  },
+  "defect_kinds": {
+    "S-BA-048": {
+      "agents": [
+        "*"
+      ],
+      "refs": [
+        "S-BA-048",
+        "S-BA-058"
+      ],
+      "kinds": {
+        "ambiguous": {},
+        "contradicts": {},
+        "untestable": {},
+        "missing": {},
+        "infeasible": {}
+      }
+    }
+  },
+  "questions": {
+    "analyst": {
+      "agents": [
+        "analyst"
+      ],
+      "refs": [
+        "S-BA-006",
+        "S-BA-014",
+        "S-BA-058"
+      ],
+      "kinds": {
+        "intent": {},
+        "scope": {},
+        "acceptance_criteria": {},
+        "rules": {},
+        "changes": {},
+        "terms": {},
+        "quality": {},
+        "permissions": {},
+        "priority": {}
+      }
+    }
+  }
+}
