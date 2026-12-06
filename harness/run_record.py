@@ -6,6 +6,12 @@ the model or the tracker (S-SEC-004).
 CLI:
   run_record.py write  --out run-record.json ...   (read stage, always runs)
   run_record.py update --record run-record.json --comment-url URL ...   (write stage)
+  run_record.py seal   --record run-record.json [--github-output F]   (producer's hand-off to `record`)
+
+`seal` encrypts the record to the hand-off public key (handoff.py, S-DEVOPS-060) and writes
+the job outputs `ciphertext` and `count` to $GITHUB_OUTPUT. The producing job exposes both as
+job outputs; the `record` job decrypts them. The record itself never reaches an output, a log
+or a step summary.
 """
 import argparse
 import datetime
@@ -14,6 +20,7 @@ import hashlib
 import json
 import os
 
+import handoff
 from common import HarnessError, load_json, run_main, write_json
 
 # Run status per S-GEN-029.
@@ -174,6 +181,20 @@ def update(record_path, urls):
     write_json(record_path, record)
 
 
+def seal(record_path, public_key_path, github_output):
+    """Seal one run record as a hand-off; write `ciphertext` and `count` to $GITHUB_OUTPUT."""
+    if not os.path.exists(record_path):
+        raise HarnessError("record_failed", "no run record to seal")
+    record = load_json(record_path, "record_failed")
+    if not isinstance(record, dict) or record.get("record_kind") != "agent_run":
+        raise HarnessError("record_failed", "the run record is not an agent_run object")
+    if not github_output:
+        raise HarnessError("record_failed", "no GITHUB_OUTPUT to write the hand-off to")
+    ciphertext, count = handoff.seal([record], handoff.load_public_key(public_key_path))
+    handoff.write_outputs(ciphertext, count, github_output)
+    print(f"run record sealed for the record job: {count} record, {len(ciphertext)} characters of ciphertext")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -198,11 +219,17 @@ def main():
     u = sub.add_parser("update")
     u.add_argument("--record", required=True)
     u.add_argument("--comment-url", action="append", default=[])
+    s = sub.add_parser("seal")
+    s.add_argument("--record", required=True)
+    s.add_argument("--public-key", default=handoff.PUBLIC_KEY_PATH)
+    s.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     args = ap.parse_args()
     if args.cmd == "write":
         record = build(args)
         write_json(args.out, record)
         print(json.dumps({k: record[k] for k in ("run_id", "status", "outcome", "cost_usd", "num_turns")}))
+    elif args.cmd == "seal":
+        seal(args.record, args.public_key, args.github_output)
     else:
         if not os.path.exists(args.record):
             raise HarnessError("record_failed", "no run record to update")

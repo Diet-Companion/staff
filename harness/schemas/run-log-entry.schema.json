@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Diet-Companion/staff/harness/schemas/run-log-entry.schema.json",
   "title": "Outcome store entry, log version 1",
-  "description": "One line of the outcome store (S-GEN-029, S-GEN-031): an agent run record or a human verdict update. IDs, hashes, counts, fixed codes and URLs only. No field holds free text from the model, the tracker or the human (S-SEC-004), so every string is pattern-bound. Human-authored (S-GEN-025).",
+  "description": "One line of the outcome store (S-GEN-029, S-GEN-031): an agent run record, a human verdict update or an experience record (S-GEN-074). Record kinds not defined here (timing, check_outcome, ops_event, eval_aggregate) are refused by the record step until they are added. IDs, hashes, counts, fixed codes and URLs only. No field holds free text from the model, the tracker or the human (S-SEC-004), so every string is pattern-bound. Human-authored (S-GEN-025).",
   "oneOf": [
     { "$ref": "#/$defs/agent_run" },
-    { "$ref": "#/$defs/verdict_update" }
+    { "$ref": "#/$defs/verdict_update" },
+    { "$ref": "#/$defs/experience" }
   ],
   "$defs": {
     "agent_run": {
@@ -122,6 +123,52 @@
           }
         }
       }
+    },
+    "experience": {
+      "description": "One structured finding item about a live agent output, from the experience harvest (S-GEN-074, S-DEVOPS-061). Keyed by (source, item_ref, class_code): the record step skips a key already in this month's ledger issues (S-DEVOPS-060), and readers count each key once (S-GEN-075). It never counts toward an agent's metrics or stage triggers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["log_version", "logged_at", "record_kind", "run_id", "check", "drafting_run_id", "source_run_id",
+                   "source", "agent", "area", "class_code", "item_ref"],
+      "properties": {
+        "log_version": { "const": 1 },
+        "logged_at": { "$ref": "#/$defs/timestamp" },
+        "record_kind": { "const": "experience" },
+        "run_id": { "description": "The harvest job's own run.", "$ref": "#/$defs/run_id" },
+        "check": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "$ref": "#/$defs/slug" },
+            "version": { "$ref": "#/$defs/version" }
+          }
+        },
+        "drafting_run_id": { "description": "The subject run.", "$ref": "#/$defs/run_id" },
+        "source_run_id": {
+          "description": "The reviewer's run, for a reviewer finding; otherwise null.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/run_id" }]
+        },
+        "source": {
+          "description": "The S-GEN-074 source. Harness refusals are read from agent_run records, never harvested.",
+          "enum": ["reviewer_finding", "failed_check", "changes_requested", "defect_item", "design_request", "question"]
+        },
+        "agent": { "$ref": "#/$defs/agent" },
+        "area": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/slug" }] },
+        "class_code": {
+          "description": "The S-GEN-074 class code parts in table order, e.g. [checklist item, classification, severity]. A value not in the code lists is `other`.",
+          "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/key_part" }
+        },
+        "item_ref": {
+          "description": "The S-GEN-074 item reference parts, e.g. [comment URL, finding ID].",
+          "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/key_part" }
+        }
+      }
+    },
+    "key_part": {
+      "description": "One part of an experience key: an ID, a code, a check name, a commit SHA or a URL.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.:/#?=&%+@()~-]{0,299}$"
     },
     "verdict": { "enum": ["accepted", "edited", "rejected"] },
     "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },

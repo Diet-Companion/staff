@@ -44,6 +44,8 @@ REASONS = {
     "record_failed", "read_job_failed", "artifact_missing", "render_failed", "render_too_large",
     # outcome store and review log (append_run_log.py, log_review.py, report.py)
     "log_invalid", "log_store_failed", "review_invalid",
+    # encrypted record hand-off and the record level (handoff.py, record.py; S-DEVOPS-060)
+    "handoff_key_missing", "handoff_invalid", "handoff_too_large", "record_dropped",
 }
 
 
