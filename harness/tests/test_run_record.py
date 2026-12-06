@@ -67,6 +67,28 @@ class RunRecordTest(unittest.TestCase):
                 self.assertEqual((rec["status"], rec["outcome"], rec["refusal_codes"]), ("crashed", "failed", [reason]))
                 self.assertEqual(rec["validation"], {"ok": False, "reason": reason})
 
+    def test_refusal_takes_the_code_list_name(self):
+        # refusal_map.py: a role's list may name the harness reason differently; the reviewer's list is per type.
+        for agent, review_type, reason, code in (
+                ("analyst", None, "multiple_epics", "ba.over_limit"),
+                ("architect", None, "duplicate_id", "id_duplicate"),
+                ("developer", None, "duplicate_id", "duplicate_id"),
+                ("test-gen-api", None, "cite_invalid", "qa.output_rule"),
+                ("reviewer", "pipeline", "finding_id_invalid", "finding_id_not_derived"),
+                ("reviewer", "code", "finding_id_invalid", "finding_id_invalid"),
+                ("reviewer", None, "finding_id_invalid", "finding_id_invalid")):
+            with self.subTest(agent=agent, review_type=review_type, reason=reason):
+                extra = []
+                if agent == "reviewer":
+                    path = os.path.join(tempfile.mkdtemp(), "input.json")
+                    with open(path, "w") as fh:
+                        json.dump({"artifact_type": review_type} if review_type else {}, fh)
+                    extra = ["--input", path]
+                result = self.result_file(ok=False, reason=reason, detail="x")
+                _, rec = self.write("--agent", agent, "--result", result, "--reason", reason, *extra)
+                self.assertEqual((rec["status"], rec["refusal_codes"]), ("crashed", [code]))
+                self.assertEqual(rec["validation"]["reason"], reason)
+
     def test_infrastructure_outcomes_set_no_refusal_code(self):
         # S-GEN-029: usage limit, timeout and cap hit are not refusals, and neither is a redaction drop.
         for reason, status in (("cost_cap", "cap_hit"), ("max_turns", "cap_hit"), ("usage_limit", "crashed"),

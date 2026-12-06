@@ -7,11 +7,11 @@ the model or the tracker (S-SEC-004).
 by validate_output.py), never from the model's output or a sandbox's output directory
 (S-DEVOPS-060):
   - whole output refused: the result's `reason`, when it is one of common.OUTPUT_REFUSALS and is
-    the reason the run failed. The run is then `crashed`;
+    the reason the run failed, as the code the agent's code list gives it (refusal_map.py). The run
+    is then `crashed`;
   - items refused with a role fallback: the result's own `refusal_codes` list, from the harness step
-    that dropped or replaced the items. The run keeps its status.
-Codes are recorded as they are. The experience report counts a code outside the agent's code-list
-`refusals` as `other`. `skill_version` and `eval_set` are not written: the harness has no per-skill
+    that dropped or replaced the items. These are code-list codes already. The run keeps its status.
+The experience report counts a code outside the agent's code-list `refusals` as `other`. `skill_version` and `eval_set` are not written: the harness has no per-skill
 version (the report falls back to the plugin version), and live runs have no eval set.
 
 CLI:
@@ -33,6 +33,7 @@ import os
 import re
 
 import handoff
+import refusal_map
 from common import OUTPUT_REFUSALS, HarnessError, load_json, run_main, write_json
 
 # Run status per S-GEN-029.
@@ -74,13 +75,14 @@ def dev_outcome(validated):
     return "proposed" if validated["pr"] else "code_map" if validated["code_map"] else "no_code"
 
 
-def refusal_codes(result, reason, ok):
-    """S-GEN-029 `refusal_codes` from the validation result only; see the module docstring."""
+def refusal_codes(result, reason, ok, unit):
+    """S-GEN-029 `refusal_codes` from the validation result only; see the module docstring.
+    `unit` is the agent's eval unit, whose code list names the whole-output refusal."""
     items = result.get("refusal_codes")
     codes = {c for c in (items if isinstance(items, list) else [])
              if isinstance(c, str) and REFUSAL_CODE_RE.match(c)}
     if not ok and result.get("reason") in OUTPUT_REFUSALS and result.get("reason") == reason:
-        codes.add(result["reason"])
+        codes.add(refusal_map.record_code(unit, result["reason"]))
     return sorted(codes)[:MAX_REFUSAL_CODES]
 
 
@@ -165,12 +167,25 @@ def role_fields(validated):
     }
 
 
+def review_type(agent, input_path):
+    """The shared reviewer's checklist type, from its input (chosen by the harness, not the model)."""
+    if agent != "reviewer" or not input_path or not os.path.exists(input_path):
+        return None
+    try:
+        with open(input_path, encoding="utf-8") as fh:
+            kind = json.load(fh).get("artifact_type")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return kind if kind in ("requirements", "architecture", "code", "tests", "pipeline") else None
+
+
 def build(args):
     result = load_json(args.result, "record_failed") if args.result and os.path.exists(args.result) else {}
     validated = load_json(args.validated, "record_failed") if args.validated and os.path.exists(args.validated) else None
     reason = args.reason or result.get("reason")
     ok = bool(result.get("ok")) and validated is not None and not args.reason
     duration_ms = result.get("duration_ms")
+    unit = refusal_map.eval_unit(args.agent, review_type(args.agent, args.input))
     return {
         "record_kind": "agent_run",
         "run_id": args.run_id,
@@ -181,7 +196,7 @@ def build(args):
         "stage": args.stage,
         "area": validated["intake"]["area"] if validated and "intake" in validated else None,
         "status": "completed" if ok else STATUS_BY_REASON.get(reason, "crashed"),
-        "refusal_codes": refusal_codes(result, reason, ok),
+        "refusal_codes": refusal_codes(result, reason, ok, unit),
         "outcome": (validated.get("outcome") or validated.get("verdict") or dev_outcome(validated)) if ok else "failed",
         "validation": {"ok": ok, "reason": None if ok else (reason or "read_job_failed")},
         "read_schema_version": validated["schema_version"] if validated else None,
