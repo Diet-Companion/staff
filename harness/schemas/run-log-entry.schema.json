@@ -164,9 +164,9 @@
       }
     },
     "key_part": {
-      "description": "One part of an experience key: an ID, a code, a check name, a commit SHA or a URL.",
+      "description": "One part of an experience key: an ID, a code, a check name, a commit SHA, a comment or review ref, or a URL. `|` occurs in reviewer finding IDs (S-BA-032) and `,` in check names.",
       "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.:/#?=&%+@()~-]{0,299}$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.:/#?=&%+@()~,|-]{0,299}$"
     },
     "verdict": { "enum": ["accepted", "edited", "rejected"] },
     "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },

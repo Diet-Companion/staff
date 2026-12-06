@@ -60,17 +60,19 @@ staff/
     handoff.py                         # encrypted record hand-off: seal, open, keygen (S-DEVOPS-060)
     keys/handoff-public.txt            # hand-off public key (placeholder until the human runs keygen)
     record.py                          # record level: open a hand-off, check, route, append (S-DEVOPS-060)
+    experience_harvest.py              # nightly experience harvest: window, sources, codes, counts (S-GEN-074, S-DEVOPS-061)
     append_run_log.py                  # outcome store in the ledger repo: append and export entries (S-DEVOPS-059)
     log_review.py                      # /review comments -> verdict and review-minutes entries (S-GEN-032, S-GEN-071)
     report.py                          # daily and weekly summary: runs, cost, review minutes, verdicts
     schemas/run-log-entry.schema.json  # outcome-store entry schema
-    contract.py                        # operators.yml, areas.yml, product.yml readers
+    contract.py                        # operators.yml, identities.yml, areas.yml, product.yml readers
     check_transcript.py                # INT-n transcript lint, run by the human before commit
     tests/                             # unittest; run by .github/workflows/harness-tests.yml
   governance/
     guardrails.md                      # G1-G12 and how each is enforced
     product-contract.md                # what a product repo must contain
-    operators.yml                      # the human's accounts, for actor checks
+    operators.yml                      # the human's accounts (login and account ID), for actor checks
+    identities.yml                     # S-GEN-026 identity -> bot account IDs, for author checks (S-DEVOPS-021)
   templates/record-job.yml             # record-level job each producing workflow pastes (S-DEVOPS-060)
   docs/interview-kickoff.md            # operator how-to: run a kickoff interview, commit INT-n
   docs/measurement.md                  # what is recorded, the outcome store, /review, the report, workflow snippets

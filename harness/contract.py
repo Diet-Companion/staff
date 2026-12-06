@@ -1,4 +1,4 @@
-"""Read the human-only contract files: governance/operators.yml (staff) and
+"""Read the human-only contract files: governance/operators.yml and governance/identities.yml (staff) and
 .staff/areas.yml, .staff/product.yml and .staff/stages.yml (product). Stdlib only,
 so the gate job needs no installs.
 
@@ -48,17 +48,84 @@ def _block(path, key):
     return out
 
 
-def load_operators(path):
-    """Operator GitHub logins from governance/operators.yml (S-GEN-071)."""
-    logins = set()
+def _operator_entries(path):
+    """[(login, account_id or None)] from governance/operators.yml (S-GEN-071).
+
+    Each entry is `- github: <login>`, optionally followed by an indented `id: <account ID>`
+    line. The ID is the code host's numeric account ID, which author and actor checks compare
+    (S-DEVOPS-021); the login stays for the checks that only see a login (the gate jobs)."""
+    entries = []
     for _, text in _block(path, "operators"):
         m = re.fullmatch(r"-\s+github:\s*(\S+)", text)
-        if not m or not LOGIN_RE.match(m.group(1)):
+        if m:
+            if not LOGIN_RE.match(m.group(1)):
+                raise HarnessError("contract_invalid", f"unexpected line in {path} operators")
+            entries.append([m.group(1).lower(), None])
+            continue
+        m = re.fullmatch(r"id:\s*([1-9][0-9]{0,19})", text)
+        if not m or not entries or entries[-1][1] is not None:
             raise HarnessError("contract_invalid", f"unexpected line in {path} operators")
-        logins.add(m.group(1).lower())
-    if not logins:
+        entries[-1][1] = int(m.group(1))
+    if not entries:
         raise HarnessError("contract_invalid", f"no operators in {path}")
-    return logins
+    return [tuple(e) for e in entries]
+
+
+def load_operators(path):
+    """Operator GitHub logins from governance/operators.yml (S-GEN-071)."""
+    return {login for login, _ in _operator_entries(path)}
+
+
+def load_operator_ids(path):
+    """Operator account IDs from governance/operators.yml. Fails closed when an operator has no
+    `id:`, so an ID-based check never silently loses an operator (S-DEVOPS-021)."""
+    entries = _operator_entries(path)
+    if any(account is None for _, account in entries):
+        raise HarnessError("contract_invalid", f"an operator in {path} has no id (S-DEVOPS-021)")
+    return {account for _, account in entries}
+
+
+# The S-GEN-026 identities the identity list must name (S-DEVOPS-021). An identity with no
+# account yet maps to [].
+IDENTITIES = ("staff-product", "staff-engineering", "staff-qa", "staff-review", "improver",
+              "eval-runner", "seeding-agent", "recorder", "ops", "release", "strategy-designer")
+
+
+def load_identities(path):
+    """{identity: set of account IDs} from governance/identities.yml (S-DEVOPS-021).
+
+    Shape: a top-level `identities:` block, one `<identity>:` key per S-GEN-026 identity, each
+    followed by `- <account ID>` lines or written `<identity>: []`. Every identity must be
+    present, and no account ID may belong to two identities. Fails closed on anything else."""
+    block = _block(path, "identities")
+    if not block:
+        raise HarnessError("contract_invalid", f"no identities in {path}")
+    key_indent = block[0][0]
+    out, current = {}, None
+    for indent, text in block:
+        if indent == key_indent:
+            m = re.fullmatch(r"([a-z][a-z0-9-]*):\s*(\[\])?", text)
+            if not m or m.group(1) not in IDENTITIES or m.group(1) in out:
+                raise HarnessError("contract_invalid", f"unexpected identity key in {path}")
+            current = m.group(1)
+            out[current] = set()
+            if m.group(2):
+                current = None
+            continue
+        m = re.fullmatch(r"-\s+([1-9][0-9]{0,19})", text)
+        if current is None or indent <= key_indent or not m:
+            raise HarnessError("contract_invalid", f"unexpected line in {path} identities")
+        out[current].add(int(m.group(1)))
+    missing = [i for i in IDENTITIES if i not in out]
+    if missing:
+        raise HarnessError("contract_invalid", f"identities missing in {path}: {', '.join(missing)}")
+    seen = {}
+    for identity, accounts in out.items():
+        for account in accounts:
+            if account in seen:
+                raise HarnessError("contract_invalid", f"account ID listed for two identities in {path}")
+            seen[account] = identity
+    return out
 
 
 def load_areas(path):

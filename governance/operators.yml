@@ -3,6 +3,9 @@
 # labels or dispatches (S-BA-015, S-BA-034, S-DEVOPS-017). Every other actor's
 # events are input data or are dropped.
 # Human-authored only (S-GEN-025). Account handles only: no emails, names or other personal data.
+# `id` is the code host's numeric account ID (GET /users/<login> .id). Author and actor checks
+# that read through the staff-core reader compare IDs, never logins (S-DEVOPS-021).
 version: 1
 operators:
   - github: giokur
+    id: 122273656

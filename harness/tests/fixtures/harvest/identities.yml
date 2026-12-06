@@ -1,0 +1,19 @@
+# Synthetic identity list (S-DEVOPS-021).
+version: 1
+identities:
+  staff-product:
+    - 2001
+  staff-engineering:
+    - 2002
+  staff-qa:
+    - 2003
+  staff-review:
+    - 2004
+  recorder:
+    - 2005
+  improver: []
+  eval-runner: []
+  seeding-agent: []
+  ops: []
+  release: []
+  strategy-designer: []
