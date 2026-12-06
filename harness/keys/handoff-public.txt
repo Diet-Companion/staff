@@ -4,4 +4,4 @@
 # 32 bytes). While it is the placeholder, every seal fails closed with handoff_key_missing.
 # A rotation ships a new public key here; keep each retired private key until every object
 # encrypted to it is deleted (S-DEVOPS-059).
-PLACEHOLDER
+L2WhsHi09QNaRXMTWr8lUUjr2umbRTG0fLIAm4Hyx34=
