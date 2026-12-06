@@ -135,6 +135,27 @@ class RunRecordTest(unittest.TestCase):
         self.assertNotIn("skill_version", rec)
         self.assertNotIn("eval_set", rec)
 
+    def test_ended_at_is_the_write_time_by_default(self):
+        import run_record
+        _, rec = self.write()
+        self.assertRegex(rec["ended_at"], r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+        self.assertEqual(rec["ended_at"], rec["created_at"])
+        import append_run_log as arl
+        self.assertIsNone(arl.schema_error(arl.entry_from_record(rec, rec["created_at"])))
+
+    def test_given_end_time_and_invalid_ones(self):
+        _, rec = self.write("--ended-at", "2026-12-01T10:00:00Z")
+        self.assertEqual(rec["ended_at"], "2026-12-01T10:00:00Z")
+        for bad in ("2026-12-01", "2026-12-01T25:00:00Z", "2999-01-01T00:00:00Z", "yesterday"):
+            with self.subTest(bad):
+                _, rec = self.write("--ended-at", bad)
+                self.assertNotIn("ended_at", rec)      # no valid end time: readers fall back (S-GEN-075)
+
+    def test_ended_at_never_from_the_result_or_output(self):
+        result = self.result_file(ok=True, ended_at="2020-01-01T00:00:00Z")
+        _, rec = self.write("--result", result, "--validated", fixture("output-drafts.json"))
+        self.assertNotEqual(rec["ended_at"], "2020-01-01T00:00:00Z")
+
     def test_update_adds_comment_urls(self):
         out, _ = self.write("--reason", "cost_cap")
         url = "https://github.com/example/shop/issues/7#issuecomment-1"
