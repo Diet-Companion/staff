@@ -1,0 +1,464 @@
+{
+  "plugin": "staff-qa",
+  "version": 1,
+  "decisions": [
+    "S-GEN-074",
+    "S-QA-055",
+    "S-QA-046"
+  ],
+  "agents": [
+    "test-gen-unit",
+    "test-gen-api",
+    "test-gen-ui",
+    "ci-healer",
+    "exploratory",
+    "equivalence-filter",
+    "mutant-drafter"
+  ],
+  "checks": {
+    "QA: Assertion-diff check": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "assertion.test_removed": {
+          "signoff": true
+        },
+        "assertion.test_skipped": {
+          "signoff": true
+        },
+        "assertion.xfail_added": {
+          "signoff": true
+        },
+        "assertion.line_removed": {
+          "signoff": true
+        },
+        "assertion.net_decrease": {
+          "signoff": true
+        },
+        "assertion.matcher_weaker": {
+          "signoff": true
+        },
+        "assertion.uncited_changed": {
+          "signoff": true
+        },
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Cited-value lint": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "cited_value.changed": {
+          "signoff": true
+        },
+        "cited_value.not_isolated": {
+          "signoff": true
+        },
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Expected-failure check": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "xfail.not_strict": {},
+        "xfail.uncited": {},
+        "xfail.no_ticket": {},
+        "xfail.removed_outside_x": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Quarantine check": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-029",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "quarantine.entry_added": {
+          "signoff": true
+        },
+        "quarantine.no_evidence": {},
+        "quarantine.no_owner": {},
+        "quarantine.expiry_too_late": {},
+        "quarantine.extension_invalid": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Test deletion": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-023",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "deletion.test_deleted": {
+          "signoff": true
+        },
+        "deletion.deprecated_version": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Mocks, request documents and fixtures": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "fixture.mock_value": {
+          "signoff": true
+        },
+        "fixture.request_field_removed": {
+          "signoff": true
+        },
+        "fixture.fixture_value": {
+          "signoff": true
+        },
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Discovered notes": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "discovered.note_deleted": {
+          "signoff": true
+        },
+        "discovered.evidence_removed": {
+          "signoff": true
+        },
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Conventions lint": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-010",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "conventions.cites_missing": {},
+        "conventions.locator_banned": {},
+        "conventions.request_not_file": {},
+        "conventions.xfail_link_missing": {},
+        "conventions.cite_not_ready": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Base check": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-041",
+        "S-QA-012",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "base.not_allowed": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Lane checks": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-051",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "lane.out_of_lane": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Mutation gate": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-041",
+        "S-QA-036",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "gate.below_threshold": {},
+        "gate.uncategorised_survivor": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Healer guard": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "codes": {
+        "guard.fewer_kills": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    },
+    "QA: Checklist diff check (staff repo)": {
+      "role": "QA",
+      "built": false,
+      "refs": [
+        "S-QA-040",
+        "S-QA-041",
+        "S-QA-042",
+        "S-QA-055"
+      ],
+      "repo": "staff",
+      "codes": {
+        "checklist.tr_changed": {},
+        "input.missing": {},
+        "check.error": {}
+      }
+    }
+  },
+  "refusals": {
+    "test-gen-*, ci-healer, exploratory": {
+      "agents": [
+        "test-gen-unit",
+        "test-gen-api",
+        "test-gen-ui",
+        "ci-healer",
+        "exploratory"
+      ],
+      "refs": [
+        "S-QA-017",
+        "S-QA-014",
+        "S-QA-019",
+        "S-QA-021",
+        "S-QA-032",
+        "S-QA-055",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "path_out_of_scope": {
+          "scope": "output",
+          "defined_in": "staff-engineering"
+        },
+        "parse_failed": {
+          "scope": "output",
+          "defined_in": "staff-engineering"
+        },
+        "secret_found": {
+          "scope": "output",
+          "defined_in": "staff-engineering"
+        },
+        "binary_content": {
+          "scope": "output",
+          "defined_in": "staff-engineering"
+        },
+        "size_over": {
+          "scope": "output",
+          "defined_in": "staff-engineering"
+        },
+        "build_failed": {
+          "scope": "output",
+          "defined_in": "staff-engineering"
+        },
+        "added_test_failed": {
+          "scope": "output",
+          "defined_in": "staff-engineering"
+        },
+        "case_clash": {
+          "scope": "output",
+          "defined_in": "staff-engineering"
+        },
+        "qa.conventions_failed": {
+          "scope": "output"
+        },
+        "qa.output_rule": {
+          "scope": "output"
+        }
+      }
+    },
+    "ci-healer": {
+      "agents": [
+        "ci-healer"
+      ],
+      "refs": [
+        "S-QA-028",
+        "S-QA-046",
+        "S-QA-055"
+      ],
+      "codes": {
+        "healer.row_contradicts_facts": {
+          "scope": "item"
+        }
+      }
+    },
+    "equivalence-filter": {
+      "agents": [
+        "equivalence-filter"
+      ],
+      "refs": [
+        "S-QA-038",
+        "S-QA-046",
+        "S-QA-055"
+      ],
+      "codes": {
+        "filter.unknown_mutant": {
+          "scope": "item"
+        },
+        "filter.duplicate_call": {
+          "scope": "item"
+        },
+        "filter.call_invalid": {
+          "scope": "item"
+        }
+      }
+    },
+    "mutant-drafter": {
+      "agents": [
+        "mutant-drafter"
+      ],
+      "refs": [
+        "S-QA-039",
+        "S-QA-046",
+        "S-QA-055",
+        "S-DEV-046"
+      ],
+      "codes": {
+        "secret_found": {
+          "scope": "item",
+          "defined_in": "staff-engineering"
+        },
+        "binary_content": {
+          "scope": "item",
+          "defined_in": "staff-engineering"
+        },
+        "build_failed": {
+          "scope": "item",
+          "defined_in": "staff-engineering"
+        },
+        "drafter.too_long": {
+          "scope": "item"
+        },
+        "drafter.outside_source": {
+          "scope": "item"
+        },
+        "drafter.no_apply": {
+          "scope": "item"
+        },
+        "drafter.unknown_operation": {
+          "scope": "item"
+        },
+        "drafter.unknown_field": {
+          "scope": "item"
+        },
+        "drafter.id_reserved": {
+          "scope": "item"
+        }
+      }
+    }
+  },
+  "defect_kinds": {
+    "test-gen-*, exploratory": {
+      "agents": [
+        "test-gen-unit",
+        "test-gen-api",
+        "test-gen-ui",
+        "exploratory"
+      ],
+      "refs": [
+        "S-QA-011",
+        "S-QA-026",
+        "S-QA-035",
+        "S-QA-055"
+      ],
+      "kinds": {
+        "ambiguous": {
+          "defined_in": "staff-product"
+        },
+        "contradicts": {
+          "defined_in": "staff-product"
+        },
+        "untestable": {
+          "defined_in": "staff-product"
+        },
+        "missing": {
+          "defined_in": "staff-product"
+        }
+      }
+    }
+  },
+  "questions": {
+    "test-gen-*, exploratory": {
+      "agents": [
+        "test-gen-unit",
+        "test-gen-api",
+        "test-gen-ui",
+        "exploratory"
+      ],
+      "refs": [
+        "S-QA-026",
+        "S-QA-035",
+        "S-QA-055"
+      ],
+      "kinds": {
+        "oracle": {},
+        "coverage": {},
+        "environment": {},
+        "charter": {}
+      }
+    }
+  }
+}

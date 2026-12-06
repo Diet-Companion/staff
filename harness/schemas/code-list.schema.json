@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:staff:staff-core:code-list:1.0.0",
+  "title": "Experience harvest code list, one per plugin",
+  "description": "The codes a plugin owns for the experience harvest and report (S-GEN-074, S-GEN-075): reviewer checklist items, classifications and severities; required-check reason codes, keyed by check name; harness refusal codes (S-GEN-029 refusal_codes); requirement-defect kinds; design-request needs; question kinds and option codes (S-BA-014). It lives at plugins/<plugin>/schemas/code-lists.json, or harness/schemas/code-lists.json for staff-core's common harness checks. Human-only (S-GEN-025). A code is never renamed, reused or deleted: a retired code stays listed with status retired. Any value not listed counts as `other`, so `other` is never a listed code. Role lists: S-BA-058, S-ARCH-055, S-DEV-046, S-QA-055, S-DEVOPS-063.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plugin", "version", "decisions", "agents"],
+  "properties": {
+    "plugin": { "$ref": "#/$defs/plugin" },
+    "version": {
+      "description": "Starts at 1; every change to the list is a new version (S-DEVOPS-063).",
+      "type": "integer",
+      "minimum": 1
+    },
+    "decisions": {
+      "description": "The strategy decisions this list implements.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/decision_id" }
+    },
+    "agents": {
+      "description": "Every agent (eval unit, S-GEN-030) whose items this list validates.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/agent" }
+    },
+    "checklists": {
+      "description": "Reviewer checklists, keyed by the reviewer/<type> agent.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/reviewer_agent" },
+      "additionalProperties": { "$ref": "#/$defs/checklist" }
+    },
+    "checks": {
+      "description": "Required checks, keyed by check name: the status context once the check is built, else '<ROLE>: <the doc's check name>'. Check codes are keyed with their check name (S-GEN-074).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/check_name" },
+      "additionalProperties": { "$ref": "#/$defs/check" }
+    },
+    "refusals": {
+      "description": "Harness refusal codes (S-GEN-029 refusal_codes), in groups of agents that share them.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/group_name" },
+      "additionalProperties": { "$ref": "#/$defs/refusal_group" }
+    },
+    "defect_kinds": {
+      "description": "Requirement-defect item kinds (S-BA-048) per posting group.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/group_name" },
+      "additionalProperties": { "$ref": "#/$defs/defect_group" }
+    },
+    "design_request_needs": {
+      "description": "Design-request needs (S-DEV-008) per posting group.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/group_name" },
+      "additionalProperties": { "$ref": "#/$defs/need_group" }
+    },
+    "questions": {
+      "description": "Question kinds and option codes of the common question block (S-BA-014) per asking group.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/group_name" },
+      "additionalProperties": { "$ref": "#/$defs/question_group" }
+    }
+  },
+  "$defs": {
+    "plugin": { "enum": ["staff-core", "staff-product", "staff-engineering", "staff-qa", "staff-review"] },
+    "decision_id": { "type": "string", "pattern": "^S-[A-Z]+-[0-9]{3}$" },
+    "agent": { "type": "string", "maxLength": 60, "pattern": "^[a-z][a-z0-9-]*(/[a-z]+)?$" },
+    "reviewer_agent": { "type": "string", "maxLength": 60, "pattern": "^reviewer/[a-z]+$" },
+    "check_name": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\s].*[^\\s]$" },
+    "group_name": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "role": { "enum": ["BA", "ARCH", "DEV", "QA", "DEVOPS", "CORE"] },
+    "code": {
+      "description": "A fixed code: lower snake case, with at most one dotted group prefix (S-QA-055 `<group>.<item>`). `other` is reserved for unknown values (S-GEN-074).",
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$",
+      "not": { "const": "other" }
+    },
+    "item_id": { "type": "string", "pattern": "^(RC|AR|CC|TR|PL)-[0-9]{1,2}$" },
+    "refs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/decision_id" }
+    },
+    "group_agents": {
+      "description": "The agents of this list that the group covers; [\"*\"] for any posting role, where the list defines codes others use.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "anyOf": [{ "$ref": "#/$defs/agent" }, { "const": "*" }] }
+    },
+    "status": { "enum": ["active", "retired"] },
+    "entry": {
+      "description": "A listed code. defined_in names the plugin whose list defines a code this list reuses.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "defined_in": { "$ref": "#/$defs/plugin" }
+      }
+    },
+    "entries": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/code" },
+      "additionalProperties": { "$ref": "#/$defs/entry" }
+    },
+    "checklist": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["refs", "items", "severities"],
+      "properties": {
+        "refs": { "$ref": "#/$defs/refs" },
+        "items": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/item_id" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": { "$ref": "#/$defs/status" },
+              "classifications": { "$ref": "#/$defs/entries" }
+            }
+          }
+        },
+        "classifications": {
+          "description": "Checklist-wide classifications, for a checklist whose classifications aren't per item (S-QA-044).",
+          "$ref": "#/$defs/entries"
+        },
+        "severities": {
+          "description": "Per checklist (S-GEN-075): blocker | major | minor or major | minor.",
+          "$ref": "#/$defs/entries"
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "built", "refs", "codes"],
+      "properties": {
+        "role": { "$ref": "#/$defs/role" },
+        "built": { "description": "Whether the check exists yet under this name.", "type": "boolean" },
+        "repo": { "description": "Where the check runs, when not the product repo.", "enum": ["staff"] },
+        "refs": { "$ref": "#/$defs/refs" },
+        "codes": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/code" },
+          "additionalProperties": { "$ref": "#/$defs/check_code" }
+        }
+      }
+    },
+    "check_code": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "signoff": {
+          "description": "An expected flag the human signs off: counts only toward the flag rate, never a recurring class, lesson target or seeding candidate (S-GEN-075).",
+          "type": "boolean"
+        },
+        "pass_reason": {
+          "description": "A result reason inside a passing check, never harvested as a failure (S-DEV-046 replay codes).",
+          "type": "boolean"
+        }
+      }
+    },
+    "refusal_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agents", "refs", "codes"],
+      "properties": {
+        "agents": { "$ref": "#/$defs/group_agents" },
+        "refs": { "$ref": "#/$defs/refs" },
+        "codes": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/code" },
+          "additionalProperties": { "$ref": "#/$defs/refusal_code" }
+        }
+      }
+    },
+    "refusal_code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope"],
+      "properties": {
+        "status": { "$ref": "#/$defs/status" },
+        "defined_in": { "$ref": "#/$defs/plugin" },
+        "scope": {
+          "description": "output: the whole output is refused and the run ends crashed. item: an item is refused under a role fallback and the run keeps its status (S-GEN-029).",
+          "enum": ["output", "item"]
+        }
+      }
+    },
+    "defect_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agents", "refs", "kinds"],
+      "properties": {
+        "agents": { "$ref": "#/$defs/group_agents" },
+        "refs": { "$ref": "#/$defs/refs" },
+        "kinds": { "$ref": "#/$defs/entries" }
+      }
+    },
+    "need_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agents", "refs", "needs"],
+      "properties": {
+        "agents": { "$ref": "#/$defs/group_agents" },
+        "refs": { "$ref": "#/$defs/refs" },
+        "needs": { "$ref": "#/$defs/entries" }
+      }
+    },
+    "question_group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agents", "refs", "kinds"],
+      "properties": {
+        "agents": { "$ref": "#/$defs/group_agents" },
+        "refs": { "$ref": "#/$defs/refs" },
+        "kinds": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/code" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": { "$ref": "#/$defs/status" },
+              "defined_in": { "$ref": "#/$defs/plugin" },
+              "option_codes": { "$ref": "#/$defs/entries" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
