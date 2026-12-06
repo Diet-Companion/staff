@@ -1,0 +1,95 @@
+{
+  "plugin": "staff-core",
+  "version": 1,
+  "decisions": [
+    "S-GEN-029",
+    "S-GEN-074",
+    "S-SEC-003"
+  ],
+  "agents": [],
+  "refusals": {
+    "common": {
+      "agents": [
+        "*"
+      ],
+      "refs": [
+        "S-SEC-003",
+        "S-GEN-029"
+      ],
+      "codes": {
+        "no_output": {
+          "scope": "output"
+        },
+        "output_not_json": {
+          "scope": "output"
+        },
+        "schema_invalid": {
+          "scope": "output"
+        },
+        "unknown_area": {
+          "scope": "output"
+        },
+        "duplicate_id": {
+          "scope": "output"
+        },
+        "blocking_order": {
+          "scope": "output"
+        },
+        "recommended_not_option": {
+          "scope": "output"
+        },
+        "stage_violation": {
+          "scope": "output"
+        },
+        "revision_rewritten": {
+          "scope": "output"
+        },
+        "ac_id_mismatch": {
+          "scope": "output"
+        },
+        "parent_mismatch": {
+          "scope": "output"
+        },
+        "type_mismatch": {
+          "scope": "output"
+        },
+        "target_mismatch": {
+          "scope": "output"
+        },
+        "sha_mismatch": {
+          "scope": "output"
+        },
+        "finding_id_invalid": {
+          "scope": "output"
+        },
+        "unknown_finding": {
+          "scope": "output"
+        },
+        "trigger_mismatch": {
+          "scope": "output"
+        },
+        "constraint_id_mismatch": {
+          "scope": "output"
+        },
+        "option_mismatch": {
+          "scope": "output"
+        },
+        "kind_mismatch": {
+          "scope": "output"
+        },
+        "ticket_mismatch": {
+          "scope": "output"
+        },
+        "not_ready": {
+          "scope": "output"
+        },
+        "ac_not_ready": {
+          "scope": "output"
+        },
+        "flag_missing": {
+          "scope": "output"
+        }
+      }
+    }
+  }
+}

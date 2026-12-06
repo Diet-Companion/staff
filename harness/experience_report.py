@@ -100,11 +100,19 @@ class CodeLists:
                 return True
         return False
 
-    def refusal_code(self, agent, code):
+    def refusal_code(self, agent, code, review_type=None):
+        """`code` if a refusal group covering the agent lists it, else `other`. Records name the shared
+        reviewer `reviewer`; its eval unit is `reviewer/<type>`, and a refused run has no type, so any
+        reviewer group then covers it."""
         for data in self.lists:
             for group in (data.get("refusals") or {}).values():
                 agents = group.get("agents") or []
-                if (agent in agents or "*" in agents) and code in (group.get("codes") or {}):
+                if agent == "reviewer":
+                    covered = (f"reviewer/{review_type}" in agents if review_type
+                               else any(a.startswith("reviewer/") for a in agents))
+                else:
+                    covered = agent in agents
+                if (covered or "*" in agents) and code in (group.get("codes") or {}):
                     return code
         return OTHER
 
@@ -214,7 +222,7 @@ class Report:
                 continue
             trigger = run["trigger"]
             unit = trigger["ref"] if trigger["type"] in REF_TRIGGERS else run["created_at"][:10]
-            for code in sorted({self.code_lists.refusal_code(run["agent"], c) for c in codes}):
+            for code in sorted({self.code_lists.refusal_code(run["agent"], c, (run.get("role") or {}).get("artifact_type")) for c in codes}):
                 items.append({
                     "source": REFUSAL, "agent": run["agent"], "checklist": None, "code": (code,),
                     "ref": (run["run_id"],), "unit": unit, "date": day_of(run["created_at"]), "run": run,
