@@ -1,0 +1,325 @@
+"""Experience report (S-GEN-075) on synthetic ledger entries: one count per key, the as-of date,
+verdict gating, sign-off codes, the recurring-class threshold and window, the refusal recurrence
+unit, the eval_set drop, recommendation overrides, class rates per skill version and the CLI.
+Entries that the run-log schema accepts go through JSONL files; agent_run fields the schema doesn't
+hold yet (refusal_codes, eval_set) are passed to the report directly."""
+import datetime
+import json
+import os
+import tempfile
+import unittest
+
+from helpers import STAFF, run_cli
+
+import experience_report as er
+from append_run_log import schema_error
+
+DAY = datetime.date(2026, 12, 6)
+REPO = "example/shop"
+LISTS = {
+    "plugin": "staff-engineering", "version": 1, "decisions": ["S-DEV-046"], "agents": ["developer", "dev-upkeep"],
+    "checks": {"staff/diff-check": {"role": "DEV", "built": True, "refs": ["S-DEV-046"], "codes": {
+        "flag_dependency": {"signoff": True}, "diff_failed": {}}}},
+    "refusals": {"developer": {"agents": ["developer"], "refs": ["S-DEV-046"], "codes": {
+        "path_out_of_scope": {"scope": "output"}, "parse_failed": {"scope": "output"}}}},
+}
+
+
+def ts(day, hour=9):
+    return f"{day.isoformat()}T{hour:02d}:00:00Z"
+
+
+def run(run_id, agent="developer", plugin="staff-engineering", day=DAY, version="1.0.0", trigger=("label", 1),
+        status="completed", **extra):
+    entry = {
+        "log_version": 1, "logged_at": ts(day, 10), "record_kind": "agent_run", "run_id": run_id, "run_attempt": 1,
+        "identity": plugin, "plugin": plugin, "agent": agent, "stage": 2, "area": None, "status": status,
+        "outcome": "proposed", "validation": {"ok": True, "reason": None}, "read_schema_version": "1",
+        "plugin_versions": {"staff-core": "0.1.0", plugin: version}, "model": "claude-x", "staff_sha": "unknown",
+        "product_sha": "unknown", "trigger": {"type": trigger[0], "ref": f"{REPO}#{trigger[1]}"}, "input_refs": [],
+        "input_sha256": None, "output_refs": [], "comment_urls": [], "cost_usd": 0.1, "num_turns": 3,
+        "duration_s": 10.0, "created_at": ts(day, 9), "role": {},
+    }
+    entry.update(extra)
+    return entry
+
+
+def exp(source, item_ref, class_code, drafting="r1", agent="developer", day=DAY, harvest="h1", source_run=None):
+    return {"log_version": 1, "logged_at": ts(day, 3), "record_kind": "experience", "run_id": harvest,
+            "check": {"name": "experience-harvest", "version": "1"}, "drafting_run_id": drafting,
+            "source_run_id": source_run, "source": source, "agent": agent, "area": None,
+            "class_code": list(class_code), "item_ref": list(item_ref)}
+
+
+def review(pr, rid, **kw):
+    return exp("changes_requested", [f"{REPO}#{pr} review {rid}"], ["round_1"], **kw)
+
+
+def comment(pr, cid):
+    return f"{REPO}#{pr} comment {cid}"
+
+
+def verdict(run_id, human_verdict, day=DAY, items=None, n=1):
+    return {"log_version": 1, "logged_at": ts(day, 12), "record_kind": "verdict_update", "run_id": run_id,
+            "target_ref": f"{REPO}#1", "human_verdict": human_verdict, "items": items or {}, "review_minutes": 5,
+            "verdict_by": "operator", "verdict_at": ts(day, 11),
+            "source": {"type": "comment", "ref": f"https://github.com/{REPO}/issues/1#issuecomment-{run_id}{n}"}}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.makedirs(os.path.join(self.tmp.name, "plugins", "staff-engineering", "schemas"))
+        with open(os.path.join(self.tmp.name, "plugins", "staff-engineering", "schemas", "code-lists.json"), "w") as fh:
+            json.dump(LISTS, fh)
+        self.lists = er.CodeLists(os.path.join(self.tmp.name, "plugins"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def jsonl(self, entries, name="log.jsonl"):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            for e in entries:
+                self.assertIsNone(schema_error(e), e)
+                fh.write(json.dumps(e) + "\n")
+        return path
+
+    def report(self, entries, day=DAY, via_jsonl=True):
+        if via_jsonl:
+            loaded, repeats = er.load([self.jsonl(entries)], day)
+        else:
+            loaded, repeats = entries, 0
+        return er.Report(loaded, day, self.lists, repeats)
+
+
+class KeysAndDates(Base):
+    def test_one_count_per_key(self):
+        rep = self.report([run("r1"), review(1, 11), review(1, 11, harvest="h2", day=DAY - datetime.timedelta(days=1)),
+                           review(1, 11, harvest="h3")])
+        self.assertEqual(len(rep.items), 1)
+        self.assertEqual(rep.repeats, 2)
+        self.assertEqual(rep.items[0]["date"], DAY - datetime.timedelta(days=1))   # the first logged record
+
+    def test_as_of_date_ignores_later_entries(self):
+        later = DAY + datetime.timedelta(days=1)
+        entries = [run("r1"), review(1, 11), review(2, 12, day=later), run("r2", day=later),
+                   exp("defect_item", [comment(3, 5), "DEF-001"], ["kind_a"]), verdict("r1", "accepted", day=later)]
+        before = self.report(entries)
+        self.assertEqual(sorted(i["unit"] for i in before.items), [f"{REPO}#1", f"{REPO}#3"])
+        self.assertEqual(set(before.runs), {"r1"})
+        self.assertFalse(next(i for i in before.items if i["source"] == "defect_item")["counting"])
+        after = self.report(entries, day=later)
+        self.assertEqual(len(after.items), 3)
+        self.assertTrue(next(i for i in after.items if i["source"] == "defect_item")["counting"])
+        # Same date, same report, whatever was appended since.
+        self.assertEqual(er.full(self.report(entries), "text"), er.full(self.report(
+            [e for e in entries if e["logged_at"] <= er.end_of(DAY)]), "text"))
+
+
+class VerdictGating(Base):
+    def entries(self):
+        finding = lambda fid, code: exp("reviewer_finding", [comment(1, 50), fid], code, drafting="r1",
+                                        agent="reviewer/code", source_run="rv1")
+        return [run("r1"), run("rv1", agent="reviewer/code", plugin="staff-review"),
+                finding("CC-1|a", ["CC-1", "logic", "major"]), finding("CC-2|b", ["CC-2", "style", "minor"]),
+                exp("defect_item", [comment(2, 60), "DEF-001"], ["kind_a"], drafting="r2"),
+                exp("defect_item", [comment(2, 60), "DEF-002"], ["kind_a"], drafting="r2"),
+                exp("design_request", [comment(2, 61), "DR-001"], ["need_a"], drafting="r3"),
+                review(4, 70)]
+
+    def test_no_verdicts_yet(self):
+        rep = self.report(self.entries())
+        gated = [i for i in rep.items if i["source"] in er.GATED]
+        self.assertTrue(gated and all(i["state"] == "no verdict yet" and not i["counting"] for i in gated))
+        # Review rounds count when they happen.
+        self.assertTrue(next(i for i in rep.items if i["source"] == "changes_requested")["counting"])
+        text = er.full(rep, "text")
+        self.assertIn("No verdicts yet", text)
+        self.assertIn("5 item(s) have no verdict yet", text)
+
+    def test_comment_level_verdict_applies_to_every_finding(self):
+        rep = self.report(self.entries() + [verdict("rv1", "accepted")])
+        findings = [i for i in rep.items if i["source"] == "reviewer_finding"]
+        self.assertTrue(all(i["counting"] for i in findings))
+        # A verdict on the drafting run is not a verdict on the findings.
+        rep = self.report(self.entries() + [verdict("r1", "accepted")])
+        self.assertFalse(any(i["counting"] for i in rep.items if i["source"] == "reviewer_finding"))
+
+    def test_subject_agent_and_checklist(self):
+        rep = self.report(self.entries() + [verdict("rv1", "accepted")])
+        keys = {rep.class_key(i) for i in rep.items if i["source"] == "reviewer_finding"}
+        self.assertEqual(keys, {("developer", "reviewer_finding", "reviewer/code: CC-1 / logic / major"),
+                                ("developer", "reviewer_finding", "reviewer/code: CC-2 / style / minor")})
+
+    def test_only_accepted_confirms_and_item_verdict_wins(self):
+        rep = self.report(self.entries() + [verdict("r2", "accepted", items={"DEF-002": "rejected"}),
+                                            verdict("r3", "edited")])
+        state = {i["ref"][-1]: (i["state"], i["counting"]) for i in rep.items if i["source"] in er.GATED}
+        self.assertEqual(state["DEF-001"], ("confirmed", True))
+        self.assertEqual(state["DEF-002"], ("rejected", False))
+        self.assertEqual(state["DR-001"], ("edited", False))
+
+    def test_latest_verdict_wins(self):
+        later = dict(verdict("rv1", "rejected", n=2), verdict_at=ts(DAY, 13))
+        rep = self.report(self.entries() + [verdict("rv1", "accepted"), later])
+        self.assertEqual({i["state"] for i in rep.items if i["source"] == "reviewer_finding"}, {"rejected"})
+
+    def test_reviewer_false_positive_classes(self):
+        rep = self.report(self.entries() + [verdict("rv1", "rejected")])
+        text = er.full(rep, "markdown")
+        section = text.split("## Reviewer findings by verdict")[1]
+        self.assertIn("| reviewer/code | CC-1 / logic / major | 0 | 0 | 1 | 0 | 0 | 0 |", section)
+
+
+class SignOff(Base):
+    def test_signoff_codes_count_only_toward_the_flag_rate(self):
+        entries = [run("r1"), run("r2")]
+        for n, pr in enumerate((1, 1, 2, 3)):
+            entries.append(exp("failed_check", [f"{REPO}#{pr}", f"{n:040d}", "staff/diff-check"],
+                               ["staff/diff-check", "flag_dependency"], drafting="r1"))
+        entries.append(exp("failed_check", [f"{REPO}#9", "a" * 40, "staff/diff-check"],
+                           ["staff/diff-check", "flag_dependency"], drafting="gone"))
+        rep = self.report(entries)
+        self.assertTrue(all(i["signoff"] for i in rep.items))
+        self.assertEqual(rep.classes(), {})
+        self.assertEqual(rep.recurring(), {})
+        md = er.full(rep, "markdown")
+        self.assertIn("| developer | 4 | 1 | 2 | 2.00 |", md.split("## Flag rates")[1])
+
+    def test_non_signoff_check_code_is_a_class(self):
+        rep = self.report([run("r1"), exp("failed_check", [f"{REPO}#1", "b" * 40, "staff/diff-check"],
+                                          ["staff/diff-check", "diff_failed"], drafting="r1")])
+        self.assertEqual(list(rep.classes()), [("developer", "failed_check", "staff/diff-check / diff_failed")])
+
+    def test_real_code_lists_mark_signoff(self):
+        lists = er.CodeLists(os.path.join(STAFF, "plugins"))
+        self.assertTrue(lists.signoff("staff/diff-check", "flag_dependency"))
+        self.assertTrue(lists.signoff("BA: AC diff", "ac.removed"))
+        self.assertFalse(lists.signoff("staff/diff-check", "not_a_code"))
+        self.assertEqual(lists.refusal_code("developer", "path_out_of_scope"), "path_out_of_scope")
+        self.assertEqual(lists.refusal_code("analyst", "path_out_of_scope"), "other")
+
+
+class Recurring(Base):
+    def test_threshold_needs_three_items_across_two_prs(self):
+        key = ("developer", "changes_requested", "round_1")
+        self.assertNotIn(key, self.report([review(1, 1), review(1, 2), review(1, 3)]).recurring())  # one PR
+        self.assertNotIn(key, self.report([review(1, 1), review(2, 2)]).recurring())                # two items
+        rec = self.report([review(1, 1), review(1, 2), review(2, 3)]).recurring()
+        self.assertEqual(rec[key], (3, [f"{REPO}#1", f"{REPO}#2"]))
+
+    def test_thirty_day_window(self):
+        edge = DAY - datetime.timedelta(days=er.RECURRING_DAYS - 1)
+        out = DAY - datetime.timedelta(days=er.RECURRING_DAYS)
+        key = ("developer", "changes_requested", "round_1")
+        self.assertIn(key, self.report([review(1, 1, day=edge), review(1, 2), review(2, 3)]).recurring())
+        rep = self.report([review(1, 1, day=out), review(1, 2), review(2, 3)])
+        self.assertNotIn(key, rep.recurring())
+        self.assertIn(key, rep.classes())       # still a class, just not recurring
+
+    def test_unconfirmed_findings_are_not_recurring(self):
+        entries = [run("r1"), run("rv1", agent="reviewer/code", plugin="staff-review")]
+        for pr in (1, 2, 3):
+            entries.append(exp("reviewer_finding", [comment(pr, pr), "CC-1|x"], ["CC-1", "logic", "major"],
+                               agent="reviewer/code", source_run="rv1"))
+        self.assertEqual(self.report(entries).recurring(), {})
+        self.assertEqual(len(self.report(entries + [verdict("rv1", "accepted")]).recurring()), 1)
+
+
+class Refusals(Base):
+    def test_each_code_once_per_run_and_unknown_codes_are_other(self):
+        rep = self.report([run("r1", refusal_codes=["path_out_of_scope", "path_out_of_scope", "made_up"])],
+                          via_jsonl=False)
+        self.assertEqual(sorted(i["code"] for i in rep.items if i["source"] == er.REFUSAL),
+                         [("other",), ("path_out_of_scope",)])
+
+    def test_recurrence_unit_for_scheduled_runs_is_the_utc_day(self):
+        d1, d2 = DAY - datetime.timedelta(days=1), DAY
+        same_day = [run(f"s{n}", trigger=("schedule", 1), day=d2, refusal_codes=["parse_failed"]) for n in range(3)]
+        key = ("developer", er.REFUSAL, "parse_failed")
+        self.assertNotIn(key, self.report(same_day, via_jsonl=False).recurring())
+        two_days = same_day[:2] + [run("s9", trigger=("dispatch", 1), day=d1, refusal_codes=["parse_failed"])]
+        self.assertEqual(self.report(two_days, via_jsonl=False).recurring()[key], (3, [d1.isoformat(), d2.isoformat()]))
+
+    def test_recurrence_unit_for_triggered_runs_is_the_ref(self):
+        runs = [run("c1", trigger=("comment", 5), refusal_codes=["parse_failed"]),
+                run("c2", trigger=("label", 5), refusal_codes=["parse_failed"]),
+                run("c3", trigger=("pull_request", 6), refusal_codes=["parse_failed"])]
+        rec = self.report(runs, via_jsonl=False).recurring()
+        self.assertEqual(rec[("developer", er.REFUSAL, "parse_failed")], (3, [f"{REPO}#5", f"{REPO}#6"]))
+
+
+class EvalDrop(Base):
+    def test_items_of_eval_runs_are_dropped(self):
+        entries = [run("live"), run("ev", eval_set="hidden", refusal_codes=["parse_failed"]),
+                   review(1, 1, drafting="ev"), review(2, 2, drafting="live")]
+        rep = self.report(entries, via_jsonl=False)
+        self.assertEqual([i["ref"] for i in rep.items], [(f"{REPO}#2 review 2",)])
+        self.assertEqual(rep.dropped_eval, {"changes_requested": 1, er.REFUSAL: 1})
+        per_version, per_agent = rep.subject_runs()
+        self.assertEqual(per_agent, {"developer": 1})
+        self.assertNotIn("ev", {i["ref"][0] for i in rep.items})
+
+
+class Overrides(Base):
+    def test_share_not_recommended_per_agent_and_kind(self):
+        q = lambda cid, kind, outcome, agent="developer": exp(
+            "question", [comment(1, cid), "Q-1"], [kind, outcome], agent=agent)
+        entries = [q(1, "scope", "recommended"), q(2, "scope", "alternative"), q(3, "scope", "free"),
+                   q(4, "scope", "recommended"), q(5, "data", "recommended"), q(6, "scope", "alternative", "architect")]
+        md = er.full(self.report(entries), "markdown").split("## Recommendation overrides")[1]
+        self.assertIn("| developer | scope | 4 | 2 | 1 | 1 | 50% |", md)
+        self.assertIn("| developer | data | 1 | 1 | 0 | 0 | 0% |", md)
+        self.assertIn("| architect | scope | 1 | 0 | 1 | 0 | 100% |", md)
+
+
+class Rates(Base):
+    def test_class_rate_per_skill_version(self):
+        entries = [run("a1", version="1.0.0"), run("a2", version="1.0.0"), run("b1", version="1.1.0"),
+                   run("sk", version="1.1.0", status="skipped_by_switch"),
+                   review(1, 1, drafting="a1"), review(2, 2, drafting="b1"), review(3, 3, drafting="pre")]
+        md = er.full(self.report(entries), "markdown").split("## Class rates")[1].split("## Flag")[0]
+        self.assertIn("| developer | changes_requested | round_1 | 1.0.0 | 1 | 2 | 0.50 |", md)
+        self.assertIn("| developer | changes_requested | round_1 | 1.1.0 | 1 | 1 | 1.00 |", md)
+        self.assertIn("| developer | changes_requested | round_1 | (run not in ledger) | 1 | n/a | n/a |", md)
+        self.assertIn("1 counting item(s) have a subject run that isn't in the ledger", md)
+
+
+class Output(Base):
+    def entries(self):
+        return [run("r1"), review(1, 1), review(1, 2), review(2, 3),
+                run("rv", agent="reviewer/code", plugin="staff-review")]
+
+    def test_counts_only(self):
+        text = er.counts_only(self.report(self.entries()), "markdown")
+        self.assertIn("| developer | 1 | 0 | 0 | 0 |", text)
+        self.assertIn("| reviewer/code | 0 | 0 | 0 | 0 |", text)
+        self.assertNotIn("round_1", text)               # the digest shows counts, never class codes
+
+    def test_lesson_follow_up_is_empty(self):
+        text = er.full(self.report(self.entries()), "text")
+        self.assertIn("Lesson follow-up\n----------------\n\n(none) No lessons source yet", text)
+
+    def test_cli(self):
+        log = self.jsonl(self.entries())
+        root = os.path.join(self.tmp.name, "plugins")
+        proc = run_cli("experience_report.py", "--log", log, "--date", DAY.isoformat(), "--format", "markdown",
+                       "--code-lists-root", root)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.startswith("# Experience report as of 2026-12-06\n"))
+        self.assertIn(f"| developer | changes_requested | round_1 | 3 | {REPO}#1, {REPO}#2 |", proc.stdout)
+        proc = run_cli("experience_report.py", "--log", log, "--date", DAY.isoformat(), "--counts-only",
+                       "--code-lists-root", root)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("developer      1", proc.stdout)
+        self.assertNotIn("Recurring classes (", proc.stdout)
+
+    def test_cli_bad_date_fails_closed(self):
+        proc = run_cli("experience_report.py", "--log", self.jsonl(self.entries()), "--date", "06.12.2026")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("log_invalid", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
