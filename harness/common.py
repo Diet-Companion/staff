@@ -46,6 +46,8 @@ REASONS = {
     "log_invalid", "log_store_failed", "review_invalid",
     # encrypted record hand-off and the record level (handoff.py, record.py; S-DEVOPS-060)
     "handoff_key_missing", "handoff_invalid", "handoff_too_large", "record_dropped",
+    # experience harvest (experience_harvest.py; S-DEVOPS-061)
+    "window_invalid",
 }
 
 

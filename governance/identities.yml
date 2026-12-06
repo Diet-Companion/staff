@@ -1,0 +1,25 @@
+# Identity list (S-DEVOPS-021): each S-GEN-026 identity and the code-host account IDs that act as it.
+# Author and actor checks compare these numeric IDs, never logins or display names. The router
+# (S-DEVOPS-017) and the experience harvest (S-DEVOPS-061) read this file from the pinned staff-core.
+# The human operator is not listed here: operators are in governance/operators.yml (S-GEN-071).
+# Human-authored only (S-GEN-025). An app's bot account ID: GET /users/<app-slug>%5Bbot%5D .id
+# (the bot account, not the App ID). An identity with no account yet is written as [].
+# No account ID may appear under two identities.
+version: 1
+identities:
+  staff-product:              # working agents of staff-product (Analyst, knowledge drafting)
+    - 359498506               # diet-companion-analyst[bot]
+  staff-engineering:          # Architect, Developer, DevOps and their upkeep agents
+    - 360197692               # diet-companion-engineering[bot]
+  staff-qa:                   # test generation, CI healer, exploratory
+    - 360844771               # diet-companion-qa[bot]
+  staff-review:               # the shared reviewer
+    - 359872956               # diet-companion-reviewer[bot]
+  recorder:                   # the record level's ledger writer app (S-DEVOPS-059)
+    - 365502996               # diet-companion-ledger-writer[bot]
+  improver: []
+  eval-runner: []
+  seeding-agent: []
+  ops: []
+  release: []
+  strategy-designer: []

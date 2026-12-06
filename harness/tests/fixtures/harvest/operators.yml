@@ -1,0 +1,5 @@
+# Synthetic operators with account IDs (S-DEVOPS-021).
+version: 1
+operators:
+  - github: test-operator
+    id: 1001

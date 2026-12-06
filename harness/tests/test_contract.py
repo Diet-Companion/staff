@@ -5,7 +5,8 @@ import unittest
 from helpers import fixture, run_cli
 
 from common import HarnessError
-from contract import check_product, effective_stage, load_areas, load_operators, load_stages
+from contract import (check_product, effective_stage, load_areas, load_identities, load_operator_ids, load_operators,
+                      load_stages)
 
 
 def tmp_file(text):
@@ -23,6 +24,30 @@ class ContractTest(unittest.TestCase):
         for text in ("operators: []\n", "version: 1\n", "operators:\n  - email: x\n"):
             with self.assertRaises(HarnessError):
                 load_operators(tmp_file(text))
+
+    def test_operator_ids(self):
+        path = tmp_file("operators:\n  - github: Op-One\n    id: 42\n  - github: op-two  # comment\n    id: 7\n")
+        self.assertEqual(load_operators(path), {"op-one", "op-two"})
+        self.assertEqual(load_operator_ids(path), {42, 7})
+        with self.assertRaises(HarnessError):   # an operator without an id fails the ID loader only
+            load_operator_ids(fixture("operators.yml"))
+        for text in ("operators:\n  id: 4\n", "operators:\n  - github: a\n    id: 4\n    id: 5\n",
+                     "operators:\n  - github: a\n    id: x\n", "operators:\n  - github: a\n    login: b\n"):
+            with self.assertRaises(HarnessError):
+                load_operators(tmp_file(text))
+
+    def test_identities(self):
+        ids = load_identities(fixture("harvest/identities.yml"))
+        self.assertEqual(ids["staff-review"], {2004})
+        self.assertEqual(ids["improver"], set())
+        good = open(fixture("harvest/identities.yml")).read()
+        for text in (good.replace("  improver: []\n", ""),                      # an identity missing
+                     good.replace("    - 2003", "    - 2002"),                     # one account, two identities
+                     good.replace("  ops: []", "  ops: []\n  intruder: []"),     # unknown identity
+                     good.replace("    - 2001", "    - bot-login"),              # not an account ID
+                     "identities:\n"):
+            with self.assertRaises(HarnessError):
+                load_identities(tmp_file(text))
 
     def test_areas_inline_and_block_paths(self):
         self.assertEqual(load_areas(fixture("areas.yml")), ["orders", "billing"])
