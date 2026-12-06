@@ -143,7 +143,7 @@ class SchemaTest(unittest.TestCase):
                 mutate(e)
                 self.assertIsNotNone(arl.schema_error(e))
         self.assertEqual(arl.schema_error({"record_kind": "timing"}),
-                         "record_kind is not one of agent_run, verdict_update, experience")
+                         "record_kind is not one of agent_run, verdict_update, experience, ops_event")
 
     def test_role_shapes_the_agents_write(self):
         # The role fields run_record.py writes for the architect, developer, test-gen and reviewer.

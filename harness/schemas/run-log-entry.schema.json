@@ -2,11 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Diet-Companion/staff/harness/schemas/run-log-entry.schema.json",
   "title": "Outcome store entry, log version 1",
-  "description": "One line of the outcome store (S-GEN-029, S-GEN-031): an agent run record, a human verdict update or an experience record (S-GEN-074). Record kinds not defined here (timing, check_outcome, ops_event, eval_aggregate) are refused by the record step until they are added. IDs, hashes, counts, fixed codes and URLs only. No field holds free text from the model, the tracker or the human (S-SEC-004), so every string is pattern-bound. Human-authored (S-GEN-025).",
+  "description": "One line of the outcome store (S-GEN-029, S-GEN-031): an agent run record, a human verdict update, an experience record (S-GEN-074) or the experience harvest's counts (an ops_event, S-DEVOPS-060). Record kinds not defined here (timing, check_outcome, other ops_event kinds, eval_aggregate) are refused by the record step until they are added. IDs, hashes, counts, fixed codes and URLs only. No field holds free text from the model, the tracker or the human (S-SEC-004), so every string is pattern-bound. Human-authored (S-GEN-025).",
   "oneOf": [
     { "$ref": "#/$defs/agent_run" },
     { "$ref": "#/$defs/verdict_update" },
-    { "$ref": "#/$defs/experience" }
+    { "$ref": "#/$defs/experience" },
+    { "$ref": "#/$defs/ops_event" }
   ],
   "$defs": {
     "agent_run": {
@@ -80,6 +81,10 @@
         "num_turns": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }] },
         "duration_s": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
         "created_at": { "$ref": "#/$defs/timestamp" },
+        "ended_at": {
+          "description": "S-GEN-029: when the run ended, set by base code from the S-DEVOPS-024 session end or the producing job's own end, never from the record job's clock (S-DEVOPS-060). Optional: records from older emitters, and runs with no valid end time, lack it and are dated by fallback (S-GEN-075). Never on an open record.",
+          "$ref": "#/$defs/timestamp"
+        },
         "role": {
           "description": "Role fields (S-GEN-029; BA: S-BA-039). Any key, but values are IDs, counts and flags only: scalars, one level of ID-keyed maps (e.g. ADR ID to option count) and lists of scalars or of flat ID records (e.g. reviewer findings). No free text.",
           "type": "object",
@@ -92,7 +97,9 @@
             ]
           }
         }
-      }
+      },
+      "if": { "properties": { "status": { "const": "open" } }, "required": ["status"] },
+      "then": { "not": { "required": ["ended_at"] } }
     },
     "verdict_update": {
       "description": "A human review of one run (S-GEN-071), with the self-logged review minutes (S-GEN-032). Written by harness/log_review.py. Any note the human adds after the command is dropped, never stored.",
@@ -172,8 +179,70 @@
         "item_ref": {
           "description": "The S-GEN-074 item reference parts, e.g. [comment URL, finding ID].",
           "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/$defs/key_part" }
+        },
+        "event_at": {
+          "description": "S-GEN-074: the item's own event time (S-DEVOPS-061: the comment's creation, the review's submission, the check run's completion, or the question's answer), read from the item, never from the harvest's clock. Not part of the key. Optional: records harvested before it existed lack it and are dated by fallback (S-GEN-075).",
+          "$ref": "#/$defs/timestamp"
+        },
+        "reason_list_version": {
+          "description": "S-GEN-074: the version of the staff-core review-reason list a changes-requested review item was validated against. Only on that source.",
+          "type": "integer", "minimum": 1
+        }
+      },
+      "if": { "not": { "properties": { "source": { "const": "changes_requested" } }, "required": ["source"] } },
+      "then": { "not": { "required": ["reason_list_version"] } }
+    },
+    "ops_event": {
+      "description": "The experience harvest's counts for one harvest run (S-DEVOPS-060 Harvest counts, S-DEVOPS-061): per source, the drops and skips by reason code, plus the record step's duplicate-key skips. Counts and fixed codes only, no item reference or class code. Alerts for the digest (S-GEN-063); no rate or class reads them, and a window covered twice counts again. The only ops_event kind defined so far.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["log_version", "logged_at", "record_kind", "event", "run_id", "check", "sources"],
+      "properties": {
+        "log_version": { "const": 1 },
+        "logged_at": { "$ref": "#/$defs/timestamp" },
+        "record_kind": { "const": "ops_event" },
+        "event": { "const": "harvest_counts" },
+        "run_id": { "description": "The harvest job's own run.", "$ref": "#/$defs/run_id" },
+        "check": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "$ref": "#/$defs/slug" },
+            "version": { "$ref": "#/$defs/version" }
+          }
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reviewer_finding": { "$ref": "#/$defs/source_counts" },
+            "failed_check": { "$ref": "#/$defs/source_counts" },
+            "changes_requested": { "$ref": "#/$defs/source_counts" },
+            "defect_item": { "$ref": "#/$defs/source_counts" },
+            "design_request": { "$ref": "#/$defs/source_counts" },
+            "question": { "$ref": "#/$defs/source_counts" }
+          }
         }
       }
+    },
+    "source_counts": {
+      "description": "One source's counts in a harvest run: drops and the harvest's own skips by reason code, and the record step's duplicate-key skips (S-DEVOPS-060 step 5), which it adds.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["records", "dropped", "skipped", "duplicate_key_skips"],
+      "properties": {
+        "records": { "type": "integer", "minimum": 0 },
+        "dropped": { "$ref": "#/$defs/code_counts" },
+        "skipped": { "$ref": "#/$defs/code_counts" },
+        "duplicate_key_skips": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "code_counts": {
+      "type": "object",
+      "maxProperties": 50,
+      "propertyNames": { "$ref": "#/$defs/code" },
+      "additionalProperties": { "type": "integer", "minimum": 0 }
     },
     "key_part": {
       "description": "One part of an experience key: an ID, a code, a check name, a commit SHA, a comment or review ref, or a URL. `|` occurs in reviewer finding IDs (S-BA-032) and `,` in check names.",
