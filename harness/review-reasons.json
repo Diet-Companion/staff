@@ -1,0 +1,19 @@
+{
+  "list": "review-reasons",
+  "version": 1,
+  "decisions": [
+    "S-GEN-074"
+  ],
+  "codes": {
+    "requirement": { "status": "active" },
+    "defect": { "status": "active" },
+    "tests": { "status": "active" },
+    "design": { "status": "active" },
+    "fact": { "status": "active" },
+    "scope": { "status": "active" },
+    "split": { "status": "active" },
+    "convention": { "status": "active" },
+    "security": { "status": "active" },
+    "other": { "status": "active" }
+  }
+}

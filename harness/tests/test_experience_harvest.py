@@ -31,6 +31,13 @@ class FakeGh:
     def __call__(self, args):
         if self.failures:
             return 1, b"", self.failures.pop(0)
+        if args[1] == "graphql":
+            params = dict(args[i + 1].split("=", 1) for i, a in enumerate(args) if a in ("-f", "-F"))
+            path = f"graphql:{params['number']}" + (f":{params['after']}" if "after" in params else "")
+            self.paths.append(path)
+            if path not in self.responses:
+                return 1, b"", "gh: Could not resolve to a PullRequest"
+            return 0, json.dumps(self.responses[path]).encode(), ""
         path = args[3]
         params = dict(a.split("=", 1) for a in args[args.index(path) + 1:] if "=" in a and not a.startswith("Accept"))
         self.paths.append(path)
@@ -176,11 +183,36 @@ class SourcesTest(unittest.TestCase):
 
     def test_changes_requested(self):
         recs = by_source(self.records, "changes_requested")
-        self.assertEqual([(r["item_ref"], r["class_code"], r["drafting_run_id"], r["agent"], r["area"]) for r in recs],
-                         [(["acme/shop#20 review 2"], ["round_2"], "401-1", "developer", None)])
+        got = sorted((r["item_ref"][0], r["class_code"][0]) for r in recs)
+        self.assertEqual(got, [
+            ("acme/shop#20 review 10", "review_round.none"),       # no reason line
+            ("acme/shop#20 review 2", "review_round.design"),      # `reason: design`
+            ("acme/shop#20 review 2", "review_round.tests"),       # `reason tests`, twice: one item
+            ("acme/shop#20 review 8", "review_round.none"),        # body edited after submission
+            ("acme/shop#20 review 9", "review_round.other"),       # unknown code; edited before submission
+        ])
+        for r in recs:
+            self.assertEqual((r["drafting_run_id"], r["agent"], r["area"], r["reason_list_version"]),
+                             ("401-1", "developer", None, 1))
+        self.assertEqual({r["item_ref"][0]: r["event_at"] for r in recs}["acme/shop#20 review 2"], "2026-12-01T10:00:00Z")
         c = self.counts["changes_requested"]
         self.assertEqual(c["dropped"], {"author_unexpected": 1, "pr_author_unexpected": 1})
-        self.assertEqual(c["skipped"], {"no_subject_run": 1})   # commit no longer on the PR, no trailer
+        # Commit no longer on the PR (no trailer); review 8's two reason lines were ignored.
+        self.assertEqual(c["skipped"], {"ignored_reason_line": 2, "no_subject_run": 1})
+
+    def test_every_item_carries_its_event_time(self):
+        for r in self.records:
+            self.assertRegex(r["event_at"], r"^2026-1[12]-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+
+    def test_counts_record_is_counts_only_and_valid(self):
+        import record
+        rec = self.h.counts_record()
+        self.assertEqual((rec["record_kind"], rec["event"], rec["run_id"]), ("ops_event", "harvest_counts", "900-1"))
+        self.assertNotIn("failed_check", rec["sources"])   # not harvested: not counted here
+        self.assertEqual(rec["sources"]["changes_requested"]["skipped"], {"ignored_reason_line": 2, "no_subject_run": 1})
+        entry = arl.entry_from_record(record.with_duplicate_key_skips(rec, {}), "2026-12-06T03:00:00Z")
+        self.assertIsNone(arl.schema_error(entry))
+        self.assertNotIn("acme/shop", json.dumps(rec))
 
     def test_counts_hold_no_text(self):
         text = json.dumps(self.counts)
@@ -208,6 +240,85 @@ class SourcesTest(unittest.TestCase):
     def test_default_readiness(self):
         self.assertEqual({s for s, r in eh.SOURCE_STATUS.items() if r is None}, {"changes_requested"})
         self.assertEqual(set(eh.SOURCE_STATUS), set(eh.SOURCES))
+
+
+class ReviewReasonTest(unittest.TestCase):
+    def write(self, data):
+        path = os.path.join(tempfile.mkdtemp(), "reasons.json")
+        with open(path, "w") as fh:
+            json.dump(data, fh)
+        return path
+
+    def test_reason_lines(self):
+        body = "Text.\nreason tests\nreason: design\n  reason scope  \nReason security\nreason tests twice\nreasons fact"
+        self.assertEqual(eh.reason_lines(body), ["tests", "design", "scope"])
+        self.assertEqual(eh.reason_lines(None), [])
+
+    def test_shipped_list_is_the_decided_starting_list(self):
+        r = eh.ReviewReasons()
+        self.assertEqual(r.version, 1)
+        self.assertEqual(r.active, {"requirement", "defect", "tests", "design", "fact", "scope", "split",
+                                    "convention", "security", "other"})   # docs/decisions.md 2026-12-06
+
+    def test_retired_and_unknown_codes_are_other(self):
+        r = eh.ReviewReasons(self.write({"version": 3, "codes": {"tests": {"status": "active"},
+                                                                 "fact": {"status": "retired"}}}))
+        self.assertEqual(r.classes(["fact", "tests", "flaky", "tests"]), ["review_round.other", "review_round.tests"])
+        self.assertEqual(r.classes([]), ["review_round.none"])
+
+    def test_malformed_list_fails_closed(self):
+        for data in ({"version": 0, "codes": {"tests": {"status": "active"}}},
+                     {"version": 1, "codes": {}},
+                     {"version": 1, "codes": {"Tests": {"status": "active"}}},
+                     {"version": 1, "codes": {"tests": {"status": "maybe"}}}):
+            with self.subTest(data=data), self.assertRaises(HarnessError):
+                eh.ReviewReasons(self.write(data))
+
+
+class EditMarkerTest(unittest.TestCase):
+    DAY = D(2026, 12, 1)
+
+    def run_with(self, mutate):
+        fx = load("harvest/github.json")
+        mutate(fx["responses"])
+        return harvest(ready={"changes_requested"}, fixture=fx).run(self.DAY, self.DAY)
+
+    def test_markers_are_read_once_per_pr_and_paged(self):
+        fx = load("harvest/github.json")
+        fake = FakeGh(fx["responses"])
+        h = eh.Harvest(eh.Reader(eh.GhApi(run=fake, sleep=lambda s: None), fx["repo"]),
+                       load_operator_ids(os.path.join(HARVEST, "operators.yml")),
+                       load_identities(os.path.join(HARVEST, "identities.yml")), eh.CodeLists(), "900-1",
+                       ready={"changes_requested"})
+        h.run(self.DAY, self.DAY)
+        self.assertEqual([p for p in fake.paths if p.startswith("graphql")], ["graphql:20", "graphql:20:c1"])
+
+    def test_a_review_missing_from_the_markers_fails_closed(self):
+        def drop_review_10(r):
+            r["graphql:20:c1"]["data"]["repository"]["pullRequest"]["reviews"]["nodes"].pop()
+        with self.assertRaises(HarnessError) as ctx:
+            self.run_with(drop_review_10)
+        self.assertEqual(ctx.exception.reason, "input_fetch_failed")
+
+    def test_graphql_errors_and_bad_markers_fail_closed(self):
+        for name, mutate in (
+                ("errors", lambda r: r.__setitem__("graphql:20", {"errors": [{"type": "NOT_FOUND"}], "data": None})),
+                ("no pull request", lambda r: r.__setitem__("graphql:20", {"data": {"repository": {"pullRequest": None}}})),
+                ("bad time", lambda r: r["graphql:20:c1"]["data"]["repository"]["pullRequest"]["reviews"]["nodes"][0]
+                 .__setitem__("lastEditedAt", "yesterday")),
+                ("no request served", lambda r: r.pop("graphql:20"))):
+            with self.subTest(name), self.assertRaises(HarnessError):
+                self.run_with(mutate)
+
+    def test_no_marker_read_without_an_in_window_operator_review(self):
+        fx = load("harvest/github.json")
+        fake = FakeGh(fx["responses"])
+        h = eh.Harvest(eh.Reader(eh.GhApi(run=fake, sleep=lambda s: None), fx["repo"]),
+                       load_operator_ids(os.path.join(HARVEST, "operators.yml")),
+                       load_identities(os.path.join(HARVEST, "identities.yml")), eh.CodeLists(), "900-1",
+                       ready={"changes_requested"})
+        h.run(D(2026, 11, 29), D(2026, 11, 29))
+        self.assertFalse([p for p in fake.paths if p.startswith("graphql")])
 
 
 class ParsingTest(unittest.TestCase):
@@ -335,10 +446,28 @@ class CliTest(unittest.TestCase):
             with open(p("s.md")) as fh:
                 summary = fh.read()
         self.assertEqual(counts["window"], {"first_day": "2026-12-01", "last_day": "2026-12-01"})
-        self.assertEqual([r["source"] for r in records], ["changes_requested"])
-        self.assertEqual(counts["records"], 1)
+        self.assertEqual([r.get("source", r["record_kind"]) for r in records],
+                         ["changes_requested"] * 5 + ["ops_event"])   # the counts record goes last
+        self.assertEqual((counts["records"], counts["handoff"]), (5, 6))
         self.assertNotIn("acme/shop", summary)   # no refs, no content: counts only
         self.assertIn("source_not_ready (no_question_block)", summary)
+
+
+class EmptyWindowTest(unittest.TestCase):
+    def test_nothing_to_cover_seals_nothing(self):
+        fx = load("harvest/github.json")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = lambda name: os.path.join(tmp, name)
+            args = SimpleNamespace(today="2026-12-02", last_covered="2026-12-01", mode="schedule", first_day=None,
+                                   last_day=None, repo=fx["repo"], run_id="900-1",
+                                   operators=os.path.join(HARVEST, "operators.yml"),
+                                   identities=os.path.join(HARVEST, "identities.yml"), staff_root=eh.STAFF_ROOT,
+                                   out_records=p("r.json"), out_counts=p("c.json"), out_last_covered=p("d.txt"),
+                                   summary=None)
+            counts = eh.cmd_run(args, api=eh.GhApi(run=FakeGh(fx["responses"])))
+            with open(p("r.json")) as fh:
+                self.assertEqual(json.load(fh), [])
+        self.assertEqual((counts["records"], counts["handoff"]), (0, 0))
 
 
 class GovernanceTest(unittest.TestCase):

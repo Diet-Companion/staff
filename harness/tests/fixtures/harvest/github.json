@@ -373,7 +373,8 @@
     "submitted_at": "2026-12-01T10:00:00Z",
     "user": {
      "id": 1001
-    }
+    },
+    "body": "Synthetic review text.\nreason tests\nreason: design\n  reason tests  \nReason Security\nreason tests please"
    },
    {
     "commit_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -398,6 +399,35 @@
     "id": 5,
     "state": "CHANGES_REQUESTED",
     "submitted_at": "2026-12-01T13:00:00Z",
+    "user": {
+     "id": 1001
+    }
+   },
+   {
+    "commit_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "id": 8,
+    "state": "CHANGES_REQUESTED",
+    "submitted_at": "2026-12-01T14:00:00Z",
+    "user": {
+     "id": 1001
+    },
+    "body": "reason security\nreason scope"
+   },
+   {
+    "commit_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "id": 9,
+    "state": "CHANGES_REQUESTED",
+    "submitted_at": "2026-12-01T14:30:00Z",
+    "user": {
+     "id": 1001
+    },
+    "body": "reason flaky"
+   },
+   {
+    "commit_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "id": 10,
+    "state": "CHANGES_REQUESTED",
+    "submitted_at": "2026-12-01T15:00:00Z",
     "user": {
      "id": 1001
     }
@@ -511,6 +541,66 @@
    "updated_at": "2026-11-19T00:00:00Z",
    "user": {
     "id": 2002
+   }
+  },
+  "graphql:20": {
+   "data": {
+    "repository": {
+     "pullRequest": {
+      "reviews": {
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c1"
+       },
+       "nodes": [
+        {
+         "databaseId": 1,
+         "lastEditedAt": null
+        },
+        {
+         "databaseId": 2,
+         "lastEditedAt": null
+        },
+        {
+         "databaseId": 3,
+         "lastEditedAt": null
+        },
+        {
+         "databaseId": 5,
+         "lastEditedAt": null
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "graphql:20:c1": {
+   "data": {
+    "repository": {
+     "pullRequest": {
+      "reviews": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "databaseId": 8,
+         "lastEditedAt": "2026-12-01T16:00:00Z"
+        },
+        {
+         "databaseId": 9,
+         "lastEditedAt": "2026-12-01T14:00:00Z"
+        },
+        {
+         "databaseId": 10,
+         "lastEditedAt": null
+        }
+       ]
+      }
+     }
+    }
    }
   }
  }
