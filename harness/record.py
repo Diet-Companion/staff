@@ -21,8 +21,13 @@ Steps, for each record (S-DEVOPS-060):
      the ledger. Routing is checked before the schema, so an eval record is counted as
      route_unavailable even when its kind isn't in the ledger schema;
   5. an experience record whose key (source, item_ref, class_code) is already in this
-     month's ledger issues, or earlier in the same hand-off, is skipped and counted;
+     month's ledger issues, or earlier in the same hand-off, is skipped and counted as a
+     duplicate-key skip;
   6. append it to the ledger through append_run_log.py's Ledger (paced, with backoff).
+
+The harvest's counts (an ops_event `harvest_counts`, producer `check` only) are processed after
+every other record of the hand-off: the record step first adds its duplicate-key skips per source,
+then runs steps 1 to 6 on it (S-DEVOPS-060 Harvest counts).
 
 A record that fails a step is dropped, never stored raw, and counted with its reason. The
 job fails (exit 2, record_dropped) when the hand-off doesn't open or doesn't match its
@@ -54,12 +59,15 @@ PRODUCERS = {
     "router": {"verdict_update", "timing", "ops_event"},        # verdict, label and digest events
     "agent": {"agent_run"},                                     # agent write and hand-off jobs
     "mutation-gate": {"agent_run"},                             # the gate's report job (S-QA-046)
-    "check": {"check_outcome", "experience"},                   # check jobs, the harvest included
+    "check": {"check_outcome", "experience", "ops_event"},      # check jobs; the harvest's counts
     "interview": {"agent_run", "timing"},                       # interview launch and hand-off (S-DEVOPS-025)
     "ops": {"ops_event"},                                       # ops jobs
     EVAL_PRODUCER: None,                                        # the eval runner: everything to eval-records/
 }
 ACTOR_KINDS = {"verdict_update", "timing"}
+# ops_event kinds and the producers that may send them. The harvest's counts come only from the
+# harvest, a check job (S-DEVOPS-060 Harvest counts).
+OPS_EVENTS = {"harvest_counts": {"check"}}
 REASONS = ("handoff_invalid", "not_object", "kind_not_allowed", "kind_unsupported", "schema_invalid",
            "actor_not_operator", "actor_unverifiable", "redaction_hit", "route_unavailable", "store_failed")
 
@@ -83,6 +91,7 @@ class Counts:
         self.received = received
         self.appended = 0
         self.skipped = 0
+        self.skipped_by_source = {}
         self.dropped = {}
 
     def drop(self, reason, n=1):
@@ -95,11 +104,11 @@ class Counts:
     def line(self):
         drops = ", ".join(f"{k} {v}" for k, v in sorted(self.dropped.items())) or "none"
         return (f"record: received {self.received}, appended {self.appended}, "
-                f"skipped (experience key present) {self.skipped}, dropped {self.total_dropped()} ({drops})")
+                f"duplicate-key skips {self.skipped}, dropped {self.total_dropped()} ({drops})")
 
     def summary(self):
         rows = [("received", self.received), ("appended", self.appended),
-                ("skipped: experience key already in the ledger", self.skipped)]
+                ("duplicate-key skips: experience key already in the ledger", self.skipped)]
         rows += [(f"dropped: {k}", v) for k, v in sorted(self.dropped.items())]
         return ("### Record (S-DEVOPS-060)\n\nCounts only; no record content.\n\n| | Count |\n| --- | --- |\n"
                 + "".join(f"| {k} | {v} |\n" for k, v in rows))
@@ -145,7 +154,12 @@ def process(records, producer, source_repo, operators, target, counts, logged_at
                                  if e["record_kind"] == "experience"}
         return month_keys[month]
 
-    for i, record in enumerate(records):
+    # The harvest's counts go last, so they can carry this hand-off's duplicate-key skips.
+    def is_counts(r):
+        return isinstance(r, dict) and r.get("record_kind") == "ops_event"
+    ordered = [r for r in records if not is_counts(r)] + [r for r in records if is_counts(r)]
+
+    for i, record in enumerate(ordered):
         if not isinstance(record, dict):
             counts.drop("not_object")
             continue
@@ -161,6 +175,11 @@ def process(records, producer, source_repo, operators, target, counts, logged_at
         if kind not in arl.KINDS:
             counts.drop("kind_unsupported")
             continue
+        if kind == "ops_event":
+            if producer not in OPS_EVENTS.get(record.get("event"), ()):
+                counts.drop("kind_not_allowed")
+                continue
+            record = with_duplicate_key_skips(record, counts.skipped_by_source)
         entry = arl.entry_from_record(record, logged_at)
         if arl.schema_error(entry):
             counts.drop("schema_invalid")
@@ -184,15 +203,35 @@ def process(records, producer, source_repo, operators, target, counts, logged_at
             key = arl.experience_key(entry)
             if key in keys:
                 counts.skipped += 1
+                src = entry["source"]
+                counts.skipped_by_source[src] = counts.skipped_by_source.get(src, 0) + 1
                 continue
             keys.add(key)
         # Step 6.
         try:
             target.append(entry)
         except HarnessError:
-            counts.drop("store_failed", len(records) - i)
+            counts.drop("store_failed", len(ordered) - i)
             raise
         counts.appended += 1
+
+
+def with_duplicate_key_skips(record, skipped_by_source):
+    """A copy of a harvest_counts record whose sources carry the record step's duplicate-key skips.
+    A source the harvest didn't count but whose records were skipped gets an entry of its own.
+    Any value the sender put there is replaced: only this step knows it."""
+    out = dict(record)
+    sources = out.get("sources")
+    if not isinstance(sources, dict):
+        return out
+    sources = {s: (dict(v) if isinstance(v, dict) else v) for s, v in sources.items()}
+    for src, n in skipped_by_source.items():
+        sources.setdefault(src, {"records": 0, "dropped": {}, "skipped": {}})
+    for src, v in sources.items():
+        if isinstance(v, dict):
+            v["duplicate_key_skips"] = skipped_by_source.get(src, 0)
+    out["sources"] = sources
+    return out
 
 
 def read_handoff(environ):

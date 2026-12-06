@@ -40,7 +40,7 @@ from redact_check import scan
 
 SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schemas", "run-log-entry.schema.json")
 LOG_VERSION = 1
-KINDS = ("agent_run", "verdict_update", "experience")
+KINDS = ("agent_run", "verdict_update", "experience", "ops_event")
 LOG_LABEL = "staff:log"
 LOG_TITLE = "Staff outcome store {month}"
 LOG_TITLE_RE = re.compile(r"^Staff outcome store [0-9]{4}-[0-9]{2}$")
@@ -128,6 +128,8 @@ def record_key(entry):
         return f"agent_run|{entry['run_id']}"
     if kind == "experience":
         return f"experience|{experience_key(entry)}"
+    if kind == "ops_event":
+        return f"ops_event|{entry['event']}|{entry['run_id']}"
     src = entry["source"].get("ref") or f"{entry['run_id']}|{entry['verdict_by']}|{entry['verdict_at']}"
     return f"verdict_update|{src}"
 

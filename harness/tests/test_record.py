@@ -40,6 +40,14 @@ def experience(item="F-1", **over):
     return rec
 
 
+def harvest_counts(**sources):
+    """The harvest's counts as it hands them off: no duplicate-key skips yet."""
+    return {"record_kind": "ops_event", "event": "harvest_counts", "run_id": "500-1",
+            "check": {"name": "experience-harvest", "version": "1"},
+            "sources": sources or {"reviewer_finding": {"records": 2, "dropped": {"author_unexpected": 1},
+                                                        "skipped": {"no_subject_run": 1}}}}
+
+
 class ListTarget:
     def __init__(self, existing=(), fail_after=None):
         self.existing, self.appended, self.fail_after = list(existing), [], fail_after
@@ -82,6 +90,82 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(len(arl.dedupe([a, b])), 1)
         c = arl.entry_from_record(experience(class_code=["RC-4", "contradicts", "minor"]), NOW)
         self.assertEqual(len(arl.dedupe([a, b, c])), 2)
+
+
+class EventTimeSchemaTest(unittest.TestCase):
+    def test_ended_at_is_optional_and_never_on_an_open_record(self):
+        entry = arl.entry_from_record(dict(run_record(), ended_at="2026-11-20T11:59:00Z"), NOW)
+        self.assertIsNone(arl.schema_error(entry))
+        older = arl.entry_from_record(run_record(), NOW)
+        self.assertIsNone(arl.schema_error(older))
+        self.assertIsNotNone(arl.schema_error(dict(entry, status="open")))
+        self.assertIsNone(arl.schema_error(dict(older, status="open")))
+        self.assertIsNotNone(arl.schema_error(dict(entry, ended_at="yesterday")))
+
+    def test_event_at_and_reason_list_version(self):
+        review = experience(source="changes_requested", source_run_id=None, class_code=["review_round.tests"],
+                            item_ref=["example/shop#12 review 801"])
+        for rec in (experience(event_at="2026-11-19T08:00:00Z"),
+                    dict(review, event_at="2026-11-19T08:00:00Z", reason_list_version=1), review):
+            with self.subTest(rec["source"]):
+                self.assertIsNone(arl.schema_error(arl.entry_from_record(rec, NOW)))
+        for name, rec in (("version on another source", experience(reason_list_version=1)),
+                          ("version zero", dict(review, reason_list_version=0)),
+                          ("event_at not a timestamp", experience(event_at="2026-11-19"))):
+            with self.subTest(name):
+                self.assertIsNotNone(arl.schema_error(arl.entry_from_record(rec, NOW)))
+        # event_at is not part of the key: a later harvest with another event_at is the same item.
+        a = arl.entry_from_record(experience(event_at="2026-11-19T08:00:00Z"), NOW)
+        self.assertEqual(arl.experience_key(a), arl.experience_key(arl.entry_from_record(experience(), NOW)))
+
+    def test_harvest_counts_shape_is_counts_only(self):
+        rec = record.with_duplicate_key_skips(harvest_counts(), {})
+        entry = arl.entry_from_record(rec, NOW)
+        self.assertIsNone(arl.schema_error(entry))
+        self.assertEqual(arl.record_key(entry), "ops_event|harvest_counts|500-1")
+        for name, mutate in (("item ref", lambda e: e.__setitem__("item_ref", ["x"])),
+                             ("other event", lambda e: e.__setitem__("event", "label_dropped")),
+                             ("unknown source", lambda e: e["sources"].__setitem__("harness_refusal", {})),
+                             ("free-text reason", lambda e: e["sources"]["reviewer_finding"]["dropped"].__setitem__("Bad reason", 1)),
+                             ("no duplicate-key skips", lambda e: e["sources"]["reviewer_finding"].pop("duplicate_key_skips")),
+                             ("negative count", lambda e: e["sources"]["reviewer_finding"].__setitem__("records", -1))):
+            with self.subTest(name):
+                e = copy.deepcopy(entry)
+                mutate(e)
+                self.assertIsNotNone(arl.schema_error(e))
+
+
+class HarvestCountsTest(unittest.TestCase):
+    def test_counts_go_last_and_carry_the_duplicate_key_skips(self):
+        old = [arl.entry_from_record(experience("F-1"), "2026-11-02T00:00:00Z")]
+        forged = harvest_counts(reviewer_finding={"records": 3, "dropped": {}, "skipped": {},
+                                                  "duplicate_key_skips": 99})
+        target = ListTarget(old)
+        counts, _ = process([forged, experience("F-1"), experience("F-2"), experience("F-2"),
+                             experience("Q-1", source="question", source_run_id=None, class_code=["intent", "a"])],
+                            producer="check", target=target)
+        self.assertEqual((counts.appended, counts.skipped, counts.dropped), (3, 2, {}))
+        stored = target.appended[-1]
+        self.assertEqual(stored["record_kind"], "ops_event")
+        self.assertEqual(stored["sources"]["reviewer_finding"]["duplicate_key_skips"], 2)  # never the sender's 99
+        self.assertNotIn("question", stored["sources"])  # nothing skipped there, and the harvest sent no counts
+
+    def test_a_skipped_source_the_harvest_did_not_count_gets_its_own_entry(self):
+        old = [arl.entry_from_record(experience("Q-1", source="question", source_run_id=None,
+                                                class_code=["intent", "a"]), "2026-11-02T00:00:00Z")]
+        target = ListTarget(old)
+        counts, _ = process([experience("Q-1", source="question", source_run_id=None, class_code=["intent", "a"]),
+                             harvest_counts()], producer="check", target=target)
+        self.assertEqual(counts.dropped, {})
+        self.assertEqual(target.appended[-1]["sources"]["question"],
+                         {"records": 0, "dropped": {}, "skipped": {}, "duplicate_key_skips": 1})
+
+    def test_only_the_harvest_sends_its_counts(self):
+        for producer in ("agent", "router", "ops", "interview"):
+            with self.subTest(producer):
+                counts, target = process([harvest_counts()], producer=producer)
+                self.assertEqual((counts.appended, counts.dropped), (0, {"kind_not_allowed": 1}))
+                self.assertEqual(target.appended, [])
 
 
 class RouteTest(unittest.TestCase):
