@@ -11,6 +11,12 @@ by validate_output.py), never from the model's output or a sandbox's output dire
     is then `crashed`;
   - items refused with a role fallback: the result's own `refusal_codes` list, from the harness step
     that dropped or replaced the items. These are code-list codes already. The run keeps its status.
+`ended_at` (S-GEN-029) is when the run ended, set here and never by the model. `write` runs in the
+producing job once the agent and its validation are done, so by default it is that job's clock at
+write time. A caller that knows an earlier end, such as a hand-off for a session that ended
+before it (S-DEVOPS-024, S-BA-056), passes `--ended-at`. A value that isn't a UTC timestamp, or that
+lies after the write time, is not a valid end time: the record then has no `ended_at`, and
+readers fall back to its append time (S-GEN-075).
 The experience report counts a code outside the agent's code-list `refusals` as `other`. `skill_version` and `eval_set` are not written: the harness has no per-skill
 version (the report falls back to the plugin version), and live runs have no eval set.
 
@@ -179,14 +185,37 @@ def review_type(agent, input_path):
     return kind if kind in ("requirements", "architecture", "code", "tests", "pipeline") else None
 
 
-def build(args):
+TIMESTAMP = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+
+
+def iso(moment):
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def ended_at(given, now):
+    """The run's end time: `given` if it is a valid UTC timestamp no later than `now`, `now` when
+    none is given, else None (no valid end time; the record goes without one)."""
+    if given is None:
+        return iso(now)
+    if not isinstance(given, str) or not TIMESTAMP.match(given):
+        return None
+    try:
+        moment = datetime.datetime.strptime(given, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    return given if moment <= now else None
+
+
+def build(args, now=None):
+    now = now or datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
     result = load_json(args.result, "record_failed") if args.result and os.path.exists(args.result) else {}
     validated = load_json(args.validated, "record_failed") if args.validated and os.path.exists(args.validated) else None
     reason = args.reason or result.get("reason")
     ok = bool(result.get("ok")) and validated is not None and not args.reason
     duration_ms = result.get("duration_ms")
     unit = refusal_map.eval_unit(args.agent, review_type(args.agent, args.input))
-    return {
+    end = ended_at(getattr(args, "ended_at", None), now)
+    record = {
         "record_kind": "agent_run",
         "run_id": args.run_id,
         "run_attempt": args.attempt,
@@ -212,9 +241,12 @@ def build(args):
         "cost_usd": result.get("cost_usd"),
         "num_turns": result.get("num_turns"),
         "duration_s": round(duration_ms / 1000, 1) if isinstance(duration_ms, (int, float)) else None,
-        "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "created_at": iso(now),
         "role": role_fields(validated if ok else None),
     }
+    if end is not None:
+        record["ended_at"] = end
+    return record
 
 
 def update(record_path, urls):
@@ -259,6 +291,8 @@ def main():
     w.add_argument("--validated", help="validated output, if it passed every check")
     w.add_argument("--reason", help="failure reason from an earlier step; overrides the result")
     w.add_argument("--plugins-root", help="staff plugins/ directory, for plugin_versions")
+    w.add_argument("--ended-at", help="the run's end, YYYY-MM-DDTHH:MM:SSZ, when it ended before this write "
+                   "(a session end, S-DEVOPS-024); default: now")
     u = sub.add_parser("update")
     u.add_argument("--record", required=True)
     u.add_argument("--comment-url", action="append", default=[])
@@ -270,7 +304,8 @@ def main():
     if args.cmd == "write":
         record = build(args)
         write_json(args.out, record)
-        print(json.dumps({k: record[k] for k in ("run_id", "status", "outcome", "refusal_codes", "cost_usd", "num_turns")}))
+        print(json.dumps({k: record.get(k) for k in ("run_id", "status", "outcome", "refusal_codes", "cost_usd", "num_turns",
+                                                     "ended_at")}))
     elif args.cmd == "seal":
         seal(args.record, args.public_key, args.github_output)
     else:
