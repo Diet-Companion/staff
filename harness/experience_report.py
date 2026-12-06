@@ -11,6 +11,15 @@ Items (S-GEN-074):
   refused run. A code not in the agent's code-list refusal groups counts as `other`.
 Every item whose subject run has an `eval_set` is dropped and counted.
 
+Dating (S-GEN-075 "Dating"):
+- an experience item is placed by its `event_at`, never by its append time; a harness refusal by
+  its run's `ended_at`. A record without one falls back to its append time (`logged_at`);
+- two kinds of fallback-dated item stay out of the recurring-class count and are shown per agent as
+  undated instead: an experience record without `event_at` (a harvest can append it long after the
+  event), and a refusal on a run record without `ended_at` appended up to --move-end, the end of the
+  S-DEVOPS-062 move (set once in the ops configuration; an installation with no move passes none).
+  A refusal appended after it keeps its append time and counts.
+
 Counting (S-GEN-075):
 - reviewer findings, defect items and design requests count once a verdict confirms them. The
   verdict is the one on the run that posted the comment (reviewer: `source_run_id`; defect item and
@@ -20,14 +29,18 @@ Counting (S-GEN-075):
 - failed checks, review rounds and harness refusals count when they happen; questions are harvested
   only once final, so they count as they are.
 - a failed-check code marked `signoff` in its code list counts only toward the agent's flag rate.
+- every changes-requested review counts toward the agent's round rate, each review ID once whatever
+  its codes. A coded round (`review_round.<code>`) is also a class. `review_round.none`,
+  `review_round.other` and the harvest's earlier `round_N` classes count only toward the round rate.
 
-Sections: counts; recurring classes; class rates per skill version; flag rates; recommendation
-overrides; harness refusals; reviewer findings by verdict (false-positive classes); lesson
-follow-up. --counts-only prints only the per-agent counts the digest shows (S-GEN-063).
+Sections: counts; undated items; recurring classes; class rates per skill version; review rounds;
+flag rates; recommendation overrides; harness refusals; reviewer findings by verdict
+(false-positive classes); lesson follow-up. --counts-only prints only the per-agent counts the
+digest shows (S-GEN-063).
 
 CLI:
   experience_report.py --log log.jsonl [--log ...] --date YYYY-MM-DD [--format text|markdown]
-                       [--code-lists-root plugins] [--counts-only]
+                       [--code-lists-root plugins] [--move-end YYYY-MM-DDTHH:MM:SSZ] [--counts-only]
 """
 import argparse
 import datetime
@@ -50,6 +63,9 @@ RECURRING_MIN_UNITS = 2
 RECURRING_DAYS = 30
 
 REFUSAL = "harness_refusal"
+ROUND = "changes_requested"
+CODED_ROUND = re.compile(r"^review_round\.([a-z][a-z0-9_]*)$")
+UNCODED_ROUNDS = {"review_round.none", "review_round.other"}     # only the round rate (S-GEN-075)
 GATED = ("reviewer_finding", "defect_item", "design_request")      # count only once confirmed
 SOURCES = ("reviewer_finding", "failed_check", "changes_requested", "defect_item", "design_request",
            "question", REFUSAL)
@@ -66,6 +82,7 @@ UNKNOWN_AGENT = "(subject run not in ledger)"
 UNKNOWN_VERSION = "(run not in ledger)"
 OTHER = "other"
 PR_REF = re.compile(r"^([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[0-9]{1,10})(?![0-9])")
+TIMESTAMP = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 
 
 def end_of(day):
@@ -74,6 +91,14 @@ def end_of(day):
 
 def day_of(ts):
     return datetime.date.fromisoformat(ts[:10])
+
+
+def round_only(source, code):
+    """A review round that says nothing about what went wrong: `review_round.none`, `.other`, or
+    an earlier `round_N` class. It counts toward the round rate and is never a class."""
+    if source != ROUND:
+        return False
+    return not (len(code) == 1 and CODED_ROUND.match(code[0]) and code[0] not in UNCODED_ROUNDS)
 
 
 # --- code lists -------------------------------------------------------------------------------
@@ -139,8 +164,8 @@ def load(paths, day):
 # --- items ------------------------------------------------------------------------------------
 
 class Report:
-    def __init__(self, entries, day, code_lists, repeats=0):
-        self.day, self.code_lists, self.repeats = day, code_lists, repeats
+    def __init__(self, entries, day, code_lists, repeats=0, move_end=None):
+        self.day, self.code_lists, self.repeats, self.move_end = day, code_lists, repeats, move_end
         self.runs = {e["run_id"]: e for e in entries if e["record_kind"] == "agent_run"}
         self.experience = [e for e in entries if e["record_kind"] == "experience"]
         self.verdict_records = [e for e in entries if e["record_kind"] == "verdict_update"]
@@ -187,6 +212,14 @@ class Report:
             per_agent[run["agent"]] += 1
         return per_version, per_agent
 
+    def run_time(self, run):
+        """(time, dated) for a run: its `ended_at`, or its append time. A run record without
+        `ended_at` appended up to the end of the S-DEVOPS-062 move is undated: the move gave months
+        of history one append time (S-GEN-075)."""
+        if run.get("ended_at"):
+            return run["ended_at"], True
+        return run["logged_at"], self.move_end is None or run["logged_at"] > self.move_end
+
     # items
 
     def _items(self):
@@ -206,12 +239,16 @@ class Report:
                 agent, checklist = e["agent"], None
                 state = self.verdict_state(subject, e["item_ref"][-1]) if source in GATED else None
             m = PR_REF.match(e["item_ref"][0])
+            event_at = e.get("event_at")
             items.append({
                 "source": source, "agent": agent, "checklist": checklist, "code": code,
                 "ref": tuple(e["item_ref"]), "unit": m.group(1) if m else e["item_ref"][0],
-                "date": day_of(e["logged_at"]), "run": run, "version": self.version(run), "state": state,
+                # Placed by its event, never by its append time; no event_at: undated (S-GEN-075).
+                "date": day_of(event_at or e["logged_at"]), "dated": event_at is not None,
+                "run": run, "version": self.version(run), "state": state,
                 "counting": state == "confirmed" if source in GATED else True,
                 "signoff": source == "failed_check" and len(code) >= 2 and self.code_lists.signoff(code[0], code[1]),
+                "round_only": round_only(source, code),
             })
         for run in self.runs.values():
             codes = run.get("refusal_codes") or []
@@ -222,11 +259,13 @@ class Report:
                 continue
             trigger = run["trigger"]
             unit = trigger["ref"] if trigger["type"] in REF_TRIGGERS else run["created_at"][:10]
+            when, dated = self.run_time(run)
             for code in sorted({self.code_lists.refusal_code(run["agent"], c, (run.get("role") or {}).get("artifact_type")) for c in codes}):
                 items.append({
                     "source": REFUSAL, "agent": run["agent"], "checklist": None, "code": (code,),
-                    "ref": (run["run_id"],), "unit": unit, "date": day_of(run["created_at"]), "run": run,
+                    "ref": (run["run_id"],), "unit": unit, "date": day_of(when), "dated": dated, "run": run,
                     "version": self.version(run), "state": None, "counting": True, "signoff": False,
+                    "round_only": False,
                 })
         return items
 
@@ -238,22 +277,46 @@ class Report:
         return item["agent"], item["source"], code
 
     def classes(self):
-        """Counting items per class key: signoff codes are never a class."""
+        """Counting items per class key: signoff codes and uncoded review rounds are never a class."""
         out = defaultdict(list)
         for i in self.items:
-            if i["counting"] and not i["signoff"]:
+            if i["counting"] and not i["signoff"] and not i["round_only"]:
                 out[self.class_key(i)].append(i)
         return out
 
     def recurring(self):
-        """Class key -> (items in window, distinct units) for each recurring class."""
+        """Class key -> (items in window, distinct units) for each recurring class. The window holds
+        the dated items whose event falls in it."""
         start = self.day - datetime.timedelta(days=RECURRING_DAYS - 1)
         out = {}
         for key, items in self.classes().items():
-            recent = [i for i in items if start <= i["date"] <= self.day]
+            recent = [i for i in items if i["dated"] and start <= i["date"] <= self.day]
             units = sorted({i["unit"] for i in recent})
             if len(recent) >= RECURRING_MIN_ITEMS and len(units) >= RECURRING_MIN_UNITS:
                 out[key] = (len(recent), units)
+        return out
+
+    def undated(self):
+        """agent -> (experience items without event_at, refusals before the move end)."""
+        out = defaultdict(lambda: [0, 0])
+        for i in self.items:
+            if not i["dated"]:
+                out[i["agent"]][i["source"] == REFUSAL] += 1
+        return {a: tuple(v) for a, v in out.items()}
+
+    def rounds(self):
+        """agent -> {review ID: kind}, each changes-requested review once whatever its codes. kind:
+        `coded` if any item names a reason, else `uncoded` (none/other), else `earlier` (round_N)."""
+        rank = {"earlier": 0, "uncoded": 1, "coded": 2}
+        out = defaultdict(dict)
+        for i in self.items:
+            if i["source"] != ROUND:
+                continue
+            code = i["code"][0] if len(i["code"]) == 1 else ""
+            kind = "uncoded" if code in UNCODED_ROUNDS else "coded" if not i["round_only"] else "earlier"
+            known = out[i["agent"]].get(i["ref"][0])
+            if known is None or rank[kind] > rank[known[0]]:
+                out[i["agent"]][i["ref"][0]] = (kind, i["run"] is not None)
         return out
 
     def agents(self):
@@ -320,6 +383,14 @@ def full(rep, fmt):
     doc.para("Per-finding dispositions (S-BA-006 `review_dispositions`) don't reach the ledger: not applied; "
              "a verdict on the posting run applies to every item in its comment.")
 
+    doc.heading("Undated items")
+    undated = rep.undated()
+    table(doc, ["Agent", "Experience without event_at", "Refusals before the move end"],
+          [[a, *undated[a]] for a in sorted(undated)])
+    doc.para("Left out of the recurring-class count: they are placed by their append time, which can be "
+             "far from their event. " + (f"Move end: {rep.move_end}." if rep.move_end else
+                                         "No move end set: every refusal is placed by its run."))
+
     doc.heading(f"Recurring classes (>= {RECURRING_MIN_ITEMS} counting items, >= {RECURRING_MIN_UNITS} "
                 f"PRs/tickets, last {RECURRING_DAYS} days)")
     rec = rep.recurring()
@@ -337,6 +408,21 @@ def full(rep, fmt):
     n_unknown = sum(1 for items in rep.classes().values() for i in items if i["run"] is None)
     doc.para(f"{n_unknown} counting item(s) have a subject run that isn't in the ledger (pre-recording runs); "
              "they have no skill version and no rate. Rates divide by known live runs only.")
+
+    doc.heading("Review rounds")
+    rounds = rep.rounds()
+    rows = []
+    for a in sorted(rounds):
+        reviews = rounds[a].values()
+        known = sum(1 for _, k in reviews if k)
+        kinds = Counter(kind for kind, _ in reviews)
+        rows.append([a, len(rounds[a]), kinds["coded"], kinds["uncoded"], kinds["earlier"], len(rounds[a]) - known,
+                     per_agent.get(a, 0), rate(known, per_agent.get(a, 0))])
+    table(doc, ["Agent", "Reviews", "Coded", "Uncoded", "Earlier round_N", "Subject run not in ledger",
+                "Subject runs", "Rounds per run"], rows)
+    doc.para("Each changes-requested review counts once, whatever its codes. Only coded rounds "
+             "(`review_round.<code>`) are classes; `review_round.none`, `.other` and earlier `round_N` "
+             "classes count only here.")
 
     doc.heading("Flag rates (sign-off codes)")
     flagged = [i for i in rep.items if i["signoff"]]
@@ -375,8 +461,8 @@ def full(rep, fmt):
     return doc.text()
 
 
-def build(entries, day, code_lists, fmt="text", only_counts=False, repeats=0):
-    rep = Report(entries, day, code_lists, repeats)
+def build(entries, day, code_lists, fmt="text", only_counts=False, repeats=0, move_end=None):
+    rep = Report(entries, day, code_lists, repeats, move_end)
     return counts_only(rep, fmt) if only_counts else full(rep, fmt)
 
 
@@ -387,14 +473,19 @@ def main():
     ap.add_argument("--format", choices=["text", "markdown"], default="text")
     ap.add_argument("--code-lists-root", default=os.path.join(STAFF_ROOT, "plugins"),
                     help="the plugins/ directory holding <plugin>/schemas/code-lists.json")
+    ap.add_argument("--move-end", help="end of the S-DEVOPS-062 move, YYYY-MM-DDTHH:MM:SSZ (UTC), from the ops "
+                    "configuration; omit when the installation had no move")
     ap.add_argument("--counts-only", action="store_true", help="only the per-agent counts for the digest")
     args = ap.parse_args()
     try:
         day = datetime.date.fromisoformat(args.date)
     except ValueError:
         raise HarnessError("log_invalid", "--date must be YYYY-MM-DD") from None
+    if args.move_end is not None and not TIMESTAMP.match(args.move_end):
+        raise HarnessError("log_invalid", "--move-end must be YYYY-MM-DDTHH:MM:SSZ")
     entries, repeats = load(args.log, day)
-    print(build(entries, day, CodeLists(args.code_lists_root), args.format, args.counts_only, repeats), end="")
+    print(build(entries, day, CodeLists(args.code_lists_root), args.format, args.counts_only, repeats,
+                args.move_end), end="")
 
 
 if __name__ == "__main__":

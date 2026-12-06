@@ -44,15 +44,21 @@ def run(run_id, agent="developer", plugin="staff-engineering", day=DAY, version=
     return entry
 
 
-def exp(source, item_ref, class_code, drafting="r1", agent="developer", day=DAY, harvest="h1", source_run=None):
-    return {"log_version": 1, "logged_at": ts(day, 3), "record_kind": "experience", "run_id": harvest,
-            "check": {"name": "experience-harvest", "version": "1"}, "drafting_run_id": drafting,
-            "source_run_id": source_run, "source": source, "agent": agent, "area": None,
-            "class_code": list(class_code), "item_ref": list(item_ref)}
+def exp(source, item_ref, class_code, drafting="r1", agent="developer", day=DAY, harvest="h1", source_run=None,
+        event="same day"):
+    """An experience entry appended on `day`. Its event_at is 02:00 that day by default, a given
+    timestamp, or absent (None), as in records the harvest wrote before event_at existed."""
+    entry = {"log_version": 1, "logged_at": ts(day, 3), "record_kind": "experience", "run_id": harvest,
+             "check": {"name": "experience-harvest", "version": "2"}, "drafting_run_id": drafting,
+             "source_run_id": source_run, "source": source, "agent": agent, "area": None,
+             "class_code": list(class_code), "item_ref": list(item_ref)}
+    if event is not None:
+        entry["event_at"] = ts(day, 2) if event == "same day" else event
+    return entry
 
 
-def review(pr, rid, **kw):
-    return exp("changes_requested", [f"{REPO}#{pr} review {rid}"], ["round_1"], **kw)
+def review(pr, rid, code="review_round.tests", **kw):
+    return exp("changes_requested", [f"{REPO}#{pr} review {rid}"], [code], **kw)
 
 
 def comment(pr, cid):
@@ -112,6 +118,87 @@ class KeysAndDates(Base):
         # Same date, same report, whatever was appended since.
         self.assertEqual(er.full(self.report(entries), "text"), er.full(self.report(
             [e for e in entries if e["logged_at"] <= er.end_of(DAY)]), "text"))
+
+
+class Dating(Base):
+    """Items are placed by their event, runs by their end (S-GEN-075 Dating)."""
+    key = ("developer", "changes_requested", "review_round.tests")
+
+    def test_a_later_duplicate_never_moves_the_item(self):
+        early, late = DAY - datetime.timedelta(days=40), DAY - datetime.timedelta(days=1)
+        rep = self.report([review(1, 1, day=late, event=ts(early)), review(1, 1, harvest="h2", event=ts(late))])
+        self.assertEqual([(i["date"], i["dated"]) for i in rep.items], [(early, True)])
+
+    def test_window_by_event_not_append_time(self):
+        old = DAY - datetime.timedelta(days=er.RECURRING_DAYS)
+        # Appended today, but their events are outside the window.
+        stale = [review(1, 1), review(1, 2, event=ts(old)), review(2, 3, event=ts(old))]
+        self.assertNotIn(self.key, self.report(stale).recurring())
+        # Backfilled long after: joins the window of its event from the first report that sees it.
+        inside = DAY - datetime.timedelta(days=10)
+        back = [review(1, 1, day=inside), review(1, 2, day=DAY + datetime.timedelta(days=5), event=ts(inside)),
+                review(2, 3)]
+        self.assertNotIn(self.key, self.report(back).recurring())
+        self.assertIn(self.key, self.report(back, day=DAY + datetime.timedelta(days=5)).recurring())
+
+    def test_experience_without_event_at_is_undated(self):
+        rep = self.report([run("r1"), review(1, 1, event=None), review(1, 2, event=None), review(2, 3)])
+        self.assertNotIn(self.key, rep.recurring())
+        self.assertIn(self.key, rep.classes())          # still a class, with its rate
+        self.assertEqual(rep.undated(), {"developer": (2, 0)})
+        md = er.full(rep, "markdown").split("## Undated items")[1].split("##")[0]
+        self.assertIn("| developer | 2 | 0 |", md)
+        self.assertIn("No move end set", md)
+
+    def test_refusals_by_run_end_and_move_end(self):
+        move_end = ts(DAY - datetime.timedelta(days=2), 12)
+        before, after = DAY - datetime.timedelta(days=3), DAY - datetime.timedelta(days=1)
+        runs = [run("moved", day=before, trigger=("label", 1), refusal_codes=["parse_failed"]),
+                run("ended", day=before, trigger=("label", 2), refusal_codes=["parse_failed"],
+                    ended_at=ts(before, 9)),
+                run("later", day=after, trigger=("label", 3), refusal_codes=["parse_failed"])]
+        key = ("developer", er.REFUSAL, "parse_failed")
+        loaded, _ = er.load([self.jsonl(runs)], DAY)
+        rep = er.Report(loaded, DAY, self.lists, move_end=move_end)
+        self.assertEqual({i["ref"][0]: i["dated"] for i in rep.items}, {"moved": False, "ended": True, "later": True})
+        self.assertEqual(rep.undated(), {"developer": (0, 1)})
+        self.assertNotIn(key, rep.recurring())          # two dated items left
+        self.assertIn(key, er.Report(loaded, DAY, self.lists).recurring())   # no move: all three count
+
+    def test_run_end_places_the_refusal(self):
+        late_end = ts(DAY - datetime.timedelta(days=er.RECURRING_DAYS), 9)
+        rep = self.report([run("r1", refusal_codes=["parse_failed"], ended_at=late_end)])
+        self.assertEqual(rep.items[0]["date"], DAY - datetime.timedelta(days=er.RECURRING_DAYS))
+
+
+class ReviewRounds(Base):
+    def test_uncoded_rounds_count_only_toward_the_round_rate(self):
+        entries = [run("r1"), run("r2")]
+        for n, pr in enumerate((1, 1, 2, 3)):
+            entries += [review(pr, 10 + n, code="review_round.none"), review(pr, 20 + n, code="review_round.other"),
+                        review(pr, 30 + n, code="round_1")]
+        rep = self.report(entries)
+        self.assertTrue(all(i["round_only"] and i["counting"] for i in rep.items))
+        self.assertEqual((rep.classes(), rep.recurring()), ({}, {}))
+        md = er.full(rep, "markdown").split("## Review rounds")[1].split("##")[0]
+        self.assertIn("| developer | 12 | 0 | 8 | 4 | 0 | 2 | 6.00 |", md)
+
+    def test_each_review_once_whatever_its_codes(self):
+        # One review: its earlier round_1 item, a re-harvest's `none`, and two coded reasons on another.
+        entries = [run("r1"), review(1, 1, code="round_1", event=None), review(1, 1, code="review_round.none"),
+                   review(1, 2, code="review_round.tests"), review(1, 2, code="review_round.design"),
+                   review(2, 3, code="review_round.tests", drafting="gone")]
+        rep = self.report(entries)
+        self.assertEqual({a: dict(r) for a, r in rep.rounds().items()},
+                         {"developer": {f"{REPO}#1 review 1": ("uncoded", True), f"{REPO}#1 review 2": ("coded", True),
+                                        f"{REPO}#2 review 3": ("coded", False)}})
+        self.assertEqual(sorted(k[2] for k in rep.classes()), ["review_round.design", "review_round.tests"])
+        md = er.full(rep, "markdown").split("## Review rounds")[1].split("##")[0]
+        self.assertIn("| developer | 3 | 2 | 1 | 0 | 1 | 1 | 2.00 |", md)
+
+    def test_coded_round_is_a_class_and_can_recur(self):
+        rep = self.report([review(1, 1), review(1, 2), review(2, 3)])
+        self.assertIn(("developer", "changes_requested", "review_round.tests"), rep.recurring())
 
 
 class VerdictGating(Base):
@@ -200,7 +287,7 @@ class SignOff(Base):
 
 class Recurring(Base):
     def test_threshold_needs_three_items_across_two_prs(self):
-        key = ("developer", "changes_requested", "round_1")
+        key = ("developer", "changes_requested", "review_round.tests")
         self.assertNotIn(key, self.report([review(1, 1), review(1, 2), review(1, 3)]).recurring())  # one PR
         self.assertNotIn(key, self.report([review(1, 1), review(2, 2)]).recurring())                # two items
         rec = self.report([review(1, 1), review(1, 2), review(2, 3)]).recurring()
@@ -209,7 +296,7 @@ class Recurring(Base):
     def test_thirty_day_window(self):
         edge = DAY - datetime.timedelta(days=er.RECURRING_DAYS - 1)
         out = DAY - datetime.timedelta(days=er.RECURRING_DAYS)
-        key = ("developer", "changes_requested", "round_1")
+        key = ("developer", "changes_requested", "review_round.tests")
         self.assertIn(key, self.report([review(1, 1, day=edge), review(1, 2), review(2, 3)]).recurring())
         rep = self.report([review(1, 1, day=out), review(1, 2), review(2, 3)])
         self.assertNotIn(key, rep.recurring())
@@ -300,9 +387,9 @@ class Rates(Base):
                    run("sk", version="1.1.0", status="skipped_by_switch"),
                    review(1, 1, drafting="a1"), review(2, 2, drafting="b1"), review(3, 3, drafting="pre")]
         md = er.full(self.report(entries), "markdown").split("## Class rates")[1].split("## Flag")[0]
-        self.assertIn("| developer | changes_requested | round_1 | 1.0.0 | 1 | 2 | 0.50 |", md)
-        self.assertIn("| developer | changes_requested | round_1 | 1.1.0 | 1 | 1 | 1.00 |", md)
-        self.assertIn("| developer | changes_requested | round_1 | (run not in ledger) | 1 | n/a | n/a |", md)
+        self.assertIn("| developer | changes_requested | review_round.tests | 1.0.0 | 1 | 2 | 0.50 |", md)
+        self.assertIn("| developer | changes_requested | review_round.tests | 1.1.0 | 1 | 1 | 1.00 |", md)
+        self.assertIn("| developer | changes_requested | review_round.tests | (run not in ledger) | 1 | n/a | n/a |", md)
         self.assertIn("1 counting item(s) have a subject run that isn't in the ledger", md)
 
 
@@ -315,7 +402,7 @@ class Output(Base):
         text = er.counts_only(self.report(self.entries()), "markdown")
         self.assertIn("| developer | 1 | 0 | 0 | 0 |", text)
         self.assertIn("| reviewer/code | 0 | 0 | 0 | 0 |", text)
-        self.assertNotIn("round_1", text)               # the digest shows counts, never class codes
+        self.assertNotIn("review_round", text)          # the digest shows counts, never class codes
 
     def test_lesson_follow_up_is_empty(self):
         text = er.full(self.report(self.entries()), "text")
@@ -328,7 +415,7 @@ class Output(Base):
                        "--code-lists-root", root)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(proc.stdout.startswith("# Experience report as of 2026-12-06\n"))
-        self.assertIn(f"| developer | changes_requested | round_1 | 3 | {REPO}#1, {REPO}#2 |", proc.stdout)
+        self.assertIn(f"| developer | changes_requested | review_round.tests | 3 | {REPO}#1, {REPO}#2 |", proc.stdout)
         proc = run_cli("experience_report.py", "--log", log, "--date", DAY.isoformat(), "--counts-only",
                        "--code-lists-root", root)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -337,6 +424,17 @@ class Output(Base):
 
     def test_cli_bad_date_fails_closed(self):
         proc = run_cli("experience_report.py", "--log", self.jsonl(self.entries()), "--date", "06.12.2026")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("log_invalid", proc.stderr)
+
+    def test_cli_move_end(self):
+        log = self.jsonl([run("m1", refusal_codes=["parse_failed"])])
+        root = os.path.join(self.tmp.name, "plugins")
+        proc = run_cli("experience_report.py", "--log", log, "--date", DAY.isoformat(), "--format", "markdown",
+                       "--code-lists-root", root, "--move-end", ts(DAY, 23))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("| developer | 0 | 1 |", proc.stdout.split("## Undated items")[1])
+        proc = run_cli("experience_report.py", "--log", log, "--date", DAY.isoformat(), "--move-end", "2026-12-06")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("log_invalid", proc.stderr)
 
