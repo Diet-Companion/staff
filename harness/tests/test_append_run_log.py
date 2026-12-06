@@ -84,6 +84,47 @@ class SchemaTest(unittest.TestCase):
                 entry = arl.entry_from_record(json.load(fh))
             self.assertIsNone(arl.schema_error(entry), extra)
 
+    def test_refusal_codes_skill_version_and_eval_set_are_optional(self):
+        # Records from older harness pins carry none of the three and still pass.
+        old = first("agent_run")
+        for field in ("refusal_codes", "skill_version", "eval_set"):
+            self.assertNotIn(field, old)
+        self.assertIsNone(arl.schema_error(old))
+        good = {"refusal_codes": [["schema_invalid"], ["ba.turn_schema", "build_failed"], []],
+                "skill_version": [None, "1.2.0"], "eval_set": [None, "visible", "hidden", "promotion"]}
+        for field, values in good.items():
+            for value in values:
+                with self.subTest(field, value=value):
+                    e = first("agent_run")
+                    e[field] = value
+                    self.assertIsNone(arl.schema_error(e))
+        bad = {"refusal_codes": [["schema invalid"], ["Schema_invalid"], ["a", "a"], "schema_invalid",
+                                 ["a.b.c"], [f"c{n}" for n in range(51)], ["x" * 81]],
+               "skill_version": ["the latest one"], "eval_set": ["golden", "live"]}
+        for field, values in bad.items():
+            for value in values:
+                with self.subTest(field, value=str(value)[:30]):
+                    e = first("agent_run")
+                    e[field] = value
+                    self.assertIsNotNone(arl.schema_error(e))
+
+    def test_refused_run_record_is_a_valid_entry(self):
+        d = tempfile.mkdtemp()
+        result = os.path.join(d, "result.json")
+        with open(result, "w") as fh:
+            json.dump({"ok": False, "reason": "schema_invalid", "refusal_codes": ["ba.turn_schema"]}, fh)
+        out = os.path.join(d, "rec.json")
+        proc = run_cli("run_record.py", "write", "--out", out, "--run-id", "100-1", "--attempt", "1",
+                       "--identity", "example-analyst", "--plugin", "staff-product", "--agent", "analyst",
+                       "--model", "claude-sonnet-5-5", "--staff-sha", "a" * 40, "--product-sha", "b" * 40,
+                       "--trigger-type", "comment", "--trigger-ref", "example/shop#7", "--result", result,
+                       "--reason", "schema_invalid")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(out) as fh:
+            entry = arl.entry_from_record(json.load(fh))
+        self.assertEqual((entry["status"], entry["refusal_codes"]), ("crashed", ["ba.turn_schema", "schema_invalid"]))
+        self.assertIsNone(arl.schema_error(entry))
+
     def test_rejects_free_text_and_unknown_fields(self):
         cases = {
             "prose in role": ("agent_run", lambda e: e["role"].__setitem__("note", "The model said hello")),

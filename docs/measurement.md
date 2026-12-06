@@ -8,7 +8,7 @@ The store holds two kinds of entry, both defined by [`harness/schemas/run-log-en
 
 | Kind | Written by | When | Holds |
 | --- | --- | --- | --- |
-| `agent_run` | [`run_record.py`](../harness/run_record.py), appended by [`append_run_log.py`](../harness/append_run_log.py) | Once per run, after the write stage, even when the run failed (G5) | The run record unchanged: run ID, agent, stage, area, status, outcome, `validation.reason`, model, staff and product SHAs, trigger, input hash, comment URLs, cost, turns, duration, BA role fields (S-BA-039). Plus `log_version` and `logged_at` |
+| `agent_run` | [`run_record.py`](../harness/run_record.py), appended by [`append_run_log.py`](../harness/append_run_log.py) | Once per run, after the write stage, even when the run failed (G5) | The run record unchanged: run ID, agent, stage, area, status, outcome, `refusal_codes`, `validation.reason`, model, staff and product SHAs, trigger, input hash, comment URLs, cost, turns, duration, BA role fields (S-BA-039). Plus `log_version` and `logged_at` |
 | `verdict_update` | [`log_review.py`](../harness/log_review.py), appended by `append_run_log.py` | Once per `/review` comment from an operator | The reviewed run, the self-logged review minutes, the verdict (`accepted`, `edited`, `rejected` or none), optional per-item verdicts, who and when, and the comment URL |
 
 A new run-record field must be added to the schema first. Otherwise the append fails closed, and a test (`test_run_record_output_is_a_valid_entry`) catches the mismatch.
@@ -115,6 +115,7 @@ python harness/experience_report.py --log log.jsonl --date 2026-12-06 --counts-o
 - **As of `--date`** (UTC, required). Entries logged after that day are ignored, so a date reproduces the report.
 - **What it prints:** class codes, counts, rates and item references only, never free text. It is printed, never committed (S-GEN-012). The sections are: counts per source; recurring classes; class rates per skill version; flag rates for `signoff` codes; recommendation overrides; harness refusals; reviewer findings by verdict; lesson follow-up.
 - **Code lists.** `signoff` marks and refusal codes come from `plugins/*/schemas/code-lists.json` (`--code-lists-root`).
+- **Harness refusals** (S-GEN-029 `refusal_codes`). `run_record.py` takes them only from `validate_output.py`'s result: the reason of a whole-output refusal (the run is `crashed`), plus any item codes that result lists for a role fallback (the run keeps its status). Caps, timeouts, usage limits and redaction drops set none. Codes are recorded as they are, and the report counts a code outside the agent's code list as `other`. Records from older harness pins have no `refusal_codes` and still pass the schema. The S-DEV-042 head-only codes aren't recorded yet: the work sandbox runs after the record is written.
 - **Starting values.** A recurring class needs 3 counting items across 2 PRs or tickets in the last 30 days. They are constants at the top of the script.
 - **Verdicts.** Reviewer findings, defect items and design requests count only once confirmed: the verdict on the run that posted them, or an item verdict keyed by the item's ID. Only `accepted` confirms. No `verdict_update` reaches the ledger yet, so these items show as "no verdict yet" until the router path is wired.
 - **Lessons.** The lesson follow-up section and the lesson counts stay empty until S-GEN-076's lessons exist.
@@ -259,4 +260,3 @@ jobs:
 - **`ops_event` and `check_outcome` records.** These come with the ops jobs and the BA checks (S-BA-054).
 - **`skipped_by_switch` records.** A gate denial posts nothing and writes no record.
 - **The cost job, the stage job and the daily digest** (S-GEN-058, S-GEN-050, S-GEN-063). They will read this same store.
-- **`refusal_codes` in run records** (S-GEN-029). `run_record.py` doesn't write the field and the run-log schema doesn't accept it yet, so the experience report's harness-refusal items stay empty until both add it. The report already reads it.

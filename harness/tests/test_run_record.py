@@ -52,6 +52,67 @@ class RunRecordTest(unittest.TestCase):
                 self.assertEqual((rec["status"], rec["outcome"], rec["validation"]["reason"]), (status, "failed", reason))
                 self.assertEqual(rec["role"], {})
 
+    def result_file(self, **fields):
+        path = os.path.join(tempfile.mkdtemp(), "validation.json")
+        with open(path, "w") as fh:
+            json.dump({"cost_usd": 0.4, "num_turns": 6, "duration_ms": 42000, **fields}, fh)
+        return path
+
+    def test_whole_output_refusal_crashes_with_its_code(self):
+        # validate_output.py refused the output: its result names the reason, and the job's reason file too.
+        for reason in ("schema_invalid", "path_out_of_scope", "output_not_json"):
+            with self.subTest(reason):
+                result = self.result_file(ok=False, reason=reason, detail="/pr (type)")
+                _, rec = self.write("--result", result, "--reason", reason)
+                self.assertEqual((rec["status"], rec["outcome"], rec["refusal_codes"]), ("crashed", "failed", [reason]))
+                self.assertEqual(rec["validation"], {"ok": False, "reason": reason})
+
+    def test_infrastructure_outcomes_set_no_refusal_code(self):
+        # S-GEN-029: usage limit, timeout and cap hit are not refusals, and neither is a redaction drop.
+        for reason, status in (("cost_cap", "cap_hit"), ("max_turns", "cap_hit"), ("usage_limit", "crashed"),
+                               ("model_error", "crashed"), ("envelope_invalid", "crashed"),
+                               ("redaction_hit", "redaction_dropped"), ("input_invalid", "crashed")):
+            with self.subTest(reason):
+                result = self.result_file(ok=False, reason=reason)
+                _, rec = self.write("--result", result, "--reason", reason)
+                self.assertEqual((rec["status"], rec["refusal_codes"]), (status, []))
+        _, rec = self.write("--reason", "claude_timeout")
+        self.assertEqual((rec["status"], rec["refusal_codes"]), ("timeout", []))
+
+    def test_item_refusals_keep_the_status(self):
+        # A role fallback dropped items: the harness lists the codes in its result and the run goes on.
+        result = self.result_file(ok=True, refusal_codes=["build_failed", "healer.row_contradicts_facts",
+                                                          "build_failed", "Not a code", 7, "x" * 90])
+        _, rec = self.write("--result", result, "--validated", fixture("output-drafts.json"))
+        self.assertEqual((rec["status"], rec["outcome"]), ("completed", "drafts_and_questions"))
+        self.assertEqual(rec["refusal_codes"], ["build_failed", "healer.row_contradicts_facts"])
+        # A later failure keeps them and sets no code of its own unless it is an output refusal.
+        _, rec = self.write("--result", result, "--reason", "redaction_hit")
+        self.assertEqual((rec["status"], rec["refusal_codes"]), ("redaction_dropped", ["build_failed",
+                                                                                     "healer.row_contradicts_facts"]))
+
+    def test_codes_never_come_from_the_output_or_another_step(self):
+        d = tempfile.mkdtemp()
+        with open(fixture("output-drafts.json")) as fh:
+            out = json.load(fh)
+        out["refusal_codes"] = ["schema_invalid"]
+        validated = os.path.join(d, "validated.json")
+        with open(validated, "w") as fh:
+            json.dump(out, fh)
+        _, rec = self.write("--result", self.result_file(ok=True), "--validated", validated)
+        self.assertEqual((rec["status"], rec["refusal_codes"]), ("completed", []))
+        # A reason with no validation result behind it (another step's reason file) is not a refusal.
+        _, rec = self.write("--reason", "schema_invalid")
+        self.assertEqual((rec["status"], rec["refusal_codes"]), ("crashed", []))
+        # Nor is a validation reason the run didn't fail with.
+        _, rec = self.write("--result", self.result_file(ok=False, reason="schema_invalid"), "--reason", "claude_failed")
+        self.assertEqual(rec["refusal_codes"], [])
+
+    def test_no_skill_version_or_eval_set_on_live_runs(self):
+        _, rec = self.write("--reason", "cost_cap")
+        self.assertNotIn("skill_version", rec)
+        self.assertNotIn("eval_set", rec)
+
     def test_update_adds_comment_urls(self):
         out, _ = self.write("--reason", "cost_cap")
         url = "https://github.com/example/shop/issues/7#issuecomment-1"

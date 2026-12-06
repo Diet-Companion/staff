@@ -3,6 +3,17 @@
 The record holds IDs, hashes, counts and fixed codes only, never free text from
 the model or the tracker (S-SEC-004).
 
+`refusal_codes` (S-GEN-029) comes only from the harness's validation result (`--result`, written
+by validate_output.py), never from the model's output or a sandbox's output directory
+(S-DEVOPS-060):
+  - whole output refused: the result's `reason`, when it is one of common.OUTPUT_REFUSALS and is
+    the reason the run failed. The run is then `crashed`;
+  - items refused with a role fallback: the result's own `refusal_codes` list, from the harness step
+    that dropped or replaced the items. The run keeps its status.
+Codes are recorded as they are. The experience report counts a code outside the agent's code-list
+`refusals` as `other`. `skill_version` and `eval_set` are not written: the harness has no per-skill
+version (the report falls back to the plugin version), and live runs have no eval set.
+
 CLI:
   run_record.py write  --out run-record.json ...   (read stage, always runs)
   run_record.py update --record run-record.json --comment-url URL ...   (write stage)
@@ -19,9 +30,10 @@ import glob
 import hashlib
 import json
 import os
+import re
 
 import handoff
-from common import HarnessError, load_json, run_main, write_json
+from common import OUTPUT_REFUSALS, HarnessError, load_json, run_main, write_json
 
 # Run status per S-GEN-029.
 STATUS_BY_REASON = {
@@ -29,6 +41,11 @@ STATUS_BY_REASON = {
     "cost_cap": "cap_hit", "budget_exceeded": "cap_hit", "max_turns": "cap_hit",
     "redaction_hit": "redaction_dropped", "input_redaction": "redaction_dropped",
 }
+# A whole-output refusal always ends the run `crashed` (S-GEN-029).
+assert not OUTPUT_REFUSALS & set(STATUS_BY_REASON)
+# The code-list code shape (code-list.schema.json), and the run-log schema's cap.
+REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}(\.[a-z][a-z0-9_]{0,38})?$")
+MAX_REFUSAL_CODES = 50
 
 
 def sha256(path):
@@ -55,6 +72,16 @@ def dev_outcome(validated):
     if validated.get("agent") != "developer":
         return None
     return "proposed" if validated["pr"] else "code_map" if validated["code_map"] else "no_code"
+
+
+def refusal_codes(result, reason, ok):
+    """S-GEN-029 `refusal_codes` from the validation result only; see the module docstring."""
+    items = result.get("refusal_codes")
+    codes = {c for c in (items if isinstance(items, list) else [])
+             if isinstance(c, str) and REFUSAL_CODE_RE.match(c)}
+    if not ok and result.get("reason") in OUTPUT_REFUSALS and result.get("reason") == reason:
+        codes.add(result["reason"])
+    return sorted(codes)[:MAX_REFUSAL_CODES]
 
 
 def role_fields(validated):
@@ -154,6 +181,7 @@ def build(args):
         "stage": args.stage,
         "area": validated["intake"]["area"] if validated and "intake" in validated else None,
         "status": "completed" if ok else STATUS_BY_REASON.get(reason, "crashed"),
+        "refusal_codes": refusal_codes(result, reason, ok),
         "outcome": (validated.get("outcome") or validated.get("verdict") or dev_outcome(validated)) if ok else "failed",
         "validation": {"ok": ok, "reason": None if ok else (reason or "read_job_failed")},
         "read_schema_version": validated["schema_version"] if validated else None,
@@ -212,7 +240,7 @@ def main():
     w.add_argument("--trigger-type", required=True, choices=["label", "comment", "pull_request"])
     w.add_argument("--trigger-ref", required=True)
     w.add_argument("--input", help="the input file, hashed")
-    w.add_argument("--result", help="validate_output.py result file")
+    w.add_argument("--result", help="validate_output.py result file; the only source of refusal_codes")
     w.add_argument("--validated", help="validated output, if it passed every check")
     w.add_argument("--reason", help="failure reason from an earlier step; overrides the result")
     w.add_argument("--plugins-root", help="staff plugins/ directory, for plugin_versions")
@@ -227,7 +255,7 @@ def main():
     if args.cmd == "write":
         record = build(args)
         write_json(args.out, record)
-        print(json.dumps({k: record[k] for k in ("run_id", "status", "outcome", "cost_usd", "num_turns")}))
+        print(json.dumps({k: record[k] for k in ("run_id", "status", "outcome", "refusal_codes", "cost_usd", "num_turns")}))
     elif args.cmd == "seal":
         seal(args.record, args.public_key, args.github_output)
     else:

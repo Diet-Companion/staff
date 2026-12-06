@@ -51,6 +51,29 @@ REASONS = {
 }
 
 
+# The reasons with which validate_output.py refuses the model's output itself: the whole-output
+# harness refusals of S-GEN-029 (`refusal_codes`; the run ends `crashed`). Not refusals: the run
+# checks on the CLI envelope (envelope_invalid, cost_unknown, cost_cap, max_turns, budget_exceeded,
+# model_error, usage_limit), which are infrastructure outcomes and caps; input and configuration
+# failures (input_invalid, agent_invalid, contract_invalid); and redaction_hit, which has its own
+# status (redaction_dropped, S-SEC-004).
+OUTPUT_REFUSALS = frozenset({
+    "no_output", "output_not_json", "schema_invalid",
+    # analyst
+    "multiple_epics", "parent_mismatch", "blocking_order", "duplicate_id", "ac_id_mismatch",
+    "recommended_not_option", "unknown_area", "stage_violation", "revision_rewritten",
+    # reviewer
+    "type_mismatch", "target_mismatch", "sha_mismatch", "finding_id_invalid", "severity_order", "unknown_finding",
+    # architect
+    "trigger_mismatch", "constraint_id_mismatch", "option_mismatch", "owner_field_set", "spec_invalid",
+    "unknown_reference", "assumption_id_used",
+    # developer and test-gen
+    "kind_mismatch", "ticket_mismatch", "not_ready", "path_out_of_scope", "flag_missing", "case_clash",
+    "ac_not_ready", "citation_missing", "cite_invalid",
+})
+assert OUTPUT_REFUSALS <= REASONS
+
+
 class HarnessError(Exception):
     """A fail-closed stop with a fixed reason code and a detail free of model text."""
 

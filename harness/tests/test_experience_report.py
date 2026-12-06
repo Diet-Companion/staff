@@ -1,18 +1,18 @@
 """Experience report (S-GEN-075) on synthetic ledger entries: one count per key, the as-of date,
 verdict gating, sign-off codes, the recurring-class threshold and window, the refusal recurrence
 unit, the eval_set drop, recommendation overrides, class rates per skill version and the CLI.
-Entries that the run-log schema accepts go through JSONL files; agent_run fields the schema doesn't
-hold yet (refusal_codes, eval_set) are passed to the report directly."""
+Every entry goes through a JSONL file, checked against the run-log schema first; one refusal goes
+end to end, from run_record.py through the ledger entry to the report."""
 import datetime
 import json
 import os
 import tempfile
 import unittest
 
-from helpers import STAFF, run_cli
+from helpers import STAFF, fixture, run_cli
 
 import experience_report as er
-from append_run_log import schema_error
+from append_run_log import append_jsonl, check, entry_from_record, schema_error
 
 DAY = datetime.date(2026, 12, 6)
 REPO = "example/shop"
@@ -85,11 +85,8 @@ class Base(unittest.TestCase):
                 fh.write(json.dumps(e) + "\n")
         return path
 
-    def report(self, entries, day=DAY, via_jsonl=True):
-        if via_jsonl:
-            loaded, repeats = er.load([self.jsonl(entries)], day)
-        else:
-            loaded, repeats = entries, 0
+    def report(self, entries, day=DAY):
+        loaded, repeats = er.load([self.jsonl(entries)], day)
         return er.Report(loaded, day, self.lists, repeats)
 
 
@@ -229,8 +226,8 @@ class Recurring(Base):
 
 class Refusals(Base):
     def test_each_code_once_per_run_and_unknown_codes_are_other(self):
-        rep = self.report([run("r1", refusal_codes=["path_out_of_scope", "path_out_of_scope", "made_up"])],
-                          via_jsonl=False)
+        # The schema keeps a run's codes unique; two unknown codes are still one `other` for the run.
+        rep = self.report([run("r1", refusal_codes=["path_out_of_scope", "made_up", "also_made_up"])])
         self.assertEqual(sorted(i["code"] for i in rep.items if i["source"] == er.REFUSAL),
                          [("other",), ("path_out_of_scope",)])
 
@@ -238,23 +235,46 @@ class Refusals(Base):
         d1, d2 = DAY - datetime.timedelta(days=1), DAY
         same_day = [run(f"s{n}", trigger=("schedule", 1), day=d2, refusal_codes=["parse_failed"]) for n in range(3)]
         key = ("developer", er.REFUSAL, "parse_failed")
-        self.assertNotIn(key, self.report(same_day, via_jsonl=False).recurring())
+        self.assertNotIn(key, self.report(same_day).recurring())
         two_days = same_day[:2] + [run("s9", trigger=("dispatch", 1), day=d1, refusal_codes=["parse_failed"])]
-        self.assertEqual(self.report(two_days, via_jsonl=False).recurring()[key], (3, [d1.isoformat(), d2.isoformat()]))
+        self.assertEqual(self.report(two_days).recurring()[key], (3, [d1.isoformat(), d2.isoformat()]))
 
     def test_recurrence_unit_for_triggered_runs_is_the_ref(self):
         runs = [run("c1", trigger=("comment", 5), refusal_codes=["parse_failed"]),
                 run("c2", trigger=("label", 5), refusal_codes=["parse_failed"]),
                 run("c3", trigger=("pull_request", 6), refusal_codes=["parse_failed"])]
-        rec = self.report(runs, via_jsonl=False).recurring()
+        rec = self.report(runs).recurring()
         self.assertEqual(rec[("developer", er.REFUSAL, "parse_failed")], (3, [f"{REPO}#5", f"{REPO}#6"]))
+
+    def test_refusal_from_run_record_to_report(self):
+        # The harness refused a developer output: run_record.py writes the code, the ledger entry
+        # carries it, and the report counts it from the JSONL export.
+        result = os.path.join(self.tmp.name, "validation.json")
+        with open(result, "w") as fh:
+            json.dump({"ok": False, "reason": "path_out_of_scope", "detail": "/proposed_files/0"}, fh)
+        record = os.path.join(self.tmp.name, "run-record.json")
+        proc = run_cli("run_record.py", "write", "--out", record, "--run-id", "200-1", "--attempt", "1",
+                       "--identity", "example-engineering", "--plugin", "staff-engineering", "--agent", "developer",
+                       "--model", "claude-x", "--staff-sha", "a" * 40, "--product-sha", "b" * 40,
+                       "--trigger-type", "label", "--trigger-ref", f"{REPO}#9", "--result", result,
+                       "--reason", "path_out_of_scope", "--input", fixture("comments.json"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(record) as fh:
+            entry = check(entry_from_record(json.load(fh), logged_at=ts(DAY, 10)))
+        log = os.path.join(self.tmp.name, "ledger.jsonl")
+        append_jsonl(log, entry)
+        rep = er.Report(er.load([log], DAY)[0], DAY, self.lists)
+        self.assertEqual([(i["agent"], i["code"], i["ref"], i["unit"]) for i in rep.items],
+                         [("developer", ("path_out_of_scope",), ("200-1",), f"{REPO}#9")])
+        md = er.full(rep, "markdown").split("## Harness refusals")[1].split("##")[0]
+        self.assertIn("| developer | path_out_of_scope | 1 |", md)
 
 
 class EvalDrop(Base):
     def test_items_of_eval_runs_are_dropped(self):
         entries = [run("live"), run("ev", eval_set="hidden", refusal_codes=["parse_failed"]),
                    review(1, 1, drafting="ev"), review(2, 2, drafting="live")]
-        rep = self.report(entries, via_jsonl=False)
+        rep = self.report(entries)
         self.assertEqual([i["ref"] for i in rep.items], [(f"{REPO}#2 review 2",)])
         self.assertEqual(rep.dropped_eval, {"changes_requested": 1, er.REFUSAL: 1})
         per_version, per_agent = rep.subject_runs()
