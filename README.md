@@ -61,6 +61,7 @@ staff/
     keys/handoff-public.txt            # hand-off public key (placeholder until the human runs keygen)
     record.py                          # record level: open a hand-off, check, route, append (S-DEVOPS-060)
     experience_harvest.py              # nightly experience harvest: window, sources, codes, counts (S-GEN-074, S-DEVOPS-061)
+    review-reasons.json                # the review-reason list operators use on changes-requested reviews (S-GEN-074), human-only
     append_run_log.py                  # outcome store in the ledger repo: append and export entries (S-DEVOPS-059)
     log_review.py                      # /review comments -> verdict and review-minutes entries (S-GEN-032, S-GEN-071)
     report.py                          # daily and weekly summary: runs, cost, review minutes, verdicts

@@ -25,12 +25,22 @@ skipped and counted as `source_not_ready` with a fixed reason, so the digest can
   question           the common question block (S-BA-014) in either block; answer lines per
                      S-BA-014 from operator accounts; first in-window line final, 7-day window
   changes_requested  an operator's "changes requested" review on an agent PR; subject run =
-                     the reviewed commit's trailer
+                     the reviewed commit's trailer. Class `review_round.<code>`, one item per
+                     distinct code on the review body's `reason <code>` / `reason: <code>` lines
+                     (review-reasons.json; a code not active there is `other`), or
+                     `review_round.none` with no line. A body edited after submission (GraphQL
+                     `lastEditedAt`; null = never edited) has its reason lines ignored and counted
+                     (`ignored_reason_line`), and gives `none`. Items carry `reason_list_version`
   failed_check       needs the S-DEVOPS-020 registry and stamped report check runs (not built)
 
 Codes are validated against the owning plugin's code list in this staff checkout; any other
 value becomes `other`. Keys are (source, item_ref, class_code): a window covered twice gives the
-same keys, and `record` skips keys already appended (S-DEVOPS-060).
+same keys, and `record` skips keys already appended (S-DEVOPS-060). Every item carries `event_at`,
+its own event time (S-DEVOPS-061 "Window"), never the run's clock.
+
+The hand-off ends with one `ops_event` `harvest_counts` record when the run covers a window: per
+harvested source, records, drops and skips by code. `record` adds its duplicate-key skips
+(S-DEVOPS-060 Harvest counts). counts.json's `handoff` is the number of records sealed.
 
 CLI:
   experience_harvest.py last-covered --repo O/N [--workflow F] [--branch B] [--exclude-run ID]
@@ -60,7 +70,8 @@ OPERATORS_PATH = os.path.join(STAFF_ROOT, "governance", "operators.yml")
 IDENTITIES_PATH = os.path.join(STAFF_ROOT, "governance", "identities.yml")
 
 CHECK_NAME = "experience-harvest"
-CHECK_VERSION = "1"
+CHECK_VERSION = "2"     # 2: review_round.<code> classes, event_at, harvest_counts (was round_N)
+REASONS_PATH = os.path.join(HERE, "review-reasons.json")
 WORKFLOW_FILE = "staff-experience-harvest.yml"
 WORKFLOW_PATH = f".github/workflows/{WORKFLOW_FILE}"
 ARTIFACT_NAME = "experience-last-covered-day"
@@ -110,6 +121,7 @@ REVIEW_IDENTITY = "staff-review"
 REVIEW_BLOCK = re.compile(r"<!-- staff-review:v1\n(\{.*?\})\n-->", re.S)
 ITEMS_BLOCK = re.compile(r"<!-- staff-items:v1\n(\{.*?\})\n-->", re.S)
 ANSWER_LINE = re.compile(r"^(Q-[0-9]{1,6})(?: |: )([a-d])$")   # S-BA-014: `<id> <label>` or `<id>: <label>`
+REASON_LINE = re.compile(r"^reason(?: |: )([a-z][a-z0-9_]{0,39})$")  # S-GEN-074: `reason <code>` or `reason: <code>`
 TRAILER = re.compile(r"^Staff-Run-Id:[ \t]*(\S+)[ \t]*$")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -209,10 +221,7 @@ class GhApi:
         self.run, self.sleep, self.retries, self.base_delay = run, sleep, retries, base_delay
         self.calls = 0
 
-    def raw(self, path, params=None):
-        args = ["api", "-X", "GET", path, "-H", "Accept: application/vnd.github+json"]
-        for key, value in (params or {}).items():
-            args += ["-f", f"{key}={value}"]
+    def _call(self, args, what):
         for attempt in range(self.retries + 1):
             self.calls += 1
             code, out, err = self.run(args)
@@ -222,7 +231,29 @@ class GhApi:
                 self.sleep(min(60.0, self.base_delay * 2 ** attempt))
                 continue
             break
-        raise HarnessError("input_fetch_failed", f"GET {path.split('?')[0]} failed")
+        raise HarnessError("input_fetch_failed", f"{what} failed")
+
+    def raw(self, path, params=None):
+        args = ["api", "-X", "GET", path, "-H", "Accept: application/vnd.github+json"]
+        for key, value in (params or {}).items():
+            args += ["-f", f"{key}={value}"]
+        return self._call(args, f"GET {path.split('?')[0]}")
+
+    def graphql(self, query, strings=None, ints=None):
+        """A read-only GraphQL query (`gh api graphql`, a POST that changes nothing). Fails closed
+        on any error in the response."""
+        args = ["api", "graphql", "-f", f"query={query}"]
+        for key, value in (strings or {}).items():
+            args += ["-f", f"{key}={value}"]
+        for key, value in (ints or {}).items():
+            args += ["-F", f"{key}={int(value)}"]
+        try:
+            data = json.loads(self._call(args, "GraphQL query"))
+        except ValueError:
+            raise HarnessError("input_fetch_failed", "GraphQL query returned no JSON") from None
+        if not isinstance(data, dict) or data.get("errors") or not isinstance(data.get("data"), dict):
+            raise HarnessError("input_fetch_failed", "GraphQL query returned errors")
+        return data["data"]
 
     def get(self, path, params=None):
         try:
@@ -272,6 +303,24 @@ def answer_lines(body):
         if m:
             out.append((m.group(1), m.group(2)))
     return out
+
+
+def reason_lines(body):
+    """[code] for S-GEN-074 reason lines, in line order: a line holding only `reason <code>` or
+    `reason: <code>`. Nothing else is kept."""
+    out = []
+    for line in (body or "").splitlines():
+        m = REASON_LINE.match(line.strip())
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+# Edit markers of a PR's changes-requested reviews, joined to REST reviews on databaseId (S-DEVOPS-061).
+EDIT_MARKERS_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){"
+    "pullRequest(number:$number){reviews(first:100,after:$after,states:[CHANGES_REQUESTED]){"
+    "pageInfo{hasNextPage endCursor} nodes{databaseId lastEditedAt}}}}}")
 
 
 def trailer_run_id(message):
@@ -343,9 +392,36 @@ class Reader:
 
     def reviews(self, number):
         return [{"id": r.get("id"), "state": r.get("state"), "author": _account(r.get("user")),
-                 "commit": r.get("commit_id"), "submitted_at": parse_ts(r.get("submitted_at"))}
+                 "commit": r.get("commit_id"), "submitted_at": parse_ts(r.get("submitted_at")),
+                 "reasons": reason_lines(r.get("body"))}
                 for r in self.api.pages(f"repos/{self.repo}/pulls/{number}/reviews")
                 if isinstance(r.get("id"), int)]
+
+    def edit_markers(self, number):
+        """{review databaseId: lastEditedAt or None} for a PR's changes-requested reviews. null
+        means never edited. A failed or incomplete read raises, so the run fails closed."""
+        owner, name = self.repo.split("/", 1)
+        out, after = {}, None
+        for _ in range(GhApi.MAX_PAGES):
+            strings = {"owner": owner, "name": name, **({"after": after} if after else {})}
+            data = self.api.graphql(EDIT_MARKERS_QUERY, strings, {"number": number})
+            reviews = ((data.get("repository") or {}).get("pullRequest") or {}).get("reviews")
+            if not isinstance(reviews, dict) or not isinstance(reviews.get("nodes"), list):
+                raise HarnessError("input_fetch_failed", "GraphQL review edit markers incomplete")
+            for node in reviews["nodes"]:
+                if not isinstance(node, dict) or not isinstance(node.get("databaseId"), int):
+                    raise HarnessError("input_fetch_failed", "GraphQL review edit markers incomplete")
+                edited = node.get("lastEditedAt")
+                if edited is not None and parse_ts(edited) is None:
+                    raise HarnessError("input_fetch_failed", "GraphQL review edit marker unreadable")
+                out[node["databaseId"]] = parse_ts(edited)
+            page = reviews.get("pageInfo") or {}
+            if not page.get("hasNextPage"):
+                return out
+            after = page.get("endCursor")
+            if not isinstance(after, str) or not after:
+                raise HarnessError("input_fetch_failed", "GraphQL review edit markers incomplete")
+        raise HarnessError("input_fetch_failed", "GraphQL review edit markers: too many pages")
 
     def subject_run(self, sha, pr=None):
         """The Staff-Run-Id trailer of a commit, read per PR through the API (S-GEN-029)."""
@@ -363,6 +439,32 @@ class Reader:
 
 
 # --- code lists -------------------------------------------------------------------------------
+
+class ReviewReasons:
+    """The staff-core review-reason list (S-GEN-074; docs/decisions.md 2026-12-06), versioned with
+    this check. Human-only: a code is never renamed or reused, and a retired code stays listed."""
+
+    def __init__(self, path=REASONS_PATH):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            raise HarnessError("input_invalid", "the review-reason list can't be read") from None
+        codes = data.get("codes") if isinstance(data, dict) else None
+        version = data.get("version") if isinstance(data, dict) else None
+        if not isinstance(version, int) or version < 1 or not isinstance(codes, dict) or not codes or not all(
+                isinstance(c, str) and CODE.match(c) and "." not in c and isinstance(v, dict)
+                and v.get("status") in ("active", "retired") for c, v in codes.items()):
+            raise HarnessError("input_invalid", "the review-reason list is malformed")
+        self.version = version
+        self.active = {c for c, v in codes.items() if v["status"] == "active"}
+
+    def classes(self, codes):
+        """The distinct review_round classes for a review's reason codes, sorted."""
+        if not codes:
+            return ["review_round.none"]
+        return sorted({f"review_round.{c if c in self.active else OTHER}" for c in codes})
+
 
 class CodeLists:
     """The plugins' code lists in this staff checkout (OD-GEN-11). A plugin without one isn't harvested."""
@@ -450,7 +552,7 @@ class Counts:
 # --- harvest ----------------------------------------------------------------------------------
 
 class Harvest:
-    def __init__(self, reader, operators, identities, code_lists, run_id, ready=None):
+    def __init__(self, reader, operators, identities, code_lists, run_id, ready=None, reasons=None):
         if not RUN_ID.match(run_id or ""):
             raise HarnessError("input_invalid", "run ID is not a run ID")
         self.reader, self.operators, self.code_lists, self.run_id = reader, operators, code_lists, run_id
@@ -459,17 +561,20 @@ class Harvest:
         self.ready = ({s for s, reason in SOURCE_STATUS.items() if reason is None} if ready is None else set(ready))
         self.counts = Counts()
         self.records = {}
+        self.reasons = reasons or ReviewReasons()
 
     # refs and records
 
     def comment_ref(self, c):
         return f"{self.reader.repo}#{c['issue']} comment {c['id']}"
 
-    def emit(self, source, agent, area, drafting, source_run, class_code, item_ref):
+    def emit(self, source, agent, area, drafting, source_run, class_code, item_ref, event_at, **extra):
         record = {"record_kind": "experience", "run_id": self.run_id,
                   "check": {"name": CHECK_NAME, "version": CHECK_VERSION},
                   "drafting_run_id": drafting, "source_run_id": source_run, "source": source,
-                  "agent": agent, "area": area, "class_code": class_code, "item_ref": item_ref}
+                  "agent": agent, "area": area, "class_code": class_code, "item_ref": item_ref, **extra}
+        if event_at is not None:
+            record["event_at"] = iso(event_at)
         if scan(record):
             self.counts.drop(source, "redaction_hit")
             return
@@ -480,6 +585,15 @@ class Harvest:
 
     def output(self):
         return [self.records[k] for k in sorted(self.records)]
+
+    def counts_record(self):
+        """The run's ops_event `harvest_counts` (S-DEVOPS-060): per harvested source, records and
+        drops and skips by code. `record` adds the duplicate-key skips."""
+        sources = {s: {"records": v["records"], "dropped": dict(sorted(v["dropped"].items())),
+                       "skipped": dict(sorted(v["skipped"].items()))}
+                   for s, v in self.counts.sources.items() if v["status"] == "harvested"}
+        return {"record_kind": "ops_event", "event": "harvest_counts", "run_id": self.run_id,
+                "check": {"name": CHECK_NAME, "version": CHECK_VERSION}, "sources": sources}
 
     # agent PRs and attribution
 
@@ -580,7 +694,7 @@ class Harvest:
                     continue
                 code = self.code_lists.finding(agent, f.get("checklist_id"), f.get("classification"),
                                                f.get("severity"))
-                self.emit(src, agent, area, drafting, source_run, code, [self.comment_ref(c), fid])
+                self.emit(src, agent, area, drafting, source_run, code, [self.comment_ref(c), fid], c["created_at"])
 
     def items(self, comments, first, last):
         sections = (("defect_item", "defect_items", "kind", "defect_kinds"),
@@ -617,7 +731,7 @@ class Harvest:
                         continue
                     code = (self.code_lists.defect_kind if src == "defect_item" else self.code_lists.design_need)(
                         plugin, agent, e.get(code_field))
-                    self.emit(src, agent, area, run_id, None, code, [self.comment_ref(c), iid])
+                    self.emit(src, agent, area, run_id, None, code, [self.comment_ref(c), iid], c["created_at"])
 
     def questions(self, comments, first, last):
         """S-BA-014 common block and answer rule; S-GEN-074 final outcome (docs/decisions.md, 2026-12-05)."""
@@ -683,7 +797,7 @@ class Harvest:
             else:
                 outcome, ref, option_code = "free", self.comment_ref(q["comment"]), None
             code = self.code_lists.question(plugin, agent, q["kind"], outcome, option_code)
-            self.emit(src, agent, area, q["run_id"], None, code, [ref, q["id"]])
+            self.emit(src, agent, area, q["run_id"], None, code, [ref, q["id"]], event)
 
     def _question(self, c, block, q, who):
         """A question as the resolver needs it; `error` holds why it can't be emitted."""
@@ -715,10 +829,9 @@ class Harvest:
                 continue            # not an agent PR: not an item of this source
             reviews = sorted((r for r in self.reader.reviews(pull["number"]) if r["state"] == "CHANGES_REQUESTED"),
                              key=lambda r: (r["submitted_at"] or day_start(first), r["id"]))
-            rounds = 0
+            markers = None
             for r in reviews:
                 operator = r["author"] in self.operators
-                rounds += operator
                 if not in_window(r["submitted_at"], first, last):
                     continue
                 if owner == "spoofed":
@@ -731,8 +844,20 @@ class Harvest:
                 if drafting is None:
                     self.counts.skip(src, "no_subject_run")
                     continue
-                self.emit(src, owner[1], None, drafting, None, [f"round_{rounds}"],
-                          [f"{self.reader.repo}#{pull['number']} review {r['id']}"])
+                if markers is None:
+                    markers = self.reader.edit_markers(pull["number"])
+                if r["id"] not in markers:
+                    raise HarnessError("input_fetch_failed", "a review has no GraphQL edit marker")
+                edited = markers[r["id"]] is not None and markers[r["id"]] > r["submitted_at"]
+                codes = r["reasons"]
+                if edited and codes:
+                    self.counts.skip(src, "ignored_reason_line", len(codes))
+                    codes = []
+                # item_ref keeps the REST (database) review ID, never the GraphQL node ID.
+                for cls in self.reasons.classes(codes):
+                    self.emit(src, owner[1], None, drafting, None, [cls],
+                              [f"{self.reader.repo}#{pull['number']} review {r['id']}"], r["submitted_at"],
+                              reason_list_version=self.reasons.version)
 
 
 # --- last covered day -------------------------------------------------------------------------
@@ -806,11 +931,12 @@ def cmd_run(args, api=None):
     harvest = Harvest(reader, load_operator_ids(args.operators), load_identities(args.identities),
                       CodeLists(args.staff_root), args.run_id)
     records = harvest.run(first, last)
+    handoff = records + ([harvest.counts_record()] if first is not None else [])
     counts = {"window": {"first_day": first.isoformat() if first else None,
                          "last_day": last.isoformat() if last else None},
               "last_covered_day": new_last.isoformat() if new_last else None,
-              "records": len(records), "sources": harvest.counts.as_dict()}
-    write_text(args.out_records, json.dumps(records, sort_keys=True) + "\n", 0o600)
+              "records": len(records), "handoff": len(handoff), "sources": harvest.counts.as_dict()}
+    write_text(args.out_records, json.dumps(handoff, sort_keys=True) + "\n", 0o600)
     write_text(args.out_counts, json.dumps(counts, sort_keys=True) + "\n")
     if new_last:
         write_text(args.out_last_covered, new_last.isoformat() + "\n")
