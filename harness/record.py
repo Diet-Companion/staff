@@ -1,6 +1,6 @@
 """The record step of the `record` trust level: open a hand-off and store its records (S-DEVOPS-060).
 
-Runs only in the human-authored `record` job (templates/staff-record.yml), which alone holds
+Runs only in the human-authored `record` job (templates/record-job.yml), which alone holds
 the hand-off private key and the ledger writer token (S-DEVOPS-018, S-DEVOPS-059). The
 ciphertext and the producer's plain count come from the environment, never from argv,
 so nothing prints them expanded; the private key too. The plaintext is never printed,

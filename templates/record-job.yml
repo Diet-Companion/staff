@@ -1,0 +1,85 @@
+# Staff record level (S-DEVOPS-018, S-DEVOPS-059, S-DEVOPS-060). TEMPLATE shipped in staff `templates/`.
+# HUMAN-AUTHORED (S-GEN-025): only the human edits and merges a copy of it.
+#
+# A job, not a workflow: paste it under `jobs:` of every workflow that produces records. It is not a
+# reusable workflow on purpose: a reusable workflow gets no secret its caller doesn't pass, even when its
+# job binds an environment, and the callers hold none (the keys live only in the `record` environment).
+# Passing them with `secrets: inherit` would hand this job every repo secret, while S-DEVOPS-060 allows it
+# the ledger writer and the hand-off private key only. Found by product trial run 47635660061.
+#
+# The calling workflow needs, at workflow level:
+#   env:
+#     STAFF_REPO: Diet-Companion/staff
+#     RECORD_STAFF_SHA: <full staff SHA>   # the pin for sealing and recording; an agent's own STAFF_SHA
+#                                          # pin stays separate
+# a gate job exposing `allowed`, and a producing job (here `write`) whose last step seals its records:
+#   write:
+#     outputs:
+#       ciphertext: ${{ steps.seal.outputs.ciphertext }}
+#       count: ${{ steps.seal.outputs.count }}
+#       seal_failed: ${{ steps.seal.outputs.seal_failed }}
+#     steps:
+#       - name: Seal the records for the record job (S-DEVOPS-060)
+#         id: seal
+#         if: always() && vars.RECORD_ENABLED == 'true'
+#         # run_record.py seal --record F (or handoff.py seal --in records.json) --github-output TMP;
+#         # copy TMP to $GITHUB_OUTPUT only when it holds the expected count; on any failure write
+#         # `count=` and `seal_failed=true` and exit 0. See the product's staff-review.yml.
+#
+# Change `--producer agent` below to the workflow's producer (S-DEVOPS-060 Producers): agent, router,
+# mutation-gate, check, interview or ops. Rename `gate`/`write` in `needs:` and the expressions if the
+# workflow's jobs have other names.
+
+  # The record level (S-DEVOPS-060), inline: a reusable workflow doesn't get its environment's secrets
+  # unless the caller passes them, and this caller holds none. Base code only (staff at RECORD_STAFF_SHA),
+  # no GITHUB_TOKEN permission, no concurrency group (Assumptions item 26). The `record` environment is
+  # main-only and holds the ledger writer key and the hand-off private key, nothing else (Assumptions item 30).
+  record:
+    needs: [gate, write]
+    if: >-
+      always() && vars.RECORD_ENABLED == 'true' && needs.gate.outputs.allowed == 'true' &&
+      (needs.write.outputs.count != '' || needs.write.outputs.seal_failed == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60   # starting value (S-DEVOPS-060, Assumptions item 32)
+    environment: record
+    permissions: {}
+    steps:
+      - name: Fetch the staff harness at the record pin
+        run: |
+          set -euo pipefail
+          git init -q staff
+          git -C staff fetch -q --depth 1 "https://github.com/${STAFF_REPO}.git" "$RECORD_STAFF_SHA"
+          git -C staff checkout -q FETCH_HEAD
+          [ "$(git -C staff rev-parse HEAD)" = "$RECORD_STAFF_SHA" ]
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned harness dependencies (S-SEC-009)
+        run: python3 -m pip install --no-deps --only-binary ':all:' -q -r staff/harness/requirements.txt
+
+      # The writer token: issues write on the ledger repo only (S-DEVOPS-059), revoked when the job ends.
+      - name: Mint the ledger writer token (issues write, ledger repo only)
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.LEDGER_WRITER_APP_ID }}
+          private-key: ${{ secrets.LEDGER_WRITER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: staff-ledger
+          permission-issues: write
+
+      # The hand-off comes in through env only, never argv. A failed seal arrives as an empty ciphertext
+      # with count 1, so record.py fails closed and the run shows as failed (S-DEVOPS-060 Order).
+      - name: Record (decrypt, validate, actor check, redact, route, append; counts only)
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          STAFF_LEDGER_WRITER: ${{ steps.app-token.outputs.app-slug }}[bot]
+          STAFF_HANDOFF_CIPHERTEXT: ${{ needs.write.outputs.seal_failed != 'true' && needs.write.outputs.ciphertext || '' }}
+          STAFF_HANDOFF_COUNT: ${{ needs.write.outputs.seal_failed == 'true' && '1' || needs.write.outputs.count }}
+          STAFF_HANDOFF_PRIVATE_KEY: ${{ secrets.HANDOFF_PRIVATE_KEY }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          python3 staff/harness/record.py --producer agent --ledger "$OWNER/staff-ledger" \
+            --operators staff/governance/operators.yml

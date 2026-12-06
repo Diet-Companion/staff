@@ -76,9 +76,13 @@ class RunRecordTest(unittest.TestCase):
             outputs = dict(line.rstrip("\n").split("=", 1) for line in fh)
         self.assertEqual(outputs["count"], "1")
         self.assertEqual(handoff.open_sealed(outputs["ciphertext"], outputs["count"], bytes(key)), [rec])
-        # The committed key is still the placeholder: seal fails closed and writes nothing.
+        # A placeholder key: seal fails closed and writes nothing.
+        placeholder = os.path.join(d, "placeholder.txt")
+        with open(placeholder, "w") as fh:
+            fh.write("PLACEHOLDER\n")
         gh_out2 = os.path.join(d, "github-output-2")
-        proc = run_cli("run_record.py", "seal", "--record", out, "--github-output", gh_out2)
+        proc = run_cli("run_record.py", "seal", "--record", out, "--public-key", placeholder,
+                       "--github-output", gh_out2)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("handoff_key_missing", proc.stderr)
         self.assertFalse(os.path.exists(gh_out2))

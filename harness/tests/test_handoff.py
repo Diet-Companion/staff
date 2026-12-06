@@ -91,16 +91,23 @@ class SealOpenTest(unittest.TestCase):
 
 
 class KeyTest(unittest.TestCase):
-    def test_committed_key_is_the_placeholder_and_seal_refuses_it(self):
-        with self.assertRaises(HarnessError) as ctx:
-            handoff.load_public_key()
-        self.assertEqual(ctx.exception.reason, "handoff_key_missing")
+    def test_committed_key_is_a_real_key(self):
+        # The human replaced the placeholder (staff #87): the committed key loads as 32 bytes.
+        self.assertEqual(len(handoff.load_public_key()), 32)
+
+    def test_placeholder_key_and_seal_refuses_it(self):
         d = tempfile.mkdtemp()
+        pub = os.path.join(d, "pub.txt")
+        with open(pub, "w") as fh:
+            fh.write("# the hand-off public key\nPLACEHOLDER\n")
+        with self.assertRaises(HarnessError) as ctx:
+            handoff.load_public_key(pub)
+        self.assertEqual(ctx.exception.reason, "handoff_key_missing")
         path = os.path.join(d, "records.json")
         with open(path, "w") as fh:
             json.dump(RECORDS, fh)
         out = os.path.join(d, "out")
-        proc = run_cli("handoff.py", "seal", "--in", path, "--github-output", out)
+        proc = run_cli("handoff.py", "seal", "--in", path, "--public-key", pub, "--github-output", out)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("handoff_key_missing", proc.stderr)
         self.assertFalse(os.path.exists(out))

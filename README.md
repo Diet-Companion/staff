@@ -71,7 +71,7 @@ staff/
     guardrails.md                      # G1-G12 and how each is enforced
     product-contract.md                # what a product repo must contain
     operators.yml                      # the human's accounts, for actor checks
-  templates/staff-record.yml           # record-level workflow each producing repo copies (S-DEVOPS-060)
+  templates/record-job.yml             # record-level job each producing workflow pastes (S-DEVOPS-060)
   docs/interview-kickoff.md            # operator how-to: run a kickoff interview, commit INT-n
   docs/measurement.md                  # what is recorded, the outcome store, /review, the report, workflow snippets
   docs/strategy/                       # copy of the approved strategy and decisions log

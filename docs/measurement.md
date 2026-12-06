@@ -34,7 +34,7 @@ So output precision is accepted / (accepted + edited + rejected). S-GEN-071's la
 
 ## Record level (S-DEVOPS-060)
 
-Records reach the ledger only through the `record` job: [`templates/staff-record.yml`](../templates/staff-record.yml), a reusable workflow that the human copies into each producing repo as `.github/workflows/staff-record.yml`.
+Records reach the ledger only through the `record` job: [`templates/record-job.yml`](../templates/record-job.yml), a job the human pastes into each producing workflow. It is not a reusable workflow: a reusable workflow gets no secret its caller doesn't pass, even when its job binds the `record` environment, and passing them with `secrets: inherit` would give the job every repo secret (product trial run 47635660061).
 
 1. **The producer seals.** A producing job never passes records in plain text: a job output reaches the next job only through `env:`, `with:` or a script, and the step log prints those expanded. `run_record.py seal --record run-record.json` (or `handoff.py seal --in records.json` for a JSON array) encrypts to the hand-off public key in [`harness/keys/handoff-public.txt`](../harness/keys/handoff-public.txt) and writes the job outputs `ciphertext` (base64, safe to print) and `count`.
 2. **The `record` job opens and stores.** It calls [`record.py`](../harness/record.py) with the ciphertext, count and private key in `env:`, never argv. For each record: kind and schema check, actor check (a `verdict_update`'s `verdict_by` must be in `governance/operators.yml`), redaction check, routing, the experience-key skip (a key already in this month's ledger issues, or earlier in the same hand-off), then the append. It prints and writes to the step summary only counts: received, appended, skipped and dropped per reason. A hand-off that doesn't decrypt or doesn't match its count stores nothing. Any drop, `route_unavailable` included, fails the job, so it shows in the run history.
@@ -44,7 +44,7 @@ Records reach the ledger only through the `record` job: [`templates/staff-record
 - **Hand-off key pair.** Run `python harness/handoff.py keygen --private-key-out <path outside any repo>` locally, never in CI. It writes the private key (mode 600) and prints the public key. Commit the public key in place of the `PLACEHOLDER` line of `harness/keys/handoff-public.txt`; until then every seal fails closed. Keep your own copy of the private key to decrypt `private-findings/` objects later (S-DEVOPS-059).
 - **Ledger writer app.** A GitHub App installed on `staff-ledger` only, with Issues: read and write and no other permission. The `record` job uses the app's own bot login (`<app-slug>[bot]`) as the trusted writer. Readers (`export`, the ops jobs) pass that same login with `--writer`.
 - **Environment `record`** in each producing repo, with deployment branches restricted to the default branch (Assumptions item 30): secrets `LEDGER_WRITER_APP_PRIVATE_KEY` and `HANDOFF_PRIVATE_KEY`, variable `LEDGER_WRITER_APP_ID`.
-- **The workflow.** Copy `templates/staff-record.yml` to `.github/workflows/staff-record.yml`, set `STAFF_SHA`, and call it from each producing workflow as the template's header shows.
+- **The job.** Paste `templates/record-job.yml` under `jobs:` of each producing workflow, set `RECORD_STAFF_SHA` and the producer, and seal in the producing job as the template's header shows.
 
 ## Logging review time
 
@@ -107,7 +107,7 @@ The Markdown output pastes into an issue as it is. The report is printed, never 
 These go into `diet-companion`. Only the human edits product workflows (S-GEN-025). Pin `STAFF_SHA` to the staff commit that contains these scripts.
 
 **Superseded in part by the record level (S-DEVOPS-060).** Run records now go to the ledger repo through the `record` job above, never through the product repo's `GITHUB_TOKEN`:
-- **Agent workflows** (`staff-analyst.yml` and the others): the job that writes the run record ends with `run_record.py seal`, and a `record` job calls `staff-record.yml`, as the template's header shows. No job in the product repo needs `issues: write` for the store.
+- **Agent workflows** (`staff-analyst.yml` and the others): the job that writes the run record ends with `run_record.py seal`, and the workflow's own `record` job (from `templates/record-job.yml`) opens and appends it. No job in the product repo needs `issues: write` for the store.
 - **The `/review` and report workflows below** still read and write the store with the workflow token. Before they are applied, they need the same split: the review job seals its `verdict_update` entry for a `record` job (producer `router`), and the run lookup and the report read the ledger with the reader app (S-DEVOPS-059), which isn't set up yet.
 
 ### 2. New `staff-review-log.yml`: record `/review` comments
