@@ -104,6 +104,36 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(arl.schema_error({"record_kind": "timing"}),
                          "record_kind is not one of agent_run, verdict_update, experience")
 
+    def test_role_shapes_the_agents_write(self):
+        # The role fields run_record.py writes for the architect, developer, test-gen and reviewer.
+        shapes = {
+            "architect maps": {"options_count": {"ADR-021": 3}, "recommended_option": {"ADR-021": "a"},
+                               "if_versions": ["IF-002@1.1.0"], "compat_class": None},
+            "versioned cited ids": {"cited_ids": ["IF-002@1.0.0#createOrder", "REQ-004/AC-001"]},
+            "reviewer findings": {"findings": [{"id": "F-1", "severity": "major", "classification": "issue"}],
+                                  "readiness_verdict": "not_ready"},
+        }
+        for name, role in shapes.items():
+            with self.subTest(name):
+                e = first("agent_run")
+                e["role"] = role
+                self.assertIsNone(arl.schema_error(e))
+
+    def test_role_still_rejects_free_text_and_nesting(self):
+        cases = {
+            "prose in a map": {"recommended_option": {"ADR-021": "the second one"}},
+            "prose map key": {"options_count": {"which ADR": 3}},
+            "map in a map": {"options_count": {"ADR-021": {"x": 1}}},
+            "prose in a record": {"findings": [{"id": "F-1", "note": "looks wrong to me"}]},
+            "list in a record": {"findings": [{"id": "F-1", "ids": ["a"]}]},
+            "camelCase record key": {"findings": [{"findingId": "F-1"}]},
+        }
+        for name, role in cases.items():
+            with self.subTest(name):
+                e = first("agent_run")
+                e["role"] = role
+                self.assertIsNotNone(arl.schema_error(e))
+
     def test_check_fails_closed_on_redaction(self):
         e = first("agent_run")
         e["role"]["req_ids"] = ["sk-ant-abcdefghij123456"]  # passes the token pattern, fails redaction
