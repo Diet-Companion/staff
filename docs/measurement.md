@@ -102,6 +102,25 @@ It prints sections for the day and for the 7 days ending on it:
 
 The Markdown output pastes into an issue as it is. The report is printed, never committed (S-GEN-012). `--tz` sets the day boundaries, and the default is UTC.
 
+## Experience report (S-GEN-075)
+
+[`harness/experience_report.py`](../harness/experience_report.py) builds the per-agent experience report from the ledger's `experience` records, the `refusal_codes` of its `agent_run` records, and its verdicts. Run it locally, from the same export:
+
+```sh
+python harness/append_run_log.py export --repo Diet-Companion/staff-ledger --writer '<app-slug>[bot]' --out log.jsonl
+python harness/experience_report.py --log log.jsonl --date 2026-12-06 --format markdown
+python harness/experience_report.py --log log.jsonl --date 2026-12-06 --counts-only   # the digest's counts
+```
+
+- **As of `--date`** (UTC, required). Entries logged after that day are ignored, so a date reproduces the report.
+- **What it prints:** class codes, counts, rates and item references only, never free text. It is printed, never committed (S-GEN-012). The sections are: counts per source; recurring classes; class rates per skill version; flag rates for `signoff` codes; recommendation overrides; harness refusals; reviewer findings by verdict; lesson follow-up.
+- **Code lists.** `signoff` marks and refusal codes come from `plugins/*/schemas/code-lists.json` (`--code-lists-root`).
+- **Starting values.** A recurring class needs 3 counting items across 2 PRs or tickets in the last 30 days. They are constants at the top of the script.
+- **Verdicts.** Reviewer findings, defect items and design requests count only once confirmed: the verdict on the run that posted them, or an item verdict keyed by the item's ID. Only `accepted` confirms. No `verdict_update` reaches the ledger yet, so these items show as "no verdict yet" until the router path is wired.
+- **Lessons.** The lesson follow-up section and the lesson counts stay empty until S-GEN-076's lessons exist.
+
+The weekly ops job and the digest's counts (S-GEN-063) read the ledger with the reader app (S-DEVOPS-059), which isn't set up yet, so they come later. Until then the human runs the report locally.
+
 ## Product-workflow changes (human-authored, not yet applied)
 
 These go into `diet-companion`. Only the human edits product workflows (S-GEN-025). Pin `STAFF_SHA` to the staff commit that contains these scripts.
@@ -240,3 +259,4 @@ jobs:
 - **`ops_event` and `check_outcome` records.** These come with the ops jobs and the BA checks (S-BA-054).
 - **`skipped_by_switch` records.** A gate denial posts nothing and writes no record.
 - **The cost job, the stage job and the daily digest** (S-GEN-058, S-GEN-050, S-GEN-063). They will read this same store.
+- **`refusal_codes` in run records** (S-GEN-029). `run_record.py` doesn't write the field and the run-log schema doesn't accept it yet, so the experience report's harness-refusal items stay empty until both add it. The report already reads it.

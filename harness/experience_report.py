@@ -1,0 +1,393 @@
+"""Experience report (S-GEN-075), per agent, as of a given day. No model. Human-authored (S-GEN-025).
+
+Reads outcome-store JSONL (append_run_log.py export of the ledger repo; S-GEN-010) and prints a
+report of class codes, counts, rates and item references only, never free text. The report is
+printed, never committed (S-GEN-012). Entries logged after --date are ignored, so a date
+reproduces the report: the store is append-only.
+
+Items (S-GEN-074):
+- `experience` records, one per key (source, item_ref, class_code), however many records carry it;
+- harness refusals, read from `agent_run.refusal_codes`: each code once per run, subject run = the
+  refused run. A code not in the agent's code-list refusal groups counts as `other`.
+Every item whose subject run has an `eval_set` is dropped and counted.
+
+Counting (S-GEN-075):
+- reviewer findings, defect items and design requests count once a verdict confirms them. The
+  verdict is the one on the run that posted the comment (reviewer: `source_run_id`; defect item and
+  design request: the emitting run): an item verdict keyed by the item's ID wins over the run
+  verdict. Only `accepted` confirms (S-BA-042). S-BA-006 per-finding dispositions don't reach the
+  ledger, so they are not applied (stated in the report);
+- failed checks, review rounds and harness refusals count when they happen; questions are harvested
+  only once final, so they count as they are.
+- a failed-check code marked `signoff` in its code list counts only toward the agent's flag rate.
+
+Sections: counts; recurring classes; class rates per skill version; flag rates; recommendation
+overrides; harness refusals; reviewer findings by verdict (false-positive classes); lesson
+follow-up. --counts-only prints only the per-agent counts the digest shows (S-GEN-063).
+
+CLI:
+  experience_report.py --log log.jsonl [--log ...] --date YYYY-MM-DD [--format text|markdown]
+                       [--code-lists-root plugins] [--counts-only]
+"""
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+from collections import Counter, defaultdict
+
+from append_run_log import dedupe, experience_key, read_jsonl
+from common import HarnessError, run_main
+from report import Doc, pct
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STAFF_ROOT = os.path.dirname(HERE)
+
+# Recurring class (S-GEN-075; starting values, docs/decisions.md, 2026-12-05).
+RECURRING_MIN_ITEMS = 3
+RECURRING_MIN_UNITS = 2
+RECURRING_DAYS = 30
+
+REFUSAL = "harness_refusal"
+GATED = ("reviewer_finding", "defect_item", "design_request")      # count only once confirmed
+SOURCES = ("reviewer_finding", "failed_check", "changes_requested", "defect_item", "design_request",
+           "question", REFUSAL)
+# verdict_update values (S-BA-042) and S-GEN-071 label values, as the report reads them.
+VERDICT_STATE = {"accepted": "confirmed", "confirmed": "confirmed", "edited": "edited",
+                 "rejected": "rejected", "duplicate": "duplicate", "unclear": "unclear"}
+STATES = ("confirmed", "edited", "rejected", "duplicate", "unclear", "no verdict yet")
+# A run that produced nothing can't be a subject run.
+NOT_SUBJECT = {"skipped_by_switch"}
+# Triggers whose ref is the run's PR or ticket; any other trigger (schedule, dispatch, push) has
+# none, and its UTC run day is the refusal recurrence unit (S-GEN-074).
+REF_TRIGGERS = {"label", "comment", "pull_request"}
+UNKNOWN_AGENT = "(subject run not in ledger)"
+UNKNOWN_VERSION = "(run not in ledger)"
+OTHER = "other"
+PR_REF = re.compile(r"^([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[0-9]{1,10})(?![0-9])")
+
+
+def end_of(day):
+    return f"{day.isoformat()}T23:59:59Z"
+
+
+def day_of(ts):
+    return datetime.date.fromisoformat(ts[:10])
+
+
+# --- code lists -------------------------------------------------------------------------------
+
+class CodeLists:
+    """The plugins' code lists (harness/schemas/code-list.schema.json), read for `signoff` marks
+    and refusal codes. A missing root gives empty lists: every refusal code is then `other`."""
+
+    def __init__(self, root):
+        self.lists = []
+        paths = sorted(glob.glob(os.path.join(root, "*", "schemas", "code-lists.json")))
+        core = os.path.join(HERE, "schemas", "code-lists.json")       # staff-core's, once it exists
+        for path in paths + ([core] if os.path.exists(core) else []):
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    self.lists.append(json.load(fh))
+            except (OSError, ValueError):
+                raise HarnessError("log_invalid", f"cannot read code list {path}") from None
+
+    def signoff(self, check, code):
+        for data in self.lists:
+            entry = (((data.get("checks") or {}).get(check) or {}).get("codes") or {}).get(code)
+            if entry and entry.get("signoff"):
+                return True
+        return False
+
+    def refusal_code(self, agent, code):
+        for data in self.lists:
+            for group in (data.get("refusals") or {}).values():
+                agents = group.get("agents") or []
+                if (agent in agents or "*" in agents) and code in (group.get("codes") or {}):
+                    return code
+        return OTHER
+
+
+# --- loading ----------------------------------------------------------------------------------
+
+def load(paths, day):
+    """Entries logged up to the end of `day` (UTC), and how many experience records repeated a key.
+    agent_run and verdict_update: the latest logged per record key (append_run_log.dedupe).
+    experience: the first logged per key, so a re-harvest doesn't move the item's date."""
+    cutoff = end_of(day)
+    raw = [e for p in paths for e in read_jsonl(p) if e["logged_at"] <= cutoff]
+    first, repeats = {}, 0
+    for e in sorted((e for e in raw if e["record_kind"] == "experience"), key=lambda e: e["logged_at"]):
+        key = experience_key(e)
+        if key in first:
+            repeats += 1
+        else:
+            first[key] = e
+    rest = dedupe([e for e in raw if e["record_kind"] != "experience"])
+    return rest + list(first.values()), repeats
+
+
+# --- items ------------------------------------------------------------------------------------
+
+class Report:
+    def __init__(self, entries, day, code_lists, repeats=0):
+        self.day, self.code_lists, self.repeats = day, code_lists, repeats
+        self.runs = {e["run_id"]: e for e in entries if e["record_kind"] == "agent_run"}
+        self.experience = [e for e in entries if e["record_kind"] == "experience"]
+        self.verdict_records = [e for e in entries if e["record_kind"] == "verdict_update"]
+        self.run_verdict, self.item_verdict = self._verdicts()
+        self.dropped_eval = Counter()        # source -> items dropped for an eval_set subject run
+        self.items = self._items()
+
+    # verdicts
+
+    def _verdicts(self):
+        """Latest run-level verdict per run, and latest verdict per (run, item ID)."""
+        run_v, item_v = {}, {}
+        for v in sorted(self.verdict_records, key=lambda v: (v["verdict_at"], v["logged_at"])):
+            if not v["run_id"]:
+                continue
+            if v["human_verdict"]:
+                run_v[v["run_id"]] = v["human_verdict"]
+            for item, verdict in (v.get("items") or {}).items():
+                item_v[(v["run_id"], item)] = verdict
+        return run_v, item_v
+
+    def verdict_state(self, run_id, item_id):
+        verdict = self.item_verdict.get((run_id, item_id)) or self.run_verdict.get(run_id)
+        return VERDICT_STATE.get(verdict, "no verdict yet") if verdict else "no verdict yet"
+
+    # runs
+
+    def is_eval(self, run_id):
+        run = self.runs.get(run_id)
+        return bool(run and run.get("eval_set"))
+
+    def version(self, run):
+        if run is None:
+            return UNKNOWN_VERSION
+        return run.get("skill_version") or (run.get("plugin_versions") or {}).get(run["plugin"]) or "unknown"
+
+    def subject_runs(self):
+        """Live subject runs per (agent, skill version), and per agent."""
+        per_version, per_agent = Counter(), Counter()
+        for run in self.runs.values():
+            if run.get("eval_set") or run["status"] in NOT_SUBJECT:
+                continue
+            per_version[(run["agent"], self.version(run))] += 1
+            per_agent[run["agent"]] += 1
+        return per_version, per_agent
+
+    # items
+
+    def _items(self):
+        items = []
+        for e in self.experience:
+            subject = e["drafting_run_id"]
+            if self.is_eval(subject):
+                self.dropped_eval[e["source"]] += 1
+                continue
+            run = self.runs.get(subject)
+            source, code = e["source"], tuple(e["class_code"])
+            if source == "reviewer_finding":
+                # The subject agent comes from the subject run; the checklist is the block's agent.
+                agent, checklist = (run["agent"] if run else UNKNOWN_AGENT), e["agent"]
+                state = self.verdict_state(e["source_run_id"], e["item_ref"][-1])
+            else:
+                agent, checklist = e["agent"], None
+                state = self.verdict_state(subject, e["item_ref"][-1]) if source in GATED else None
+            m = PR_REF.match(e["item_ref"][0])
+            items.append({
+                "source": source, "agent": agent, "checklist": checklist, "code": code,
+                "ref": tuple(e["item_ref"]), "unit": m.group(1) if m else e["item_ref"][0],
+                "date": day_of(e["logged_at"]), "run": run, "version": self.version(run), "state": state,
+                "counting": state == "confirmed" if source in GATED else True,
+                "signoff": source == "failed_check" and len(code) >= 2 and self.code_lists.signoff(code[0], code[1]),
+            })
+        for run in self.runs.values():
+            codes = run.get("refusal_codes") or []
+            if not codes:
+                continue
+            if run.get("eval_set"):
+                self.dropped_eval[REFUSAL] += len(set(codes))
+                continue
+            trigger = run["trigger"]
+            unit = trigger["ref"] if trigger["type"] in REF_TRIGGERS else run["created_at"][:10]
+            for code in sorted({self.code_lists.refusal_code(run["agent"], c) for c in codes}):
+                items.append({
+                    "source": REFUSAL, "agent": run["agent"], "checklist": None, "code": (code,),
+                    "ref": (run["run_id"],), "unit": unit, "date": day_of(run["created_at"]), "run": run,
+                    "version": self.version(run), "state": None, "counting": True, "signoff": False,
+                })
+        return items
+
+    @staticmethod
+    def class_key(item):
+        code = " / ".join(item["code"])
+        if item["checklist"]:
+            code = f"{item['checklist']}: {code}"      # severity is per checklist, never across
+        return item["agent"], item["source"], code
+
+    def classes(self):
+        """Counting items per class key: signoff codes are never a class."""
+        out = defaultdict(list)
+        for i in self.items:
+            if i["counting"] and not i["signoff"]:
+                out[self.class_key(i)].append(i)
+        return out
+
+    def recurring(self):
+        """Class key -> (items in window, distinct units) for each recurring class."""
+        start = self.day - datetime.timedelta(days=RECURRING_DAYS - 1)
+        out = {}
+        for key, items in self.classes().items():
+            recent = [i for i in items if start <= i["date"] <= self.day]
+            units = sorted({i["unit"] for i in recent})
+            if len(recent) >= RECURRING_MIN_ITEMS and len(units) >= RECURRING_MIN_UNITS:
+                out[key] = (len(recent), units)
+        return out
+
+    def agents(self):
+        names = {i["agent"] for i in self.items}
+        names |= {r["agent"] for r in self.runs.values() if not r.get("eval_set")}
+        return sorted(names)
+
+
+# --- output -----------------------------------------------------------------------------------
+
+def rate(num, den):
+    return "n/a" if not den else f"{num / den:.2f}"
+
+
+def table(doc, headers, rows):
+    if doc.md:
+        rows = [[str(c).replace("|", "\\|") for c in r] for r in rows]
+    doc.table(headers, rows)
+
+
+def lessons_counts(agent):
+    """Lessons due for review, flagged and unmeasured (S-GEN-076). There is no lessons source yet:
+    TODO read lessons (ID, class keys, report date, pin-bump date) once S-GEN-076's format exists."""
+    return 0, 0, 0
+
+
+def counts_only(rep, fmt):
+    doc = Doc(fmt)
+    doc.heading(f"Experience counts as of {rep.day.isoformat()}", 1)
+    recurring = Counter(k[0] for k in rep.recurring())
+    rows = [[a, recurring[a], *lessons_counts(a)] for a in rep.agents()]
+    table(doc, ["Agent", "Recurring classes", "Lessons due", "Flagged lessons", "Unmeasured lessons"], rows)
+    doc.para("No lessons source yet (S-GEN-076): lesson counts are 0.")
+    return doc.text()
+
+
+def full(rep, fmt):
+    doc = Doc(fmt)
+    day = rep.day
+    doc.heading(f"Experience report as of {day.isoformat()}", 1)
+    per_version, per_agent = rep.subject_runs()
+
+    doc.heading("Counts")
+    unknown_run = Counter(i["source"] for i in rep.items if i["run"] is None)
+    awaiting = Counter((i["agent"], i["source"]) for i in rep.items if i["state"] == "no verdict yet")
+    doc.bullets([
+        f"Records read: {len(rep.runs)} agent_run, {len(rep.verdict_records)} verdict_update, "
+        f"{len(rep.experience)} experience keys ({rep.repeats} repeated experience record(s) counted once).",
+        f"Items: {len(rep.items)}, counting {sum(i['counting'] for i in rep.items)}.",
+    ])
+    rows = []
+    for s in SOURCES:
+        n = sum(1 for i in rep.items if i["source"] == s)
+        if n or rep.dropped_eval[s]:
+            rows.append([s, n, sum(1 for i in rep.items if i["source"] == s and i["counting"]),
+                         sum(1 for i in rep.items if i["source"] == s and i["signoff"]),
+                         unknown_run[s], rep.dropped_eval[s]])
+    table(doc, ["Source", "Items", "Counting", "Sign-off", "Subject run not in ledger", "Dropped: eval_set"], rows)
+    doc.para(("Verdicts: " if rep.verdict_records else "No verdicts yet: no verdict_update record as of this "
+              "date. ") + "Reviewer findings, defect items and design requests count only once confirmed; "
+             f"{sum(awaiting.values())} item(s) have no verdict yet.")
+    if awaiting:
+        table(doc, ["Agent", "Source", "No verdict yet"], [[a, s, n] for (a, s), n in sorted(awaiting.items())])
+    doc.para("Per-finding dispositions (S-BA-006 `review_dispositions`) don't reach the ledger: not applied; "
+             "a verdict on the posting run applies to every item in its comment.")
+
+    doc.heading(f"Recurring classes (>= {RECURRING_MIN_ITEMS} counting items, >= {RECURRING_MIN_UNITS} "
+                f"PRs/tickets, last {RECURRING_DAYS} days)")
+    rec = rep.recurring()
+    table(doc, ["Agent", "Source", "Class code", "Items", "PRs/tickets (or run days)"],
+          [[*k, n, ", ".join(units)] for k, (n, units) in sorted(rec.items())])
+
+    doc.heading("Class rates per skill version")
+    rows = []
+    for key, items in sorted(rep.classes().items()):
+        by_version = Counter(i["version"] for i in items)
+        for version, n in sorted(by_version.items()):
+            runs = per_version.get((key[0], version), 0) if version != UNKNOWN_VERSION else 0
+            rows.append([*key, version, n, runs if version != UNKNOWN_VERSION else "n/a", rate(n, runs)])
+    table(doc, ["Agent", "Source", "Class code", "Skill version", "Items", "Subject runs", "Rate"], rows)
+    n_unknown = sum(1 for items in rep.classes().values() for i in items if i["run"] is None)
+    doc.para(f"{n_unknown} counting item(s) have a subject run that isn't in the ledger (pre-recording runs); "
+             "they have no skill version and no rate. Rates divide by known live runs only.")
+
+    doc.heading("Flag rates (sign-off codes)")
+    flagged = [i for i in rep.items if i["signoff"]]
+    rows = []
+    for a in sorted({i["agent"] for i in flagged}):
+        known = sum(1 for i in flagged if i["agent"] == a and i["run"] is not None)
+        unknown = sum(1 for i in flagged if i["agent"] == a and i["run"] is None)
+        rows.append([a, known, unknown, per_agent.get(a, 0), rate(known, per_agent.get(a, 0))])
+    table(doc, ["Agent", "Flagged items", "Subject run not in ledger", "Subject runs", "Flags per run"], rows)
+
+    doc.heading("Recommendation overrides")
+    q = defaultdict(Counter)
+    for i in rep.items:
+        if i["source"] == "question":
+            q[(i["agent"], i["code"][0])][i["code"][1] if len(i["code"]) > 1 else OTHER] += 1
+    rows = [[a, kind, sum(c.values()), c["recommended"], c["alternative"], c["free"],
+             pct(sum(c.values()) - c["recommended"], sum(c.values()))] for (a, kind), c in sorted(q.items())]
+    table(doc, ["Agent", "Question kind", "Final", "Recommended", "Alternative", "Free", "Override share"], rows)
+
+    doc.heading("Harness refusals")
+    ref = Counter((i["agent"], i["code"][0]) for i in rep.items if i["source"] == REFUSAL)
+    table(doc, ["Agent", "Refusal code", "Runs"], [[a, c, n] for (a, c), n in sorted(ref.items())])
+    doc.para(f"Dropped for an eval_set run: {rep.dropped_eval[REFUSAL]}. Entries not appended by the ledger "
+             "writer are dropped by the export (--writer) before the report reads them.")
+
+    doc.heading("Reviewer findings by verdict (false-positive classes)")
+    fp = defaultdict(Counter)
+    for i in rep.items:
+        if i["source"] == "reviewer_finding":
+            fp[(i["checklist"], " / ".join(i["code"]))][i["state"]] += 1
+    table(doc, ["Reviewer", "Class code", *STATES], [[r, c, *(cnt[s] for s in STATES)] for (r, c), cnt in sorted(fp.items())])
+    doc.para("Rejected findings are the reviewer's false-positive classes. Severity is per checklist.")
+
+    doc.heading("Lesson follow-up")
+    doc.para("(none) No lessons source yet (S-GEN-076).")
+    return doc.text()
+
+
+def build(entries, day, code_lists, fmt="text", only_counts=False, repeats=0):
+    rep = Report(entries, day, code_lists, repeats)
+    return counts_only(rep, fmt) if only_counts else full(rep, fmt)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--log", action="append", required=True, help="outcome-store JSONL, repeatable")
+    ap.add_argument("--date", required=True, help="as-of day, YYYY-MM-DD (UTC); later entries are ignored")
+    ap.add_argument("--format", choices=["text", "markdown"], default="text")
+    ap.add_argument("--code-lists-root", default=os.path.join(STAFF_ROOT, "plugins"),
+                    help="the plugins/ directory holding <plugin>/schemas/code-lists.json")
+    ap.add_argument("--counts-only", action="store_true", help="only the per-agent counts for the digest")
+    args = ap.parse_args()
+    try:
+        day = datetime.date.fromisoformat(args.date)
+    except ValueError:
+        raise HarnessError("log_invalid", "--date must be YYYY-MM-DD") from None
+    entries, repeats = load(args.log, day)
+    print(build(entries, day, CodeLists(args.code_lists_root), args.format, args.counts_only, repeats), end="")
+
+
+if __name__ == "__main__":
+    run_main(main)
