@@ -33,6 +33,18 @@
           "enum": ["open", "completed", "timeout", "cap_hit", "crashed", "skipped_by_switch", "redaction_dropped"]
         },
         "outcome": { "$ref": "#/$defs/code" },
+        "refusal_codes": {
+          "description": "S-GEN-029: the reason codes with which the harness refused the run's output (the run is then crashed) or items in it with a role fallback (the run keeps its status). Written only from the harness's validation result, never from model output. Optional: records from older harness pins don't carry it.",
+          "type": "array", "uniqueItems": true, "maxItems": 50, "items": { "$ref": "#/$defs/refusal_code" }
+        },
+        "skill_version": {
+          "description": "S-GEN-029. Optional; null or absent when the harness has no per-skill version (the report then falls back to the agent's plugin version).",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/version" }]
+        },
+        "eval_set": {
+          "description": "S-GEN-029. Optional; absent on live runs. A record with an eval_set never belongs in the ledger (S-GEN-010): the record job routes it away.",
+          "oneOf": [{ "type": "null" }, { "enum": ["visible", "hidden", "promotion"] }]
+        },
         "validation": {
           "type": "object",
           "additionalProperties": false,
@@ -177,6 +189,10 @@
       "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})?$"
     },
     "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
+    "refusal_code": {
+      "description": "A harness refusal reason code: lower snake case with at most one dotted group prefix, as in the code lists (code-list.schema.json, e.g. ba.turn_schema).",
+      "type": "string", "maxLength": 80, "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$"
+    },
     "version": { "type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$" },
     "sha": { "type": "string", "pattern": "^([0-9a-f]{40}|unknown)$" },
     "issue_ref": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[0-9]{1,10}$" },
