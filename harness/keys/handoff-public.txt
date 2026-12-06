@@ -1,0 +1,7 @@
+# Hand-off public key (S-DEVOPS-060, Assumptions item 25). HUMAN-AUTHORED (S-GEN-025).
+# Producers seal records to this key with harness/handoff.py; only the `record` level holds the
+# private key. Replace the PLACEHOLDER line with the one line `handoff.py keygen` prints (base64,
+# 32 bytes). While it is the placeholder, every seal fails closed with handoff_key_missing.
+# A rotation ships a new public key here; keep each retired private key until every object
+# encrypted to it is deleted (S-DEVOPS-059).
+PLACEHOLDER

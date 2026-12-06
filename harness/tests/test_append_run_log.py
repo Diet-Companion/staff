@@ -1,4 +1,6 @@
+import contextlib
 import copy
+import io
 import json
 import os
 import re
@@ -11,7 +13,7 @@ import append_run_log as arl
 from common import HarnessError
 
 LOG = fixture("run-log.jsonl")
-BOT = arl.WRITER
+BOT = "example-ledger-writer[bot]"  # the writer app's login is a parameter, never a constant
 
 
 def fixture_entries():
@@ -28,6 +30,7 @@ class FakeGh:
 
     def __init__(self, label_applies=True):
         self.issues, self.comments, self.label_applies, self.calls = [], {}, label_applies, []
+        self.clock = 0
 
     def __call__(self, args):
         self.calls.append(args)
@@ -36,7 +39,8 @@ class FakeGh:
             if path.endswith("comments?per_page=100"):
                 n = int(re.search(r"issues/(\d+)/comments", path).group(1))
                 return "".join(json.dumps(c) + "\n" for c in self.comments.get(n, []))
-            return "".join(json.dumps(i) + "\n" for i in self.issues)
+            return "".join(json.dumps(dict(i, comments=i.get("comments", len(self.comments.get(i["number"], [])))))
+                           + "\n" for i in self.issues)
         fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("repos/"))
         if path.endswith("/issues"):
             number = 100 + len(self.issues)
@@ -48,9 +52,10 @@ class FakeGh:
         with open(fields["body"][1:]) as fh:
             body = fh.read()
         cid = 5000 + sum(len(v) for v in self.comments.values())
+        self.clock += 1
+        stamp = f"2026-11-20T10:{self.clock // 60:02d}:{self.clock % 60:02d}Z"
         self.comments.setdefault(n, []).append({"id": cid, "user": {"login": BOT, "type": "Bot"}, "body": body,
-                                                "created_at": "2026-11-20T10:00:00Z",
-                                                "updated_at": "2026-11-20T10:00:00Z"})
+                                                "created_at": stamp, "updated_at": stamp})
         return f"https://github.com/example/shop/issues/{n}#issuecomment-{cid}\n"
 
 
@@ -96,7 +101,8 @@ class SchemaTest(unittest.TestCase):
                 e = first(kind)
                 mutate(e)
                 self.assertIsNotNone(arl.schema_error(e))
-        self.assertEqual(arl.schema_error({"record_kind": "timing"}), "record_kind is not agent_run or verdict_update")
+        self.assertEqual(arl.schema_error({"record_kind": "timing"}),
+                         "record_kind is not one of agent_run, verdict_update, experience")
 
     def test_check_fails_closed_on_redaction(self):
         e = first("agent_run")
@@ -129,7 +135,7 @@ class CommentStoreTest(unittest.TestCase):
             {"user": {"login": BOT}, "body": arl.render_body(invalid)},
             {"user": {"login": BOT}, "body": arl.render_body(other), "created_at": "t", "updated_at": "u"},
         ]
-        entries, counts = arl.entries_from_comments(comments)
+        entries, counts = arl.entries_from_comments(comments, BOT)
         self.assertEqual(entries, [good, other])
         self.assertEqual(counts, {"kept": 2, "other_author": 2, "not_entry": 1, "invalid": 1, "edited": 1})
 
@@ -144,32 +150,145 @@ class CommentStoreTest(unittest.TestCase):
         gh = FakeGh()
         d = tempfile.mkdtemp()
         e1, e2 = first("agent_run"), first("verdict_update")
-        url1 = arl.append_issue("example/shop", e1, run=gh, workdir=d)
-        url2 = arl.append_issue("example/shop", e2, run=gh, workdir=d)
+        url1 = arl.append_issue("example/shop", e1, BOT, run=gh, workdir=d)
+        url2 = arl.append_issue("example/shop", e2, BOT, run=gh, workdir=d)
         self.assertEqual([i["title"] for i in gh.issues], ["Staff outcome store 2026-11"])
         self.assertTrue(url1.endswith("issues/100#issuecomment-5000"))
         self.assertTrue(url2.endswith("issues/100#issuecomment-5001"))
         self.assertEqual(os.listdir(d), [])  # temp body files removed
         dec = dict(e1, logged_at="2026-12-01T00:00:00Z", run_id="300-1")
-        arl.append_issue("example/shop", dec, run=gh, workdir=d)
+        arl.append_issue("example/shop", dec, BOT, run=gh, workdir=d)
         self.assertEqual(len(gh.issues), 2)
-        entries, counts = arl.entries_from_comments(arl.fetch_comments("example/shop", run=gh))
+        entries, counts = arl.entries_from_comments(arl.fetch_comments("example/shop", BOT, run=gh), BOT)
         self.assertEqual([e["run_id"] for e in entries], [e1["run_id"], e2["run_id"], "300-1"])
-        entries, _ = arl.entries_from_comments(arl.fetch_comments("example/shop", run=gh, since="2026-12"))
+        entries, _ = arl.entries_from_comments(arl.fetch_comments("example/shop", BOT, run=gh, since="2026-12"), BOT)
         self.assertEqual([e["run_id"] for e in entries], ["300-1"])
 
     def test_issues_from_other_authors_are_not_the_store(self):
         gh = FakeGh()
         gh.issues.append({"number": 7, "title": "Staff outcome store 2026-11", "user": {"login": "someone"}})
-        arl.append_issue("example/shop", first("agent_run"), run=gh, workdir=tempfile.mkdtemp())
+        arl.append_issue("example/shop", first("agent_run"), BOT, run=gh, workdir=tempfile.mkdtemp())
         self.assertEqual([i["number"] for i in gh.issues], [7, 101])
         self.assertNotIn(7, gh.comments)
 
     def test_missing_label_fails_closed(self):
         with self.assertRaises(HarnessError) as ctx:
-            arl.append_issue("example/shop", first("agent_run"), run=FakeGh(label_applies=False),
+            arl.append_issue("example/shop", first("agent_run"), BOT, run=FakeGh(label_applies=False),
                              workdir=tempfile.mkdtemp())
         self.assertEqual(ctx.exception.reason, "log_store_failed")
+
+
+class LedgerTest(unittest.TestCase):
+    def test_month_rolls_over_to_a_new_issue_near_the_cap(self):
+        gh = FakeGh()
+        gh.issues.append({"number": 50, "title": "Staff outcome store 2026-11", "user": {"login": BOT},
+                          "labels": [{"name": arl.LOG_LABEL}], "comments": arl.ROLLOVER_AT - 1})
+        ledger = arl.Ledger("example/ledger", BOT, run=gh, workdir=tempfile.mkdtemp())
+        e = first("agent_run")
+        ledger.append(e)                                   # the last slot in issue 50
+        ledger.append(dict(e, run_id="101-1"))             # opens the month's second issue
+        ledger.append(dict(e, run_id="102-1"))
+        self.assertEqual([(i["number"], i["title"]) for i in gh.issues],
+                         [(50, "Staff outcome store 2026-11"), (101, "Staff outcome store 2026-11")])
+        self.assertEqual((len(gh.comments[50]), len(gh.comments[101])), (1, 2))
+        lists = [c for c in gh.calls if "-X" not in c and "comments?per_page=100" not in c[-1]]
+        self.assertEqual(len(lists), 1)                    # the issue list is read once per job
+        self.assertLess(arl.ROLLOVER_AT, arl.COMMENT_CAP)
+        # Readers treat both issues as one log, ordered by creation time, then record key.
+        entries, _ = arl.entries_from_comments(arl.Ledger("example/ledger", BOT, run=gh).comments(month="2026-11"), BOT)
+        self.assertEqual([x["run_id"] for x in entries], [e["run_id"], "101-1", "102-1"])
+
+    def test_same_second_entries_order_by_record_key(self):
+        a, b = first("agent_run"), dict(first("agent_run"), run_id="000-1")
+        comments = [{"user": {"login": BOT}, "body": arl.render_body(x), "created_at": "2026-11-20T10:00:00Z"}
+                    for x in (a, b)]
+        entries, _ = arl.entries_from_comments(comments, BOT)
+        self.assertEqual([x["run_id"] for x in entries], ["000-1", a["run_id"]])
+
+    def test_writer_filter_on_issues_and_comments(self):
+        gh = FakeGh()
+        arl.append_issue("example/ledger", first("agent_run"), BOT, run=gh, workdir=tempfile.mkdtemp())
+        # Another writer login sees no store issue and opens its own; the first writer never reads it.
+        other = "github-actions[bot]"
+        self.assertEqual(arl.log_issues("example/ledger", other, gh), [])
+        self.assertEqual(len(arl.entries_from_comments(arl.fetch_comments("example/ledger", BOT, run=gh), other)[0]), 0)
+        for bad in (None, "", "not a login!"):
+            with self.subTest(writer=bad), self.assertRaises(HarnessError) as ctx:
+                arl.Ledger("example/ledger", bad, run=gh)
+            self.assertEqual(ctx.exception.reason, "log_store_failed")
+
+
+class PacingTest(unittest.TestCase):
+    class Clock:
+        def __init__(self):
+            self.t, self.sleeps = 0.0, []
+
+        def sleep(self, s):
+            self.sleeps.append(round(s, 3))
+            self.t += s
+
+        def __call__(self):
+            return self.t
+
+    def setUp(self):
+        quiet = contextlib.redirect_stdout(io.StringIO())  # the ::warning:: lines on each retry
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
+    def paced(self, run, clock):
+        return arl.Paced(run=run, sleep=clock.sleep, clock=clock, interval=1.0, backoff=(60, 120))
+
+    def test_writes_are_spaced_and_reads_are_not(self):
+        clock, calls = self.Clock(), []
+        paced = self.paced(lambda args: calls.append(args) or "ok", clock)
+        paced(["-X", "POST", "repos/a/b/issues/1/comments"])
+        paced(["-X", "POST", "repos/a/b/issues/1/comments"])
+        paced(["repos/a/b/issues"])
+        clock.t += 5
+        paced(["-X", "POST", "repos/a/b/issues/1/comments"])
+        self.assertEqual(clock.sleeps, [1.0])
+        self.assertEqual(len(calls), 4)
+
+    def test_backs_off_on_rate_limits_then_succeeds(self):
+        clock, results = self.Clock(), [arl.RateLimited(), arl.RateLimited(), "url"]
+
+        def run(args):
+            r = results.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        paced = self.paced(run, clock)
+        self.assertEqual(paced(["-X", "POST", "repos/a/b/issues/1/comments"]), "url")
+        self.assertEqual([s for s in clock.sleeps if s >= 60], [60, 120])
+        self.assertEqual(paced.retries, 2)
+
+    def test_fails_closed_when_retries_run_out(self):
+        clock, calls = self.Clock(), []
+
+        def run(args):
+            calls.append(args)
+            raise arl.RateLimited()
+        with self.assertRaises(HarnessError) as ctx:
+            self.paced(run, clock)(["-X", "POST", "repos/a/b/issues"])
+        self.assertEqual(ctx.exception.reason, "log_store_failed")
+        self.assertEqual(len(calls), 3)
+
+    def test_other_failures_are_not_retried(self):
+        clock, calls = self.Clock(), []
+
+        def run(args):
+            calls.append(args)
+            raise HarnessError("log_store_failed", "gh api failed")
+        with self.assertRaises(HarnessError):
+            self.paced(run, clock)(["-X", "POST", "repos/a/b/issues"])
+        self.assertEqual((len(calls), clock.sleeps), (1, []))
+
+    def test_rate_limit_detection(self):
+        self.assertTrue(arl._rate_limited("gh: You have exceeded a secondary rate limit. (HTTP 403)"))
+        self.assertTrue(arl._rate_limited("gh: API rate limit exceeded for installation (HTTP 403)"))
+        self.assertTrue(arl._rate_limited("gh: Too Many Requests (HTTP 429)"))
+        self.assertFalse(arl._rate_limited("gh: Resource not accessible by integration (HTTP 403)"))
+        self.assertFalse(arl._rate_limited("gh: Not Found (HTTP 404)"))
 
 
 class CliTest(unittest.TestCase):
@@ -197,6 +316,9 @@ class CliTest(unittest.TestCase):
         with open(cpath, "w") as fh:
             json.dump(comments, fh)
         proc = run_cli("append_run_log.py", "export", "--comments-file", cpath, "--out", out)
+        self.assertEqual(proc.returncode, 2)  # no writer named: fails closed
+        self.assertIn("--writer", proc.stderr)
+        proc = run_cli("append_run_log.py", "export", "--comments-file", cpath, "--writer", BOT, "--out", out)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("kept 2", proc.stdout)
         self.assertEqual(sorted(e["record_kind"] for e in arl.read_jsonl(out)), ["agent_run", "verdict_update"])

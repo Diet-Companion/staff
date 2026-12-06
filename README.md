@@ -56,8 +56,11 @@ staff/
     dev_diff_check.py                  # Developer code diff check: flags, blocks, operator sign-offs (S-DEV-018, -028), no model
     dev_contract_check.py              # Developer PR contract check: block, ticket, size, declared and cited ACs (S-DEV-010), no model
     ready_gate.py                      # ready-gate (S-BA-017) and lifecycle (S-BA-009) check, no model
-    run_record.py                      # run record (S-GEN-029)
-    append_run_log.py                  # outcome store: append and export entries (S-GEN-029, S-GEN-031)
+    run_record.py                      # run record (S-GEN-029); `seal` hands it to the record job
+    handoff.py                         # encrypted record hand-off: seal, open, keygen (S-DEVOPS-060)
+    keys/handoff-public.txt            # hand-off public key (placeholder until the human runs keygen)
+    record.py                          # record level: open a hand-off, check, route, append (S-DEVOPS-060)
+    append_run_log.py                  # outcome store in the ledger repo: append and export entries (S-DEVOPS-059)
     log_review.py                      # /review comments -> verdict and review-minutes entries (S-GEN-032, S-GEN-071)
     report.py                          # daily and weekly summary: runs, cost, review minutes, verdicts
     schemas/run-log-entry.schema.json  # outcome-store entry schema
@@ -68,6 +71,7 @@ staff/
     guardrails.md                      # G1-G12 and how each is enforced
     product-contract.md                # what a product repo must contain
     operators.yml                      # the human's accounts, for actor checks
+  templates/staff-record.yml           # record-level workflow each producing repo copies (S-DEVOPS-060)
   docs/interview-kickoff.md            # operator how-to: run a kickoff interview, commit INT-n
   docs/measurement.md                  # what is recorded, the outcome store, /review, the report, workflow snippets
   docs/strategy/                       # copy of the approved strategy and decisions log

@@ -22,17 +22,29 @@ So output precision is accepted / (accepted + edited + rejected). S-GEN-071's la
 
 ## Where it lives
 
-**The outcome store is one issue per month in the product repo**, titled `Staff outcome store YYYY-MM` and labelled `staff:log`, with one comment per entry. Each comment carries a marker and the entry as one line of JSON, so the store reads as JSONL. `append_run_log.py append` creates the month's issue when it is missing. `append_run_log.py export` reads every store issue back into a JSONL file.
+**The outcome store's live records sit in the ledger repo** (S-DEVOPS-059, S-GEN-010): a private repo in the org, `Diet-Companion/staff-ledger`, used only for its issues, with Actions disabled. One issue per month, titled `Staff outcome store YYYY-MM` and labelled `staff:log`, with one comment per entry. Each comment carries a marker and the entry as one line of JSON, so the store reads as JSONL. `append_run_log.py` creates the month's issue when it is missing, and `append_run_log.py export` reads the store back into a JSONL file.
 
-Why here, and not a JSONL file on a `staff-log` branch:
-- **S-GEN-012 keeps run records out of Git.** Concurrent appends conflict, and a missed redaction would stay in history for good. Issue comments are not Git. They never conflict, and each one can be deleted per `run_id` (S-DATA-008).
-- **No `contents: write`.** A branch store needs a workflow token that can push to the product repo. The comment store needs only `issues: write` on the workflow's own `GITHUB_TOKEN`.
-- **It survives artifact expiry.** The 90-day workflow artifacts stay as they are, as the per-run copy. S-DATA-007 keeps run records for the life of the project, and asks for them to be moved out of CI artifacts before those expire. This is that move, until a small database replaces it (S-GEN-010).
-- **Same host, same region.** The data stays on the code host that already holds the artifacts and the tickets (S-DATA-003).
-- **Recorder only (S-GEN-010).** Only comments by `github-actions[bot]` on issues opened by `github-actions[bot]` are read back. Anything anyone else posts there is ignored and counted. An edited entry is kept but flagged, because only the human can edit those comments.
-- **Size.** At about 30 entries a day, a monthly issue holds about 900 comments. Rotating each month keeps every issue and every export small.
+- **Writer only (S-DEVOPS-059).** Only the ledger writer app writes there, from the `record` job (below). Its bot login is never hard-coded: every repo target names it with `--writer` (or `STAFF_LEDGER_WRITER`), and only issues and comments by that login are read back. Anything anyone else posts is ignored and counted. An edited entry is kept but flagged.
+- **Several issues per month.** When the month's issue holds 2,400 comments (`ROLLOVER_AT`: a starting value 100 below the 2,500 `COMMENT_CAP` assumed for the code host), the next append opens another issue with the same title and label. Readers treat every same-title issue as one log, ordered by comment creation time, then by record key (S-DEVOPS-060).
+- **Pacing.** Writes are at least 1 s apart. A rate-limit response (403 with a rate-limit message, or 429) is retried after 60, 120, 240 and 480 s *(starting values)*, then the append fails closed. Only rate-limit responses are retried: nothing was created, so a retry can't post an entry twice.
+- **Not Git, not artifacts (S-GEN-012).** Issue comments never conflict, and each one can be deleted per `run_id` (S-DATA-008). The 90-day workflow artifacts stay as the per-run copy.
+- **Eval-derived records** (an eval producer, `staff-evals-private`, an `eval_set` or `seeded_bug_set`, a verdict on an item in `staff-evals-private`, or an unknown producer) belong under `eval-records/` in object storage, never in the ledger. That storage doesn't exist yet, so the `record` job drops them and counts them as `route_unavailable`.
 
-**Deleting a run (S-DATA-008):** find its comment in the month's issue and delete it (`gh api -X DELETE repos/<owner>/<repo>/issues/comments/<id>`), along with any `verdict_update` comment that names the same `run_id`.
+**Deleting a run (S-DATA-008):** with your own account, find its comment in the month's ledger issues and delete it (`gh api -X DELETE repos/Diet-Companion/staff-ledger/issues/comments/<id>`), along with any `verdict_update` comment that names the same `run_id`.
+
+## Record level (S-DEVOPS-060)
+
+Records reach the ledger only through the `record` job: [`templates/staff-record.yml`](../templates/staff-record.yml), a reusable workflow that the human copies into each producing repo as `.github/workflows/staff-record.yml`.
+
+1. **The producer seals.** A producing job never passes records in plain text: a job output reaches the next job only through `env:`, `with:` or a script, and the step log prints those expanded. `run_record.py seal --record run-record.json` (or `handoff.py seal --in records.json` for a JSON array) encrypts to the hand-off public key in [`harness/keys/handoff-public.txt`](../harness/keys/handoff-public.txt) and writes the job outputs `ciphertext` (base64, safe to print) and `count`.
+2. **The `record` job opens and stores.** It calls [`record.py`](../harness/record.py) with the ciphertext, count and private key in `env:`, never argv. For each record: kind and schema check, actor check (a `verdict_update`'s `verdict_by` must be in `governance/operators.yml`), redaction check, routing, the experience-key skip (a key already in this month's ledger issues, or earlier in the same hand-off), then the append. It prints and writes to the step summary only counts: received, appended, skipped and dropped per reason. A hand-off that doesn't decrypt or doesn't match its count stores nothing. Any drop, `route_unavailable` included, fails the job, so it shows in the run history.
+3. **Record kinds.** The schema defines `agent_run`, `verdict_update` and `experience` (S-GEN-074). `timing`, `check_outcome`, `ops_event` and `eval_aggregate` are dropped as `kind_unsupported` until their shapes are added.
+
+**What the human sets up:**
+- **Hand-off key pair.** Run `python harness/handoff.py keygen --private-key-out <path outside any repo>` locally, never in CI. It writes the private key (mode 600) and prints the public key. Commit the public key in place of the `PLACEHOLDER` line of `harness/keys/handoff-public.txt`; until then every seal fails closed. Keep your own copy of the private key to decrypt `private-findings/` objects later (S-DEVOPS-059).
+- **Ledger writer app.** A GitHub App installed on `staff-ledger` only, with Issues: read and write and no other permission. The `record` job uses the app's own bot login (`<app-slug>[bot]`) as the trusted writer. Readers (`export`, the ops jobs) pass that same login with `--writer`.
+- **Environment `record`** in each producing repo, with deployment branches restricted to the default branch (Assumptions item 30): secrets `LEDGER_WRITER_APP_PRIVATE_KEY` and `HANDOFF_PRIVATE_KEY`, variable `LEDGER_WRITER_APP_ID`.
+- **The workflow.** Copy `templates/staff-record.yml` to `.github/workflows/staff-record.yml`, set `STAFF_SHA`, and call it from each producing workflow as the template's header shows.
 
 ## Logging review time
 
@@ -75,8 +87,8 @@ Pass `reviews.jsonl` to the report as a second `--log`. It stays a local file: e
 ## Running the report
 
 ```sh
-gh auth status                                   # your token needs issue read access to the product repo
-python harness/append_run_log.py export --repo Diet-Companion/diet-companion --out log.jsonl
+gh auth status                                   # your token needs issue read access to the ledger repo
+python harness/append_run_log.py export --repo Diet-Companion/staff-ledger --writer '<app-slug>[bot]' --out log.jsonl
 python harness/report.py --log log.jsonl --format markdown --tz Europe/Berlin   # or --format text
 python harness/report.py --log log.jsonl --date 2026-11-20                      # a past day
 ```
@@ -94,74 +106,9 @@ The Markdown output pastes into an issue as it is. The report is printed, never 
 
 These go into `diet-companion`. Only the human edits product workflows (S-GEN-025). Pin `STAFF_SHA` to the staff commit that contains these scripts.
 
-**Permissions needed:** `issues: write` on the workflow's `GITHUB_TOKEN`, in two jobs: `record` and `record-review`. That covers reading the store, opening the monthly issue, appending comments and reacting to `/review`. **No `contents: write` anywhere.** The Analyst App token is unchanged and never touches the store. The report workflow needs only `issues: read`.
-
-**One-time setup:** create the label, so the monthly issues can carry it:
-
-```sh
-gh label create staff:log --repo Diet-Companion/diet-companion --color 5319e7 \
-  --description "Staff outcome store: written by the recorder only"
-```
-
-### 1. `staff-analyst.yml`: add a `record` job after `write`
-
-```yaml
-  # Recorder (S-GEN-026, S-GEN-031). Appends the run record to the outcome store, an issue per month
-  # in this repo (docs/measurement.md in staff). Holds only the workflow token, with issues: write.
-  # Never the Analyst App token. Runs even when read or write failed (G5).
-  record:
-    needs: [gate, read, write]
-    if: always() && needs.gate.outputs.allowed == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      issues: write
-    steps:
-      - name: Fetch the staff harness at the pinned commit
-        run: |
-          set -euo pipefail
-          git init -q staff
-          git -C staff fetch -q --depth 1 "https://github.com/${STAFF_REPO}.git" "$STAFF_SHA"
-          git -C staff checkout -q FETCH_HEAD
-          [ "$(git -C staff rev-parse HEAD)" = "$STAFF_SHA" ]
-          echo "WORK=$RUNNER_TEMP/analyst" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install pinned harness dependencies (S-SEC-009)
-        run: python -m pip install --no-deps --only-binary ':all:' -r staff/harness/requirements.txt
-
-      - name: Download the run record
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: analyst-run-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/analyst
-
-      - name: Append the run record to the outcome store (S-GEN-029)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          TRIGGER_TYPE: ${{ github.event_name == 'issue_comment' && 'comment' || 'label' }}
-          TRIGGER_REF: ${{ github.repository }}#${{ github.event.issue.number }}
-          ATTEMPT: ${{ github.run_attempt }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$WORK"
-          if [ ! -s "$WORK/run-record.json" ]; then
-            # The record was lost with the artifact: log the run anyway, as crashed / artifact_missing.
-            python staff/harness/run_record.py write --out "$WORK/run-record.json" \
-              --run-id "$RUN_ID" --attempt "$ATTEMPT" \
-              --identity diet-companion-analyst --plugin staff-product --agent analyst --stage 1 \
-              --model "$MODEL" --staff-sha "$STAFF_SHA" --product-sha unknown \
-              --trigger-type "$TRIGGER_TYPE" --trigger-ref "$TRIGGER_REF" \
-              --plugins-root staff/plugins --reason artifact_missing
-          fi
-          python staff/harness/append_run_log.py append --record "$WORK/run-record.json" --repo "$REPO"
-```
-
-Nothing else in `staff-analyst.yml` changes. The artifacts keep their 90-day retention as the per-run copy.
+**Superseded in part by the record level (S-DEVOPS-060).** Run records now go to the ledger repo through the `record` job above, never through the product repo's `GITHUB_TOKEN`:
+- **Agent workflows** (`staff-analyst.yml` and the others): the job that writes the run record ends with `run_record.py seal`, and a `record` job calls `staff-record.yml`, as the template's header shows. No job in the product repo needs `issues: write` for the store.
+- **The `/review` and report workflows below** still read and write the store with the workflow token. Before they are applied, they need the same split: the review job seals its `verdict_update` entry for a `record` job (producer `router`), and the run lookup and the report read the ledger with the reader app (S-DEVOPS-059), which isn't set up yet.
 
 ### 2. New `staff-review-log.yml`: record `/review` comments
 

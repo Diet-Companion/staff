@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import pathlib
@@ -5,6 +6,9 @@ import tempfile
 import unittest
 
 from helpers import STAFF, fixture, run_cli
+
+import handoff
+from nacl.public import PrivateKey
 
 BASE = ["--run-id", "100-1", "--attempt", "1", "--identity", "example-analyst", "--plugin", "staff-product",
         "--agent", "analyst", "--model", "claude-sonnet-5-5", "--staff-sha", "a" * 40, "--product-sha", "b" * 40,
@@ -56,6 +60,31 @@ class RunRecordTest(unittest.TestCase):
         with open(out) as fh:
             rec = json.load(fh)
         self.assertEqual((rec["comment_urls"], rec["output_refs"]), ([url], [url]))
+
+
+    def test_seal_writes_the_hand_off_outputs(self):
+        out, rec = self.write("--reason", "cost_cap")
+        key = PrivateKey.generate()
+        d = tempfile.mkdtemp()
+        pub, gh_out = os.path.join(d, "pub.txt"), os.path.join(d, "github-output")
+        with open(pub, "w") as fh:
+            fh.write(base64.b64encode(bytes(key.public_key)).decode() + "\n")
+        proc = run_cli("run_record.py", "seal", "--record", out, "--public-key", pub, "--github-output", gh_out)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("100-1", proc.stdout)
+        with open(gh_out) as fh:
+            outputs = dict(line.rstrip("\n").split("=", 1) for line in fh)
+        self.assertEqual(outputs["count"], "1")
+        self.assertEqual(handoff.open_sealed(outputs["ciphertext"], outputs["count"], bytes(key)), [rec])
+        # The committed key is still the placeholder: seal fails closed and writes nothing.
+        gh_out2 = os.path.join(d, "github-output-2")
+        proc = run_cli("run_record.py", "seal", "--record", out, "--github-output", gh_out2)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("handoff_key_missing", proc.stderr)
+        self.assertFalse(os.path.exists(gh_out2))
+        # write and update are unchanged by seal.
+        with open(out) as fh:
+            self.assertEqual(json.load(fh), rec)
 
 
 if __name__ == "__main__":
