@@ -267,6 +267,34 @@ def _plain(value):
     return json.loads(json.dumps(value, default=str))
 
 
+def normalise_analyst(out, truth, stage=1):
+    """Sets each requirement's status and revision bookkeeping from main, in place, before check_harness.
+
+    The Architect's rule (operator decision 2026-12-04), applied to the Analyst: the harness does this
+    bookkeeping, so the model can't get it wrong.
+    - Status (stage 1): every requirement is `draft`. A change to one that is ready on main goes back
+      through the human ready gate (S-BA-009), so this only ever lowers a status.
+    - Revision: a requirement whose file on main has revision entries gets those entries verbatim and in
+      main's order, then the agent's new entries (those not equal to any entry on main) in its order.
+    Returns how many fields it changed: {status: n, revision: n}."""
+    counts = {"status": 0, "revision": 0}
+    for r in out.get("requirements") or []:
+        if stage == 1 and r.get("status") != "draft":
+            r["status"] = "draft"
+            counts["status"] += 1
+        cur = (truth or {}).get(r.get("id"))
+        old = cur.get("revision") if isinstance(cur, dict) else None
+        if isinstance(old, list) and old:
+            old = _plain(old)
+            on_main = {_canonical(e) for e in old}
+            new = [e for e in r.get("revision") or [] if _canonical(e) not in on_main]
+            revision = old + new
+            if _canonical(revision) != _canonical(r.get("revision")):
+                r["revision"] = revision
+                counts["revision"] += 1
+    return counts
+
+
 def normalise_architect(out, truth, stage=1):
     """Sets each artifact's status and revision bookkeeping from main, in place, before check_architect.
 
@@ -814,6 +842,9 @@ def main():
             if not args.areas:
                 raise HarnessError("input_invalid", "--areas is required with --agent analyst")
             truth = requirements_truth(args.product_dir) if args.product_dir else {}
+            # Status and revision come from main, as for the Architect; the checks below stay as the net.
+            result["normalised"] = normalise_analyst(out, truth, args.stage)
+            check_schema(out, schema)  # entries copied from main still fit the schema
             check_harness(out, load_areas(args.areas), args.stage, truth)
     except HarnessError as err:
         result.update(reason=err.reason, detail=err.detail)
