@@ -127,6 +127,38 @@ class ValidateTest(unittest.TestCase):
         check_schema(out, self.schema)  # each case is schema-valid on purpose
         return self.assertReason(reason, check_harness, out, AREAS, 1)
 
+    def test_a_design_id_is_not_a_source_ref(self):
+        # A requirement never cites an ADR, interface or component; the ready gate can't resolve it (S-BA-020).
+        for where in ("intent", "scope", "ac", "sources"):
+            def cite(o, where=where):
+                r = o["requirements"][1]
+                {"intent": r["intent"]["cites"], "scope": r["scope"]["in"][0]["cites"],
+                 "ac": r["acceptance_criteria"][0]["cites"], "sources": r["sources"]}[where].append("ADR-025")
+            with self.subTest(where=where):
+                self.harness_case("unknown_reference", cite)
+
+    def test_source_refs_take_the_ready_gates_forms(self):
+        out = copy.deepcopy(load("output-drafts.json"))
+        cites = out["requirements"][1]["acceptance_criteria"][0]["cites"]
+        cites += ["example/shop#7 comment 12", "INT-001#T3/T4", "REQ-001/AC-001", "R-002", "A-001",
+                  "knowledge/rules/orders/R-002.md"]
+        check_schema(out, self.schema)
+        check_harness(out, AREAS, 1)
+        for ref in ("docs/context/notes.md", "knowledge/../secrets.md", "IF-001@2.0.0", "the intake"):
+            bad = copy.deepcopy(out)
+            bad["requirements"][1]["acceptance_criteria"][0]["cites"].append(ref)
+            with self.subTest(ref=ref):
+                self.assertReason("unknown_reference", check_harness, bad, AREAS, 1)
+
+    def test_a_cited_file_must_exist_in_the_product_checkout(self):
+        out = copy.deepcopy(load("output-drafts.json"))
+        out["requirements"][1]["sources"].append("knowledge/rules/orders/R-002.md")
+        with tempfile.TemporaryDirectory() as product:
+            self.assertReason("unknown_reference", check_harness, out, AREAS, 1, None, product)
+            os.makedirs(os.path.join(product, "knowledge", "rules", "orders"))
+            open(os.path.join(product, "knowledge", "rules", "orders", "R-002.md"), "w").close()
+            check_harness(out, AREAS, 1, None, product)
+
     def test_requirement_revision_history_is_append_only(self):
         out = copy.deepcopy(load("output-drafts.json"))
         req = out["requirements"][0]

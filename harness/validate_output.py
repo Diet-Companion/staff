@@ -24,6 +24,7 @@ from code_map import FLAGGED, classify, forbidden
 from common import HarnessError, load_json, run_main, write_json
 from contract import load_areas
 from dev_bundle import live_acs, load_truth
+from ready_gate import COMMENT_REF, INT_REF, ISSUE_REF, LOCAL_REF, REQ_REF, RULE_REF
 from test_map import is_test_file, writable
 
 SUBTYPE_REASONS = {"error_max_turns": "max_turns", "error_max_budget_usd": "budget_exceeded"}
@@ -99,7 +100,48 @@ def dupes(values):
     return sorted(v for v, n in Counter(values).items() if n > 1)
 
 
-def check_harness(out, areas, stage, truth=None):
+# Source refs the ready gate resolves (ready_gate.Gate.resolve, S-BA-012): ID and tracker forms, or a
+# file under the two folders the gate's checkout holds. Anything else fails gate item 1 later.
+SOURCE_REF_FORMS = (COMMENT_REF, ISSUE_REF, INT_REF, REQ_REF, RULE_REF, LOCAL_REF)
+SOURCE_REF_DIRS = ("requirements/", "knowledge/")
+
+
+def requirement_refs(r):
+    """(JSON pointer suffix, ref) for every source ref of a requirement, as the ready gate reads them."""
+    for k, ref in enumerate(r["intent"].get("cites", [])):
+        yield f"intent/cites/{k}", ref
+    for side in ("in", "out"):
+        for j, item in enumerate(r["scope"].get(side, [])):
+            for k, ref in enumerate(item.get("cites", [])):
+                yield f"scope/{side}/{j}/cites/{k}", ref
+    for j, ac in enumerate(r["acceptance_criteria"]):
+        for k, ref in enumerate(ac["cites"]):
+            yield f"acceptance_criteria/{j}/cites/{k}", ref
+    for k, ref in enumerate(r["sources"]):
+        yield f"sources/{k}", ref
+    for k, rev in enumerate(r.get("revision") or []):
+        yield f"revision/{k}/source_ref", rev["source_ref"]
+
+
+def check_source_refs(reqs, product_dir=None):
+    """Every source ref has a form the ready gate resolves, so a committed draft can pass it.
+
+    A design ID (ADR-n, IF-n, CMP-n) is not one: design cites requirements, not the reverse
+    (S-BA-020). A file path must be under requirements/ or knowledge/ and, given the product
+    checkout, exist there. Whether an ID exists is left to the gate."""
+    for i, r in enumerate(reqs):
+        for where, ref in requirement_refs(r):
+            ref = str(ref)
+            if any(form.match(ref) for form in SOURCE_REF_FORMS):
+                continue
+            if ref.startswith(SOURCE_REF_DIRS) and ".." not in ref.split("/") and (
+                    product_dir is None or os.path.isfile(os.path.join(product_dir, ref))):
+                continue
+            raise HarnessError("unknown_reference", f"/requirements/{i}/{where} {ref!r} is not a source ref the "
+                               "ready gate resolves (S-BA-012, S-BA-020)")
+
+
+def check_harness(out, areas, stage, truth=None, product_dir=None):
     """Checks JSON Schema can't express. Raises on the first failing check."""
     reqs, questions = out["requirements"], out["questions"]
 
@@ -156,6 +198,9 @@ def check_harness(out, areas, stage, truth=None):
             raise HarnessError("blocking_order", f"/questions/{i}/priority is not {i + 1}")
         if q["recommended"] not in {o["id"] for o in q["options"]}:
             raise HarnessError("recommended_not_option", f"/questions/{i}/recommended")
+
+    # Source refs the ready gate can resolve (S-BA-012, S-BA-020).
+    check_source_refs(reqs, product_dir)
 
     # A requirement already on main keeps its revision history.
     for i, r in enumerate(reqs):
@@ -845,7 +890,7 @@ def main():
             # Status and revision come from main, as for the Architect; the checks below stay as the net.
             result["normalised"] = normalise_analyst(out, truth, args.stage)
             check_schema(out, schema)  # entries copied from main still fit the schema
-            check_harness(out, load_areas(args.areas), args.stage, truth)
+            check_harness(out, load_areas(args.areas), args.stage, truth, args.product_dir)
     except HarnessError as err:
         result.update(reason=err.reason, detail=err.detail)
         write_json(args.result, result)

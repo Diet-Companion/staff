@@ -44,6 +44,9 @@
         "revision_rewritten": {
           "scope": "output"
         },
+        "unknown_reference": {
+          "scope": "output"
+        },
         "ac_id_mismatch": {
           "scope": "output"
         },
