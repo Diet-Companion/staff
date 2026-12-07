@@ -55,6 +55,11 @@ REFUSAL_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}(\.[a-z][a-z0-9_]{0,38})?$")
 MAX_REFUSAL_CODES = 50
 
 
+
+def finding_key(finding_id):
+    """The ledger key of a reviewer finding: the first 16 hex digits of the SHA-256 of its ID."""
+    return hashlib.sha256(finding_id.encode("utf-8")).hexdigest()[:16]
+
 def sha256(path):
     if not path or not os.path.exists(path):
         return None
@@ -153,8 +158,12 @@ def role_fields(validated):
             "target_ref": validated["target"]["ref"],
             "reviewed_sha": validated["reviewed_sha"],
             "readiness_verdict": validated["verdict"],
-            "findings": [{"id": f["finding_id"], "severity": f["severity"],
-                          "classification": f["classification"]} for f in validated["findings"]],
+            # A finding ID is `<checklist>|<location>|<cited ID>` (S-BA-032), and its location key may hold
+            # characters a ledger role ID can't, such as `|`, `[` or `]`. The record keeps the checklist ID and a
+            # short hash of the whole ID instead: still stable across re-reviews, and no free text (S-GEN-029).
+            "findings": [{"checklist_id": f["checklist_id"], "key": finding_key(f["finding_id"]),
+                          "severity": f["severity"], "classification": f["classification"]}
+                         for f in validated["findings"]],
             "question_ids": [q["id"] for q in validated["questions"]],
             "blocking_questions": sum(1 for q in validated["questions"] if q["blocking"]),
             "proposed_changes": len(validated.get("proposed_changes", [])),

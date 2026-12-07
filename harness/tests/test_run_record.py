@@ -130,6 +130,30 @@ class RunRecordTest(unittest.TestCase):
         _, rec = self.write("--result", self.result_file(ok=False, reason="schema_invalid"), "--reason", "claude_failed")
         self.assertEqual(rec["refusal_codes"], [])
 
+    def test_reviewer_findings_fit_the_ledger_schema(self):
+        # A finding ID holds `|`, and an architecture location key holds `[` and `]`: neither fits a ledger role ID,
+        # so the record keeps the checklist ID and a hash of the ID, and the record must pass the ledger schema.
+        import hashlib
+        import append_run_log
+        for name in ("valid-requirements-not-ready.json", "valid-pipeline-not-ready.json"):
+            with self.subTest(name):
+                validated = fixture(os.path.join("review", name))
+                with open(validated) as fh:
+                    findings = json.load(fh)["findings"]
+                result = os.path.join(tempfile.mkdtemp(), "result.json")
+                with open(result, "w") as fh:
+                    json.dump({"ok": True, "cost_usd": 0.2, "num_turns": 4, "duration_ms": 9000}, fh)
+                _, rec = self.write("--agent", "reviewer", "--plugin", "staff-review", "--input", fixture("comments.json"),
+                                    "--result", result, "--validated", validated)
+                self.assertEqual(rec["role"]["findings"], [
+                    {"checklist_id": f["checklist_id"],
+                     "key": hashlib.sha256(f["finding_id"].encode()).hexdigest()[:16],
+                     "severity": f["severity"], "classification": f["classification"]} for f in findings])
+                entry = dict(rec, log_version=1, logged_at="2026-12-07T12:00:00Z")
+                self.assertIsNone(append_run_log.schema_error(entry))
+        bracketed = {"finding_id": "AR-3|ADR-004#options[b].constraints|ADR-002/C-1", "checklist_id": "AR-3"}
+        self.assertRegex(__import__("run_record").finding_key(bracketed["finding_id"]), r"^[0-9a-f]{16}$")
+
     def test_no_skill_version_or_eval_set_on_live_runs(self):
         _, rec = self.write("--reason", "cost_cap")
         self.assertNotIn("skill_version", rec)
