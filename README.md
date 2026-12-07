@@ -6,16 +6,24 @@ This repo holds no product facts. Requirements, rules, code and architecture liv
 
 The strategy behind it is in [`docs/strategy/`](docs/strategy/). That folder is a copy; the source of truth is designed elsewhere.
 
-## Current stage: lean slice
+## Current stage
 
-Only one agent runs: the business-analyst **Analyst**, at **stage 1 (advisory)**.
+Five agents run on the product [Diet-Companion/diet-companion](https://github.com/Diet-Companion/diet-companion). Each run is a GitHub Actions workflow started by a label or a comment.
 
-- It reads an intake ticket and the product repo with read-only tools (`Read`, `Glob`, `Grep`).
-- It returns JSON only, validated against [`analyst-output.schema.json`](plugins/staff-product/schemas/analyst-output.schema.json): a question batch, up to 5 draft requirements with acceptance criteria, a kickoff interview guide, or an escalation.
-- A separate write step posts that output as comments on the ticket. The Analyst never commits, opens PRs, labels or merges.
-- Everything else is manual: the human starts runs, gives verdicts, writes rules and the product core, commits accepted drafts, and runs any interview (see [`docs/interview-kickoff.md`](docs/interview-kickoff.md)).
+| Agent | Plugin | Stage |
+|---|---|---|
+| Analyst (requirements from intake tickets) | staff-product | 1, advisory |
+| Architect (ADRs, interfaces, components) | staff-engineering | 1, advisory |
+| Developer (code and unit tests, one PR per ticket) | staff-engineering | **2, proposing** |
+| Test engineer, `test-gen-api` | staff-qa | 1, advisory |
+| Reviewer (one agent, a checklist per artifact: requirements, architecture, code, pipeline, tests) | staff-review | advisory at every stage |
 
-[`governance/guardrails.md`](governance/guardrails.md) shows which guardrail enforcement exists in the lean slice and which comes later.
+- **Advisory** agents post drafts as comments; the human commits what they accept.
+- **Proposing** agents open PRs that a human reviews and merges. Nothing merges on its own.
+- Every output is schema-validated by the harness before anything is posted.
+- PRs pass scripted checks (contract, code diff, citation scan, ready gate) as required statuses.
+
+Promotion between stages is gated on evals: see [EVALS.md](EVALS.md) for the method and results. [`governance/guardrails.md`](governance/guardrails.md) lists the guardrails and how each is enforced.
 
 ## Layout
 
