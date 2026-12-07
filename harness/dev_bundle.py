@@ -8,7 +8,10 @@ at the default branch (truth). Writes the input back with a `developer` section:
 
 The readiness rules, until the BA and ARCH trace matrices exist:
 - implement (feature): the ticket names ACs (`REQ-n/AC-k`) or whole requirements
-  (`REQ-n`, meaning all its live ACs). Each requirement is `ready`, each AC exists and
+  (`REQ-n`, meaning all its live ACs). When the body has an ACs section (a line labelled
+  `ACs`, e.g. `**ACs (server side):**`, running to the next blank line), only the IDs in
+  it count, so prose elsewhere (tests to drop, retired ACs) links nothing. Without one,
+  the whole body counts. A range (`AC-019 to AC-025`) blocks: each AC is named in full. Each requirement is `ready`, each AC exists and
   is not retired. Each such requirement, and each quality requirement it lists, has an
   accepted QAS (its design isn't pending, S-ARCH-015). Each interface version the ticket
   names (`IF-n@x.y.z`) is approved or deprecated.
@@ -36,6 +39,9 @@ REQ_RE = re.compile(r"\bREQ-\d{3,}\b(?!/AC-)")
 IF_RE = re.compile(r"\bIF-\d{3,}@\d+\.\d+\.\d+\b")
 RULE_RE = re.compile(r"\bR-\d{3,}\b")
 CONSTRAINT_RE = re.compile(r"\bADR-\d{3,}/C-\d{3,}\b")
+# A line labelled "ACs", optionally bold or quoted, with an optional note in parentheses before the colon.
+AC_SECTION_RE = re.compile(r"(?im)^[\s>*_-]*acs\b[^:\n]{0,80}:(.*(?:\n(?![ \t]*$).*)*)")
+AC_RANGE_RE = re.compile(r"\bAC-\d{3,}\s*(?:to|-|\u2013|\.\.)\s*AC-\d{3,}\b")
 
 
 def front_matter(path):
@@ -73,6 +79,12 @@ def accepted_qas_for(truth, req_id):
                for a in truth["arch"].values())
 
 
+def ac_text(body):
+    """The text whose IDs link ACs: the body's ACs sections when it has any, else the whole body."""
+    sections = AC_SECTION_RE.findall(body)
+    return "\n".join(sections) if sections else body
+
+
 def readiness(truth, kind, body, operator):
     """(status, details). Details hold the parsed IDs and the blockers, all harness text."""
     blockers, acs, reqs, versions = [], [], [], sorted(set(IF_RE.findall(body)))
@@ -80,8 +92,11 @@ def readiness(truth, kind, body, operator):
     if not operator:
         blockers.append("the ticket was not opened by an operator (S-BA-015)")
     if kind == "implement" and work == "feature":
-        named = sorted(set(AC_RE.findall(body)))
-        whole = sorted(set(REQ_RE.findall(body)))
+        text = ac_text(body)
+        named = sorted(set(AC_RE.findall(text)))
+        whole = sorted(set(REQ_RE.findall(text)))
+        for r in AC_RANGE_RE.findall(text):
+            blockers.append(f"the ticket names an AC range ({r}); name each AC as REQ-n/AC-k")
         reqs = sorted({a.split("/")[0] for a in named} | set(whole))
         if not reqs:
             blockers.append("the ticket names no requirement or AC (REQ-n or REQ-n/AC-k)")
