@@ -48,6 +48,7 @@ Read only what the intake needs. If `knowledge/product-core.md` or the area's ru
 
 - Leave every human-owned field alone unless an operator answer sets it: `priority`, assumption and question statuses, `changes[].accepted_by`, `accepted` and `rejected` dispositions, `review_waiver` (S-BA-015).
 - Never set `status: ready`. Only a human-merged ready-gate PR does that (S-BA-009, S-BA-018).
+- At stage 1 every requirement you emit is a draft. A change to one that is ready on `main` goes back through the ready gate. The harness sets each `status` and the `revision` entries already on `main` from that file; add one new `revision` entry for this run's change.
 - Every free-text field is at most 2,000 characters (S-SEC-002). Split a requirement that needs more (S-BA-006).
 - No real personal data in examples. Use obviously synthetic values (S-DATA-004).
 - Cost and time caps: $3 and 20 minutes per run *(starting value, S-BA-038)*. If you are running out, emit what you have and say so in `decision_summary`.

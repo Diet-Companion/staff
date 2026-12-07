@@ -7,7 +7,7 @@ import unittest
 from helpers import SCHEMA, fixture, load, run_cli
 
 from common import HarnessError
-from validate_output import check_harness, check_run, check_schema, extract, turn_limit
+from validate_output import check_harness, check_run, check_schema, extract, normalise_analyst, turn_limit
 
 AREAS = ["orders", "billing"]
 
@@ -141,6 +141,40 @@ class ValidateTest(unittest.TestCase):
         req["revision"] = list(req["revision"][1:])
         self.assertReason("revision_rewritten", check_harness, out, AREAS, 1, truth)
         check_harness(out, AREAS, 1)  # a requirement that isn't on main has no history to keep
+
+    def test_normalise_sets_stage_1_status_and_main_revision(self):
+        out = copy.deepcopy(load("output-drafts.json"))
+        req = out["requirements"][0]
+        on_main = [{"date": "2026-11-22", "change": "Committed", "reason": "Operator acceptance",
+                    "source_ref": "Diet-Companion/diet-companion#6 comment 1"},
+                   {"date": "2026-11-24", "change": "Ready gate", "reason": "Operator acceptance",
+                    "source_ref": "Diet-Companion/diet-companion#6 comment 2"}]
+        mine = {"date": "2026-12-07", "change": "Added AC-020", "reason": "Operator answer",
+                "source_ref": "Diet-Companion/diet-companion#9 comment 3", "affected_acs": [f"{req['id']}/AC-020"]}
+        truth = {req["id"]: {"id": req["id"], "revision": on_main}}
+        req["status"] = "ready"                                     # kept from main: a stage_violation before
+        req["revision"] = [mine, copy.deepcopy(on_main[1]), copy.deepcopy(on_main[0])]  # newest first
+        self.assertEqual(normalise_analyst(out, truth), {"status": 1, "revision": 1})
+        self.assertEqual(req["status"], "draft")
+        self.assertEqual(req["revision"], on_main + [mine])          # main's entries in main's order, then new
+        check_schema(out, self.schema)
+        check_harness(out, AREAS, 1, truth)
+        self.assertEqual(normalise_analyst(out, truth), {"status": 0, "revision": 0})  # idempotent
+
+    def test_normalise_restores_a_rewritten_entry_and_leaves_new_requirements(self):
+        out = copy.deepcopy(load("output-drafts.json"))
+        req = out["requirements"][0]
+        on_main = [{"date": "2026-11-22", "change": "A-002 confirmed", "reason": "Operator answer",
+                    "source_ref": "Diet-Companion/diet-companion#6 comment 1"}]
+        truth = {req["id"]: {"id": req["id"], "revision": on_main}}
+        req["revision"] = [dict(on_main[0], change="A-002 assumed")]   # rewritten: kept as a new entry
+        normalise_analyst(out, truth)
+        self.assertEqual(req["revision"][0], on_main[0])
+        check_harness(out, AREAS, 1, truth)
+        fresh = copy.deepcopy(load("output-drafts.json"))
+        before = copy.deepcopy(fresh["requirements"])
+        self.assertEqual(normalise_analyst(fresh, {}, stage=2), {"status": 0, "revision": 0})
+        self.assertEqual(fresh["requirements"], before)            # stage 2 and nothing on main: unchanged
 
     def test_story_parent_must_be_the_runs_epic(self):
         self.harness_case("parent_mismatch", lambda o: o["requirements"][2].update(parent="REQ-099"))
