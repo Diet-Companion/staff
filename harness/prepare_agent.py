@@ -43,6 +43,10 @@ ANALYST_CONTRACT = """\
 - **Revision history is append-only.** For a requirement that is already on main, copy its `revision`
   entries exactly as they are there, in order, and only add new entries after them. A changed, dropped or
   reordered entry fails the run (`revision_rewritten`).
+- **Source refs.** Cite only an operator comment `ref`, an issue ref, `INT-n#T<k>`, `REQ-n` or `REQ-n/AC-k`,
+  `R-n`, an `A-n` or `Q-n` of the requirement, or a file under `requirements/` or `knowledge/`. Never cite
+  an ADR, interface or component: design cites requirements, not the reverse (S-BA-020). Cite the operator
+  comment or rule behind a design choice instead. Any other ref fails the run (`unknown_reference`).
 - **Output.** Return your one JSON object by calling the StructuredOutput tool exactly
   once. Write nothing else. The harness validates it and rejects anything else
   (S-SEC-003).

@@ -20,7 +20,7 @@ _REVIEWER = _ENVELOPE + _QUESTIONS + (
 RAISES = {
     "analyst": _ENVELOPE + _QUESTIONS + (
         "unknown_area", "duplicate_id", "ac_id_mismatch", "multiple_epics", "parent_mismatch", "stage_violation",
-        "revision_rewritten"),
+        "revision_rewritten", "unknown_reference"),
     "architect": _ENVELOPE + _QUESTIONS + (
         "trigger_mismatch", "unknown_area", "constraint_id_mismatch", "option_mismatch", "duplicate_id",
         "assumption_id_used", "owner_field_set", "revision_rewritten", "stage_violation", "unknown_reference",
