@@ -1,6 +1,6 @@
 # Developer Strategy (DEV)
 
-Updated Nov 20, 2026
+Updated Dec 5, 2026
 
 ## Purpose and scope
 
@@ -56,10 +56,10 @@ The part under "On-demand reference" is not always loaded (S-DEV-026). Markers: 
   | Agent | Starts when |
   | --- | --- |
   | Developer | An operator applies `dev:implement` to a ticket that links ACs, or to a technical ticket driven by an operator comment (`kind: refactor`), or `dev:fix` to a defect ticket or an ARCH drift work ticket (S-ARCH-028). A waiting ticket turns ready (S-DEV-007). An operator answers on a ticket where it waits, or reviews a Developer PR. A required check fails on its own PR, for at most 3 fix-up runs per PR *(starting value)*; then the digest lists it. An operator dispatches `dev:bootstrap` for an area: it drafts that area's `.staff/code.yml` entry as a comment for the human to commit, showing per pattern its match count and sample lines from the area's code |
-  | `dev-upkeep` | A weekly run per area *(starting value)*, when the area's lint, deprecation or dependency report (S-DEVOPS-031) has new items. An operator dispatches `dev:upkeep` with a target, or reviews its PR |
+  | `dev-upkeep` | A weekly run per area *(starting value)*; its fetch step ends the run without a model call when the area's lint, deprecation or dependency report (S-DEVOPS-031) has no new items. An operator dispatches `dev:upkeep` with a target, or reviews its PR |
   | `reviewer/code` | A Developer or `dev-upkeep` PR becomes ready for review, or its review is re-requested. An operator applies `dev:review` to a human PR, or to a ticket holding a Developer stage-1 draft |
 
-  *Depends on:* S-GEN-005, S-GEN-060, S-BA-034, S-ARCH-028, S-DEV-007, S-DEVOPS-017, S-DEVOPS-031, OD-GEN-1.
+  **Starts go through the router.** `dev:upkeep` and `dev:bootstrap` are operator dispatches of `staff-router`, and the weekly `dev-upkeep` run is a router schedule event (S-DEVOPS-017). None has a concurrency group of its own: each run joins its area's group only on the router's call job (S-GEN-060). *Depends on:* S-GEN-005, S-GEN-060, S-BA-034, S-ARCH-028, S-DEV-007, S-DEVOPS-017, S-DEVOPS-031, OD-GEN-1.
 - **S-DEV-007** Readiness check (closes the trigger parts of OD-BA-2 and OD-BA-3 for DEV, and OD-ARCH-1's wait on design). A script, run before every Developer read stage and in the contract check (S-DEV-010), on the BA and ARCH trace matrices of the latest `main` run. A `dev:implement` ticket is `ready` only when:
   - every linked AC is ready (S-BA-019);
   - the design status of every linked REQ is not `pending` (S-ARCH-015, S-ARCH-030);
@@ -68,7 +68,7 @@ The part under "On-demand reference" is not always loaded (S-DEV-026). Markers: 
   Otherwise it is `waiting`, and the check names the blockers in one comment. A nightly run re-evaluates waiting tickets and starts the Developer when one turns ready. A `dev:fix` target must be a ready AC, an active rule, an element of an approved or deprecated version, or an ADR-n/C-k of an accepted ADR. A `kind: refactor` ticket needs a driver comment from an operator, and its PR declares no AC. An open Developer PR whose declared ACs stop being ready fails its next contract-check run and goes to the digest. *Depends on:* S-BA-019, S-BA-021, S-ARCH-011, S-ARCH-015, S-ARCH-030, OD-BA-2, OD-BA-3, OD-ARCH-1.
 - **S-DEV-008** Problems go back, never into code (closes the defect-item part of OD-BA-3 for DEV, and OD-ARCH-1's design request):
   - **Requirement problems** become requirement-defect items (S-BA-048) on the requirement's ticket. They are never free comments, and never solved by reinterpreting the requirement. Kinds: two readings of an expected value → `ambiguous`; an AC against an active rule or another ready AC → `contradicts`; an outcome no stable identifier exposes → `untestable`; a case the code must handle that no AC covers, such as an error or empty state → `missing`; an AC that accepted constraints or approved versions can't meet → `infeasible`, plus a design request if a design change could meet it.
-  - **Design needs** become a design request comment on the ticket, `{target: AC | IF element | ADR-n/C-k, need: interface | element | dependency | data | technology | testability, missing, evidence_refs}`, which the human may turn into `arch:design` (S-ARCH-015). Needs include an element no approved version contains (S-ARCH-027 would block it), a dependency outside `allowed_dependencies`, a new store, and a `provided` testability item the code can't provide (S-ARCH-025).
+  - **Design needs** become a design request comment on the ticket, `{id, target: AC | IF-n@x.y.z | IF element | ADR-n/C-k, need: interface | element | dependency | data | technology | testability, missing, evidence_refs}`, which the human may turn into `arch:design` (S-ARCH-015). The write stage assigns `id` in comment order (S-BA-058). Needs include an element no approved version contains (S-ARCH-027 would block it; the request targets the AC or the `IF-n@x.y.z` version and names the element in `missing`), a dependency outside `allowed_dependencies`, a new store, and a `provided` testability item the code can't provide (S-ARCH-025).
   - **Implementation trade-offs** that no rule, AC or ADR decides become questions in the S-BA-014 form.
 
   Work on the affected ACs stops until the answer, the ready requirement or the design arrives; other ACs proceed. Silence never decides. *Depends on:* S-BA-014, S-BA-048, S-ARCH-007, S-ARCH-015, S-ARCH-017, S-ARCH-025, S-ARCH-027, OD-BA-3, OD-ARCH-1.
@@ -152,21 +152,21 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
 
   | Agent | Read-stage output | Allowed write actions |
   | --- | --- | --- |
-  | Developer | `pr` (S-DEV-009); `decision_summary`; `files[]` (harness-derived); `classification` (S-DEV-017); `defect_items[]` (S-BA-048); `design_requests[]` (S-DEV-008); `questions[]` (S-BA-014 form); `assumptions[]`; `private_reports[]`; `code_map` (`dev:bootstrap` only); `source_refs[]` | Stage 1: comments as in S-DEV-022, requirement-defect items, design requests, questions, private reports. Stage 2 adds: an `agent/developer/*` branch and PR, pushes to it, comments on its own PRs, and the labels `agent` and `dev:dependency` |
+  | Developer | `pr` (S-DEV-009); `decision_summary`; `files[]` (harness-derived); `classification` (S-DEV-017); `defect_items[]` (S-BA-048); `design_requests[]` (S-DEV-008); `questions[]` (the common S-BA-014 form, `docs/decisions.md` 2026-12-05; `kind`: `trade_off` (S-DEV-008), `defect_fields` (S-DEV-017) or `context_gap`, an input outside the bundle); `assumptions[]`; `private_reports[]`; `code_map` (`dev:bootstrap` only); `source_refs[]` | Stage 1: comments as in S-DEV-022, requirement-defect items, design requests, questions, private reports. Stage 2 adds: an `agent/developer/*` branch and PR, pushes to it, comments on its own PRs, and the labels `agent` and `dev:dependency` |
   | `dev-upkeep` | `pr`; `decision_summary`; `files[]` (harness-derived); `tool_runs[] {tool_id, version, paths[]}`; `residual_edits[] {path, reason}`; `dependencies[]`; `handoffs[]` (draft Developer tickets); `source_refs[]` | Stage 1: comments as in S-DEV-022, draft tickets. Stage 2 adds: an `agent/dev-upkeep/*` branch and PR, pushes to it, comments on its own PRs, and the labels `agent` and `dev:dependency` |
-  | `reviewer/code` | `target`; `reviewed_sha`; `verdict`; `findings[] {finding_id, checklist_id, severity, location, text, suggestion, cited_ids, classification}`; `questions[]`; `private_reports[]` | One comment per run; the label `dev:not-ready`; private reports |
+  | `reviewer/code` | `target`; `reviewed_sha`; `verdict`; `findings[] {finding_id, checklist_id, severity, location, text, suggestion, cited_ids, classification}` (codes in S-DEV-031); `questions[]` (same form, `kind`: `clarification`); `private_reports[]` | One comment per run; the label `dev:not-ready`; private reports |
 
-  No DEV agent writes `verdict:*` labels (G12), or applies or removes `dev:implement`, `dev:fix`, `dev:review`, `dev:upkeep`, `dev:bootstrap` or `arch:design`. The Developer and `dev-upkeep` work in the sandbox of S-DEV-042. A stage-1 draft or a push needs the build to pass, no base-passing test to fail, and its added tests to pass there. *Depends on:* S-SEC-002, S-SEC-003, S-SEC-011, S-GEN-020, S-BA-014, S-BA-048, S-DEV-005, S-DEV-008, S-DEV-009, S-DEV-010, S-DEV-022, S-DEV-042.
+  No DEV agent writes `verdict:*` labels (G12), applies or removes `dev:implement`, `dev:fix`, `dev:review` or `arch:design`, or dispatches `dev:upkeep` or `dev:bootstrap`. The harness refusal codes and the other experience code lists are in S-DEV-046. The Developer and `dev-upkeep` work in the sandbox of S-DEV-042. A stage-1 draft or a push needs its harness gate to pass: the head builds, no base-passing test fails, and the added tests pass. *Depends on:* S-SEC-002, S-SEC-003, S-SEC-011, S-GEN-020, S-BA-014, S-BA-048, S-DEV-005, S-DEV-008, S-DEV-009, S-DEV-010, S-DEV-017, S-DEV-022, S-DEV-031, S-DEV-042, S-DEV-046.
 - **S-DEV-022** Stage-1 output (comment and draft only, S-GEN-052). One comment per drafted PR, with the rendered decision summary and the full patch as a CI artifact (S-DATA-003), so each draft gets its own verdict (S-GEN-071). The Developer comments on the ticket. `dev-upkeep` comments on one draft upkeep ticket per area per week. `verdict:confirmed` means the draft would merge as is, or with formatting-only edits. *Depends on:* S-GEN-052, S-GEN-071, S-DATA-003.
 - **S-DEV-024** Load (S-GEN-061, S-GEN-073):
   - DEV PRs count toward the working-agent cap. The Developer keeps at most 2 PRs per area open and awaiting review *(starting value)*; further ready tickets wait. `dev-upkeep` opens at most 1 scheduled PR per area per week *(starting value)*. PRs from an operator's `dev:upkeep` dispatch don't count toward that limit. Fix-up pushes are not new PRs.
   - **Overlap,** a stricter local rule on S-GEN-060, which can't merge code by comment: a Developer ticket whose paths overlap an open agent PR waits until that PR merges or closes, and the digest lists the wait. `dev-upkeep` skips overlapping files until its next run.
   - Defect items, design requests, questions, waiting tickets and reviewer comments reach the human through the digest, one item per ticket or check.
-  - **Decision summary**, first in every DEV PR: declared ACs and versions; defect items and design requests raised; `check: review` dispositions; flagged diffs with reasons; dependency changes; characterization tests and untested ACs; tests already failing on the base, and flaky tests (S-DEV-042); the reviewer's verdict, the commit it reviewed and its open findings. Prose follows.
+  - **Decision summary**, first in every DEV PR: declared ACs and versions; defect items and design requests raised; `check: review` dispositions; flagged diffs with reasons; dependency changes; characterization tests and untested ACs; a base build failure, tests already failing on the base, and flaky tests (S-DEV-042); the reviewer's verdict, the commit it reviewed and its open findings. Prose follows.
 
   *Depends on:* S-GEN-060, S-GEN-061, S-GEN-063, S-GEN-073.
 - **S-DEV-025** Human-owned:
-  - the labels `dev:implement`, `dev:fix`, `dev:review`, `dev:upkeep` and `dev:bootstrap`, accepted only from accounts in `governance/operators.yml`;
+  - the labels `dev:implement`, `dev:fix` and `dev:review`, and the dispatches `dev:upkeep` and `dev:bootstrap`, accepted only from accounts in `governance/operators.yml`;
   - sign-offs on flagged diffs and on `dev:dependency` PRs (S-ARCH-053 form);
   - answers to DEV questions, counted as in S-BA-015, and `implemented_acs[]` comments (S-DEV-044);
   - `.staff/code.yml` (S-DEV-004).
@@ -175,7 +175,7 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
 - **S-DEV-026** Context budget and packaging (S-GEN-009, `docs/decisions.md`, 2026-11-20):
   - **Packaging:** S-GEN-009's rule sets what is always loaded, what is on demand, the measure and the cap. The latest figures are in Assumptions item 2.
   - **Reviewer pack:** the always-loaded part plus S-DEV-031 and -032.
-  - **On demand:** context (S-DEV-023, which the harness applies), the sandbox and security handling, check details, the checklist, caps, records, evals, stages, metrics and interfaces. If a pack goes over, more sections move (S-GEN-048).
+  - **On demand:** context (S-DEV-023, which the harness applies), the sandbox and security handling, check details, the checklist, caps, records, evals, stages, metrics, experience code lists and interfaces. If a pack goes over, more sections move (S-GEN-048).
 
   Agents retrieve the moved decisions they act on, per trigger:
 
@@ -208,16 +208,20 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
   For the Developer and `dev-upkeep`, on-demand items come from the fetched bundle and the checkout (S-DEV-042). The fetch step assembles the bundle from this table. *Depends on:* S-GEN-009, S-GEN-048, S-DEV-031, S-DEV-032, S-DEV-042.
 - **S-DEV-042** Work sandbox, a stricter local rule on S-SEC-002 and S-SEC-007 for agents whose edits run. A Developer or `dev-upkeep` run has three steps:
   - **Fetch:** a harness step without a model, holding read-only tokens, bundles the inputs: a checkout of the base, the ticket and its comments redacted per S-DEV-020, CI and check results, and this doc's on-demand reference.
-  - **Work (the read stage):** the model runs in the S-GEN-066 sandbox profile, which the DEV workflow launches from that bundle. It holds the model credential and test-only credentials (S-SEC-005), but no repo, tracker or private-store token. Its egress reaches only the model endpoint, the package mirror and the area's test environment (S-TESTAB-002). Its tools edit the workspace, build it and run tests. A stage-1 draft or a push needs three things there: the build passes, no unit test of the area that passes on the base fails on the head, and the PR's added tests pass. Tests already failing on the base are listed in the decision summary (S-DEV-024), so a red `main` doesn't block its own fix. A base-passing test that fails on the head is re-run once, and counts as failing only if it fails again. If it passes on the re-run, it is listed as flaky in the decision summary, for the QA CI healer (OD-DEV-2). Otherwise the run pushes nothing, reports the failures on the ticket or PR, and the digest lists it.
-  - **Hand-off:** the harness derives `files[]` from the workspace diff and validates it with the structured output (S-DEV-021). The write stage commits it byte for byte and never passes it to a model.
+  - **Work (the read stage):** the model runs in the S-GEN-066 sandbox profile, which the DEV workflow launches from that bundle. It holds the model credential and test-only credentials (S-SEC-005), but no repo, tracker or private-store token. Its egress reaches only the model endpoint, the package mirror and the area's test environment (S-TESTAB-002). Its tools edit the workspace, build it and run tests.
+  - **Gate:** a harness step after the model exits, base code with no model, in the same profile. The harness derives `files[]` from the workspace diff. On a fresh checkout of the base it builds the base and runs the area's unit tests, then applies `files[]`, builds and runs them again. A stage-1 draft or a push needs three things: the head builds, no unit test of the area that passes on the base fails on the head, and the PR's added tests pass. Tests already failing on the base are listed in the decision summary (S-DEV-024), so a red `main` doesn't block its own fix. A base-passing test that fails on the head is re-run once, and counts as failing only if it fails again. If it passes on the re-run, it is listed as flaky in the decision summary, for the QA CI healer (OD-DEV-2).
+    - **Infrastructure outcome:** the package mirror or the test environment is unreachable. No refusal code is set (S-GEN-029). The run reports it and the digest lists it.
+    - **Base doesn't build:** no refusal code either. The gate then requires the head to build and the area's whole unit suite to pass, and the decision summary lists the base build failure (S-DEV-024). So a run can still fix a broken `main` build. A head that fails here is dropped as in the item fallback below, with no code, because there is no base to compare against.
+    - **Head-only failure:** the harness sets `build_failed`, `base_test_regressed` or `added_test_failed` (S-DEV-046). It drops `files[]` and `pr`, still posts the run's defect items, design requests, questions and hand-offs, and the run keeps its status (S-GEN-029's item case). The posted report holds only the codes, failure counts and the IDs of failing base tests. Full logs stay a CI artifact (S-DATA-003). The digest lists the run.
+  - **Hand-off:** the harness validates `files[]` with the structured output (S-DEV-021). The write stage commits it byte for byte and never passes it to a model.
 
-  *Depends on:* S-GEN-066, S-SEC-002, S-SEC-005, S-SEC-007, S-TESTAB-002, S-DEV-020, S-DEV-021, S-DEV-024, S-DEVOPS-024, OD-DEV-2.
+  *Depends on:* S-GEN-029, S-GEN-066, S-SEC-002, S-SEC-005, S-SEC-007, S-TESTAB-002, S-DATA-003, S-DEV-020, S-DEV-021, S-DEV-024, S-DEV-046, S-DEVOPS-024, OD-DEV-2.
 
 ### DEV check scripts
 
 - **S-DEV-027** DEV checks. They ship from staff-engineering `checks/` and run as required checks from a source the PR can't change (OD-SEC-2). They read no switch and fail closed, as in S-BA-051. Who they apply to:
   - **every product PR, human or agent:** the citation scan of S-DEV-016;
-  - **DEV agent PRs (branches `agent/developer/*` and `agent/dev-upkeep/*`, blocking):** the PR contract check (S-DEV-010), the code diff check (S-DEV-028), the generator check (S-DEV-043), the regression-test check (S-DEV-029) on `fix` PRs, and the replay check (S-DEV-030) on `dev-upkeep` PRs;
+  - **DEV agent PRs (branches `agent/developer/*` and `agent/dev-upkeep/*`, blocking):** the PR contract check (S-DEV-010), the code diff check (S-DEV-028), the generator check (S-DEV-043), the regression-test check (S-DEV-029) on `fix` PRs, and the replay check (S-DEV-030, which fails only when it can't run) on `dev-upkeep` PRs;
   - **human PRs (report only):** the code diff check, the generator check when the PR touches `outputs`, and the contract check when the PR carries the block (S-DEV-009);
   - **other roles' agent PRs:** only the citation scan, plus the generator check (blocking) when the PR touches `outputs`. Their own G3 checks belong to their roles;
   - **after each merge, on each operator `implemented_acs[]` comment, and nightly:** the implementation check (S-DEV-044);
@@ -229,17 +233,17 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
   - **Cited values:** for a changed assertion line in a test that carries `cites:`, DEV defers to S-QA-040's assertion-diff check and cited-value lint, which run blocking on DEV agent PRs (S-QA-041), and raises no flag of its own. Assertion removals, net decreases, and changes in uncited tests stay flagged here (closing OD-DEV-1's checks).
   - **Guard lines:** a removed or changed line matching an authorisation, validation, permission-deny, suppression or testability pattern is flagged, also when it moves.
   - **Verification configs:** any diff under `verification_config` is flagged, until a finer per-tool rule exists.
-  - **Flag IDs** come from (check, element), so a sign-off holds across rebases, and a push that changes the element voids it (S-ARCH-053). The element is: for a guard line, (file, pattern class, line hash); for a test, its test ID; for a `protected` or `verification_config` change, (file, hunk hash); for a dependency, (name, to-version); for `not_unit_observable`, the `fixes.target`.
+  - **Flag IDs** come from (check, element), so a sign-off holds across rebases, and a push that changes the element voids it (S-ARCH-053). They print as `<check prefix>-<hash>`, for example `diff-3f9a2c`, never in the `Q-n` form of question IDs. A line matching the question answer rule (S-DEV-046) is never a sign-off, and a sign-off line is never an answer. The element is: for a guard line, (file, pattern class, line hash); for a test, its test ID; for a `protected` or `verification_config` change, (file, hunk hash); for a dependency, (name, to-version); for `not_unit_observable`, the `fixes.target`.
   - **Spec-side loosening** is ARCH's (S-ARCH-044). Semantic loosening that no pattern sees is CC-4's job (S-DEV-031), and the human judges it from the decision summary.
 
-  *Depends on:* S-ARCH-044, S-ARCH-053, S-DEV-004, S-DEV-018, S-DEV-031, S-DEV-045, S-QA-040, S-QA-041, OD-DEV-1.
+  *Depends on:* S-ARCH-044, S-ARCH-053, S-DEV-004, S-DEV-018, S-DEV-031, S-DEV-045, S-DEV-046, S-QA-040, S-QA-041, OD-DEV-1.
 - **S-DEV-029** Regression-test check. On a `fix` PR, it runs the PR's added or changed tests that cite the `fixes.target` against the merge-base code with only those tests applied. They must build there, and at least one must fail with an assertion failure, as the runner's report classifies it, not an error, a setup failure or a build failure. All must pass on the head. A fix that can't be tested against the base code's interfaces uses `not_unit_observable` (S-DEV-010). Like S-GEN-067's symptom check, this proves the test sees the defect. *Depends on:* S-GEN-067, S-DEV-010, S-DEV-016.
 - **S-DEV-030** Replay check, the guard of the `dev-upkeep` lane (S-DEV-037). It re-runs each `tool_runs[]` entry with the base branch's `upkeep_tools` at its pinned version, on the base commit, over the listed paths. It reports whether the result equals the head byte for byte (replay-verified), which S-DEV-018 also uses. A PR is lane-eligible only when:
   - it is replay-verified, and `residual_edits` is empty;
   - it touches no `dependency_files`, `protected`, `verification_config`, `generated`, `unit_tests` or other test path;
   - the build and the area's whole suite pass unchanged.
 
-  The result is posted as a check status. Only the check, never the agent, marks a PR lane-eligible. *Depends on:* S-DEV-004, S-DEV-018, S-DEV-037.
+  Non-eligibility is a result, not a failure: the check passes and posts replay-verified and lane-eligible, with the reasons (S-DEV-046) in its output. It fails only when it can't run. Only the check, never the agent, marks a PR lane-eligible. *Depends on:* S-DEV-004, S-DEV-018, S-DEV-037, S-DEV-046.
 - **S-DEV-043** Generated code. `generated` paths change only as the output of a `generators` entry (S-DEV-004). The generator check re-runs a generator, with the base branch's declaration and the head's inputs, when the PR touches its `outputs`, or when a DEV agent PR changes its `inputs`. A mismatch exists only then: the head's outputs differ byte for byte from the re-run. A mismatch is a hand edit, which is blocked (S-DEV-018). A PR that changes only inputs, such as an Architect PR changing an approved spec, is never a hand edit. The regeneration arrives in the implementing Developer PR. Clients and stubs generated from approved specs (S-ARCH-047) arrive this way, with the spec files as inputs. Where a stack doesn't commit generated code, `generated` is empty and CI builds it. *Depends on:* S-ARCH-021, S-ARCH-035, S-ARCH-047, S-DEV-004, S-DEV-018, S-DEV-027, S-DEV-042.
 - **S-DEV-044** Implementation status: the "requirement implemented" signal (completes OD-BA-2's knowledge-drafting trigger). The implementation check derives it from the blocks of merged PRs (S-DEV-009):
   - **AC:** `implemented` once a merged PR declares it `full`, and `partial` while merged PRs only declare it `partial`. A changed AC gets a new ID (S-BA-010), so it starts unimplemented;
@@ -257,27 +261,27 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
 
 ### Code checklist (reviewer/code)
 
-- **S-DEV-031** The checklist (closes the DEV part of OD-GEN-8, and carries OD-ARCH-1's `check: review` item). Item IDs are stable. A staff skill PR that removes or rewords a CC item is flagged by the checklist diff check, as in S-ARCH-044.
+- **S-DEV-031** The checklist (closes the DEV part of OD-GEN-8, and carries OD-ARCH-1's `check: review` item). Item IDs and classification codes are stable, and are DEV's checklist code list (S-DEV-046). A staff skill PR that removes or rewords a CC item is flagged by the checklist diff check, as in S-ARCH-044. Each finding's `classification` is one code from its item's row, or `other`.
 
-  | ID | Item | Finds |
-  | --- | --- | --- |
-  | CC-1 | Requirement fit | Behaviour no declared AC asks for; an AC declared `full` but partly built; a requirement reinterpreted instead of raised (S-DEV-008) |
-  | CC-2 | ADR constraints | A `check: review` constraint violated, missing from `constraints[]`, or marked `n/a` without a sound reason. Cites ADR-n/C-k (S-ARCH-026) |
-  | CC-3 | Interfaces | Units, error semantics or security requirements that differ from the declared version where the conformance check can't see them (S-ARCH-022) |
-  | CC-4 | Security | A new entry point without the authorisation the AC's `permissions` need; missing input validation; injection; secret handling; a `protected` change without a reason. Findings on exploitable weaknesses go private (S-DEV-019) |
-  | CC-5 | Tests and oracle | A declared AC with no citing test and no reason; an expected value read from the code under test; an unlabelled characterization test; a fix without a test that sees the defect (S-DEV-015) |
-  | CC-6 | Testability in code | A `provided` item of S-DEV-013 missing or broken |
-  | CC-7 | Data | Real personal data in fixtures or logs (S-DATA-004); production data in tests |
-  | CC-8 | Conventions and maintainability | `AGENTS.md` breaches, duplication, dead code, swallowed errors |
-  | CC-9 | Dependencies | A dependency without a reason, outside an ADR technology constraint, or a service that may fail S-DATA-006 |
+  | ID | Item | Finds | Classifications |
+  | --- | --- | --- | --- |
+  | CC-1 | Requirement fit | Behaviour no declared AC asks for; an AC declared `full` but partly built; a requirement reinterpreted instead of raised (S-DEV-008) | `unrequested`, `partial_as_full`, `reinterpreted` |
+  | CC-2 | ADR constraints | A `check: review` constraint violated, missing from `constraints[]`, or marked `n/a` without a sound reason. Cites ADR-n/C-k (S-ARCH-026) | `violated`, `undeclared`, `unsound_na` |
+  | CC-3 | Interfaces | Units, error semantics or security requirements that differ from the declared version where the conformance check can't see them (S-ARCH-022) | `units`, `error_semantics`, `security_req` |
+  | CC-4 | Security | A new entry point without the authorisation the AC's `permissions` need; missing input validation; injection; secret handling; a `protected` change without a reason. Findings on exploitable weaknesses go private (S-DEV-019) | `authz_missing`, `validation_missing`, `injection`, `secret_handling`, `protected_unreasoned` |
+  | CC-5 | Tests and oracle | A declared AC with no citing test and no reason; an expected value read from the code under test; an unlabelled characterization test; a fix without a test that sees the defect (S-DEV-015) | `ac_untested`, `oracle_from_code`, `unlabelled_characterization`, `fix_test_blind` |
+  | CC-6 | Testability in code | A `provided` item of S-DEV-013 missing or broken | `testability_missing`, `testability_broken` |
+  | CC-7 | Data | Real personal data in fixtures or logs (S-DATA-004); production data in tests | `personal_data`, `production_data` |
+  | CC-8 | Conventions and maintainability | `AGENTS.md` breaches, duplication, dead code, swallowed errors | `agents_md`, `duplication`, `dead_code`, `swallowed_error` |
+  | CC-9 | Dependencies | A dependency without a reason, outside an ADR technology constraint, or a service that may fail S-DATA-006 | `unreasoned`, `outside_adr`, `residency_risk` |
 
-  *Depends on:* S-GEN-015, S-DATA-004, S-DATA-006, S-ARCH-022, S-ARCH-026, S-DEV-008, S-DEV-013, S-DEV-015, S-DEV-019, OD-GEN-8, OD-ARCH-1.
+  **Severity:** `major`, the PR shouldn't merge until it is resolved; or `minor`. A `not ready` verdict carries at least one `major` finding, and any other verdict none. *Depends on:* S-GEN-015, S-DATA-004, S-DATA-006, S-ARCH-022, S-ARCH-026, S-DEV-008, S-DEV-013, S-DEV-015, S-DEV-019, S-DEV-046, OD-GEN-8, OD-ARCH-1.
 - **S-DEV-032** Output and evaluation:
-  - **Output:** one advisory comment per run, never an edit, with a digest pointer. It holds a verdict (ready, ready with questions, not ready); at most 7 findings as in S-BA-032, by severity, each with a finding ID derived from (CC ID, file and symbol, cited ID), a location, a suggestion and the cited IDs; questions in the S-BA-014 form; and a machine-readable block with the reviewed SHA and the finding IDs and classifications. Until the checklist qualifies, the comment is headed "not yet qualified".
+  - **Output:** one advisory comment per run, never an edit, with a digest pointer. It holds a verdict (ready, ready with questions, not ready); at most 7 findings as in S-BA-032, by severity, each with a finding ID derived from (CC ID, file and symbol, cited ID), a location, a suggestion and the cited IDs; questions in the S-BA-014 form; and a machine-readable block, written by the write stage, with the run's `run_id`, `agent` and `area` (S-GEN-074), the reviewed SHA, each finding's ID, CC ID, classification and severity, and each question in the common form (S-DEV-046). Private findings (S-DEV-019) stay out of the block. Until the checklist qualifies, the comment is headed "not yet qualified".
   - **Evaluation:** the default `reviewer/<other type>` row of S-GEN-045, unchanged. Its artifacts are product PRs (diff plus block), seeded to cover every CC item. Caps as in S-GEN-057.
   - **Escaped defects:** a merged `fix` PR attributed to a feature PR that `reviewer/code` reviewed (S-DEV-041) becomes a seeding input. The escaped PR itself never becomes a hidden or promotion task (S-GEN-028).
 
-  *Depends on:* S-GEN-028, S-GEN-045, S-GEN-057, S-GEN-062, S-BA-014, S-BA-032.
+  *Depends on:* S-GEN-028, S-GEN-045, S-GEN-057, S-GEN-062, S-GEN-074, S-BA-014, S-BA-032, S-DEV-019, S-DEV-046.
 
 ### Caps, records and prerequisites
 
@@ -352,10 +356,44 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
 
   *Depends on:* S-GEN-032, S-GEN-071, S-DEV-039.
 - **S-DEV-039** Outcome records. A nightly DEV check derives outcomes from the product repo and the tracker and emits them through the recorder (S-GEN-026) as `check_outcome` records (S-GEN-031).
-  - **Linked, per artifact:** one record per merged DEV PR, with `artifact_id` = the PR number and `drafting_run_id` = the run of the PR's first agent commit, read per merged PR (S-GEN-029). The run IDs of fix-up commits go in `role.fixup_run_ids`. Fields: `merged`, `human_commits_before_merge`, `reverted_14d`, `escaped_defect_30d`, `flags`. Requirement-defect items (`artifact_id` = item ref, with `confirmed` or `rejected` from operator verdicts read through the tracker) and design requests (`artifact_id` = comment ref, with `converted_14d`) are linked to the run that raised them. Comments carry no commit trailer, so the write stage puts its `run_id` in the machine-readable block of every comment it posts. The check reads that block only from comments authored by the staff-engineering identity, as S-BA-017 does for staff-review.
+  - **Linked, per artifact:** one record per merged DEV PR, with `artifact_id` = the PR number and `drafting_run_id` = the run of the PR's first agent commit, read per merged PR (S-GEN-029). The run IDs of fix-up commits go in `role.fixup_run_ids`. Fields: `merged`, `human_commits_before_merge`, `reverted_14d`, `escaped_defect_30d`, `flags`. Requirement-defect items (`artifact_id` = item ref, with `confirmed` or `rejected` from operator verdicts read through the tracker) and design requests (`artifact_id` = comment ref, with `converted_14d`) are linked to the run that raised them. Comments carry no commit trailer, so the write stage, never the model, puts its `run_id`, its `agent` (`developer` or `dev-upkeep`) and its `area` in the machine-readable block of every comment it posts (S-GEN-074). No read-stage schema holds these fields. The block lists each defect item and design request as `{id, target, kind or need}`, with IDs assigned in comment order, and each question in the common form (S-BA-058, S-DEV-046). The Architect and DevOps also post as staff-engineering, so the check emits only items whose block names a DEV agent, and never another role's item (S-ARCH-052, S-ARCH-055). The check reads that block only from comments authored by the staff-engineering identity, as S-BA-017 does for staff-review.
   - **Unlinked nightly findings,** keyed per S-GEN-031: waiting tickets (ticket ref); open PRs whose ACs stopped being ready (PR number plus AC ID); declared ACs without a citing test (AC ID); PRs that hit the fix-up limit (PR number).
 
-  The ops stage job computes S-DEV-038 from these records. *Depends on:* S-GEN-026, S-GEN-029, S-GEN-031, S-GEN-071, S-BA-017, S-DEV-034, S-DEV-038, S-DEVOPS-021.
+  The ops stage job computes S-DEV-038 from these records. *Depends on:* S-GEN-026, S-GEN-029, S-GEN-031, S-GEN-071, S-BA-017, S-BA-058, S-ARCH-052, S-ARCH-055, S-DEV-034, S-DEV-038, S-DEV-046, S-DEVOPS-021.
+
+### Experience code lists
+
+- **S-DEV-046** Experience code lists (closes DEV's part of OD-GEN-11). The harvest (S-GEN-074, S-DEVOPS-061) and the report (S-GEN-075) validate DEV items against these lists. They ship versioned in human-only `schemas/` (S-GEN-025): the CC list in staff-review, next to the `reviewer/code` read-stage schema, and the rest in staff-engineering. The harvest reads them at the versions pinned in the base branch's `.staff/plugins.lock`. A code never gets a new meaning; a retired code stays listed as retired, so older records still resolve. Any other value counts as `other` (S-GEN-074).
+
+  | Source (S-GEN-074) | Codes |
+  | --- | --- |
+  | Reviewer finding | CC-1 to CC-9, their classifications, and severity `major` or `minor` (S-DEV-031) |
+  | Requirement-defect item | S-BA-048's kinds, from staff-product's schema. DEV adds none |
+  | Design request | `need` (S-DEV-008): `interface`, `element`, `dependency`, `data`, `technology`, `testability`, and `deployment`, which DEVOPS adds (S-DEVOPS-008, -063) |
+  | Question | `kind` (S-DEV-021): Developer `trade_off`, `defect_fields`, `context_gap`; `reviewer/code` `clarification`. DEV uses no option codes |
+  | Failed required check | Check reason codes below, in the check-run reason block (S-DEVOPS-020) |
+  | Harness refusal | Harness refusal codes below. Schema and write-action refusals use staff-core's codes (S-SEC-003) |
+
+  **Blocks and questions.** The write stage writes every block, with its `agent` and `area` (S-GEN-074) and write-stage IDs for defect items, design requests and questions (S-DEV-039, S-BA-058). S-DEV-039 and the harvest attribute an item to a DEV agent only by that `agent` field, since the Architect and DevOps post as the same identity. Questions use the common form and its one answer rule, which pick the chosen option or `free` (S-BA-014; `docs/decisions.md`, 2026-12-05). Only the kinds above are DEV's.
+
+  **Check reason codes** (S-DEV-027):
+  - every DEV check: `code_map_missing` (S-DEV-004), `check_error` (failed closed);
+  - citation scan (S-DEV-016): `cite_unknown`, `cite_retired`;
+  - PR contract check (S-DEV-010): `summary_missing`, `block_invalid`, `prose_over_limit`, `multi_ticket`, `multi_area`, `size_over`, `unknown_id`, `ac_not_ready`, `design_pending`, `version_not_approved` (S-DEV-007), `fix_without_regression_test`, `drift_still_fires`;
+  - code diff check (S-DEV-018, -028), one code per flag class, so a sign-off request reads apart from a block. A `flag_` code fails only while it has no sign-off (S-ARCH-053): `flag_test_removed`, `flag_test_skipped`, `flag_assertion_removed`, `flag_assertion_uncited`, `flag_assertion_count`, `flag_assertion_in_refactor` (replay-verified codemod output), `flag_guard_line`, `flag_suppression`, `flag_protected`, `flag_verification_config`, `flag_dependency`, `flag_not_unit_observable`; `block_protected_delete`, `block_config_delete`, `block_assertion_in_refactor`;
+  - generator check (S-DEV-043): `generated_mismatch`;
+  - regression-test check (S-DEV-029): `regtest_no_base_build`, `regtest_no_assertion_failure`, `regtest_head_failing`;
+  - replay check (S-DEV-030), result reasons in a passing check, so never harvested as failures: `replay_mismatch`, `residual_edits`, `excluded_path`, `suite_not_green`.
+
+  **Sign-off codes.** The list marks every `flag_` code `signoff`. A flag on a `dev:dependency` bump or a migration is expected, yet its first run on a head fails before the sign-off. So these codes count only toward the agent's flag rate (S-GEN-075).
+
+  **Harness refusal codes** (S-GEN-029 `refusal_codes`):
+  - **Whole output, run ends `crashed`** (Developer and `dev-upkeep`, S-DEV-021): `path_out_of_scope`, `parse_failed`, `secret_found`, `binary_content`, `size_over`, `unknown_target` (an item or `fixes.target` naming an ID absent at the base; an element that no version has yet is named in `missing`, S-DEV-008), and `case_clash`. A case clash is a path the run adds, modifies or renames to, whose name up to the first dot equals, ignoring case only, the name up to the first dot of another file in the same directory at the base or in the output (deleted files excluded), for example `planView.test.ts` beside `PlanView.tsx`. A case-only rename of one file counts too, because the base still holds its `from`; the human makes such renames;
+  - **Item fallback, run keeps its status** (S-DEV-042 gate, head-only failures): `build_failed`, `base_test_regressed`, `added_test_failed`. `files[]` and `pr` are dropped; the other items are posted;
+  - **`dev-upkeep` only:** `upkeep_tool_unknown`, a `tool_runs[]` entry not in the base's `upkeep_tools` at its version (S-DEV-030);
+  - **`reviewer/code`** (staff-review): `findings_over_cap` (S-DEV-032), `classification_mismatch` (a classification outside its CC item's row), `verdict_severity_mismatch` (S-DEV-031).
+
+  *Depends on:* S-GEN-025, S-GEN-029, S-GEN-071, S-GEN-074, S-GEN-075, S-SEC-003, S-BA-014, S-BA-048, S-BA-058, S-ARCH-053, S-DEV-004, S-DEV-007, S-DEV-008, S-DEV-010, S-DEV-016, S-DEV-018, S-DEV-021, S-DEV-027 to S-DEV-032, S-DEV-039, S-DEV-042, S-DEV-043, S-DEVOPS-008, S-DEVOPS-020, S-DEVOPS-061, S-DEVOPS-063.
 
 ### Interfaces with other roles
 
@@ -371,12 +409,13 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
   | Fix PRs, test-gap notes, escaped-defect seeds (S-DEV-017) | DEV → QA (OD-DEV-2), the seeding agent |
   | Requirement-defect items; design requests (S-DEV-008) | DEV → BA; the human and ARCH |
   | Code and `.staff/code.yml` patterns | DEV → DEVOPS (build and deploy), QA |
+  | Experience code lists (S-DEV-046) | DEV → the harvest (S-DEVOPS-061) and the experience report (S-GEN-075) |
   | Ready ACs, rules, test conditions, BA trace matrix | BA (S-BA-048) → DEV |
   | IF versions, ADRs, components, drift tickets, ARCH trace matrix | ARCH (S-ARCH-047) → DEV |
   | Independent tests, mutation survivors, healer labels, defect tickets | QA (OD-DEV-1, OD-DEV-2) → DEV |
   | Builds, required checks, tokens, reports, event routing | DEVOPS (S-DEVOPS-017, -018, -020, -021, -024, -031, -038) → DEV |
 
-  *Depends on:* S-BA-008, S-BA-023, S-BA-048, S-ARCH-047, S-DEV-043, S-DEV-044, S-DEV-045, S-DEVOPS-017, S-DEVOPS-018, S-DEVOPS-020, S-DEVOPS-021, S-DEVOPS-024, S-DEVOPS-031, S-DEVOPS-038, OD-DEV-1, OD-DEV-2.
+  *Depends on:* S-GEN-075, S-BA-008, S-BA-023, S-BA-048, S-ARCH-047, S-DEV-043, S-DEV-044, S-DEV-045, S-DEV-046, S-DEVOPS-017, S-DEVOPS-018, S-DEVOPS-020, S-DEVOPS-021, S-DEVOPS-024, S-DEVOPS-031, S-DEVOPS-038, S-DEVOPS-061, OD-DEV-1, OD-DEV-2.
 - **S-DEV-041** Escaped defects feed back:
   - **Metrics:** a merged `fix` PR is attributed to the feature PR that declared its target (S-DEV-038).
   - **Seeds:** the seeding agent reads merged `fix` PRs (target, regression test) from the product repo as seeding inputs for Developer fix tasks and `reviewer/code` PRs (S-GEN-026). The fixed item itself never becomes a hidden or promotion task (S-GEN-028).
@@ -398,6 +437,7 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
 | OD-GEN-8 (DEV part) | S-DEV-031, S-DEV-032 |
 | OD-GEN-9 (DEV part) | S-DEV-018, S-DEV-027 to S-DEV-030, S-DEV-043, S-DEV-045 |
 | OD-GEN-10 (DEV part) | S-DEV-014, S-DEV-015. QA side: S-QA-012 |
+| OD-GEN-11 (DEV part) | S-DEV-046, with the codes in S-DEV-021 (question kinds) and S-DEV-031 (CC classifications, severity) |
 | OD-TESTAB-3 | S-DEV-013 |
 | OD-TESTAB-6 | S-DEV-035 |
 | OD-BA-2 | S-DEV-007 (ready ACs only), S-DEV-009 (declaration), S-DEV-044 (the implemented signal that triggers knowledge drafting) |
@@ -408,7 +448,7 @@ No OD-DATA item is addressed to DEV: OD-DATA-1 is DevOps, and OD-DATA-2 is BA an
 
 ## Assumptions
 
-Items 1 and 14 list the values the human accepted as starting values. Item 2 applies a human decision. Items 3–13 and 15–21 are designer defaults. No *(proposed)* item is open.
+Items 1 and 14 list the values the human accepted as starting values. Item 2 applies a human decision. Items 3–13 and 15–23 are designer defaults. No *(proposed)* item is open.
 
 1. **Accepted values** *(starting value, `docs/decisions.md`, 2026-11-20, roles/developer round 1, auto-accepted recommendation)*:
    - at most 3 fix-up runs per PR (S-DEV-006); a weekly `dev-upkeep` run per area (S-DEV-006);
@@ -420,10 +460,10 @@ Items 1 and 14 list the values the human accepted as starting values. Item 2 app
    - escaped code defect rate: 30-day window, last 20, demotion above 25%. Live defect-item precision: last 20, demotion below 50%;
    - upkeep rework rate: 14-day window, last 20, ≤5% to hold for stage 3, >15% to demote;
    - design-request conversion: 14 days, last 20. Fix-up runs and characterization share: last 20.
-2. **Context budget (`docs/decisions.md`, 2026-11-20):** the 15k budget stays, measured at characters / 3.2, with the cap computed per S-GEN-009 (S-DEV-026). The figures below are as of the last measurement, taken after shared/'s closing sections moved on demand, newlines included. The release gate re-measures every pack, and the current cap is the one S-GEN-009 computes:
-   - **Always-loaded shared/:** 13,257 characters, about 4.14k tokens. The cap was about 34,745 characters.
-   - **Working agents:** the always-loaded part is 25,427 characters. With shared/, about 12.09k tokens.
-   - **`reviewer/code`:** the part above plus the checklist section (S-DEV-031, -032) is 28,281 characters. With shared/, about 12.98k tokens, within 15k and about 6.5k characters under the cap.
+2. **Context budget (`docs/decisions.md`, 2026-11-20):** the 15k budget stays, measured at characters / 3.2, with the cap computed per S-GEN-009 (S-DEV-026). The figures below are as of the last measurement (2026-12-05, after general round 25 and this doc's follow-up to it), shared/'s decisions only, newlines included. The release gate re-measures every pack, and the current cap is the one S-GEN-009 computes:
+   - **Always-loaded shared/:** 13,833 characters (security 5,902, data residency 4,466, testability 3,465), about 4.32k tokens. The cap is about 34,167 characters.
+   - **Working agents** (Developer, `dev-upkeep`): the always-loaded part is 26,800 characters. With shared/, about 12.70k tokens, about 7.4k characters under the cap.
+   - **`reviewer/code`:** the part above plus the checklist section (S-DEV-031, -032) is 30,784 characters. With shared/, about 13.94k tokens, within 15k and about 3.4k characters under the cap.
 
    Round 2 moved context (S-DEV-023), the interface source (S-DEV-012) and the security handling (S-DEV-019, -020) on demand, and put the new sandbox (S-DEV-042) and checks (S-DEV-043 to -045) there too. Human-owned items, path scope, triggers, readiness, the PR contract and the schemas stay always loaded.
 3. **`.staff/code.yml` (S-DEV-004):** code layouts are product-specific, so the paths and patterns DEV checks need live in one human-only product-contract file. S-GEN-017 now lists the file in the product-contract layout, and S-GEN-025 makes it human-only, like every other `.staff/` file.
@@ -447,6 +487,14 @@ Items 1 and 14 list the values the human accepted as starting values. Item 2 app
 19. **Overlap waits (S-DEV-024):** GEN's comment-on-the-other-PR rule suits documents, not code, so DEV waits instead. This is a stricter local rule, and S-GEN-060 is unchanged.
 20. **Check scope (S-DEV-027):** the blocking DEV checks apply only to DEV agent branches, so BA, ARCH and QA agent PRs never need a product-PR block. The generator check still guards `outputs` from every author, because a hand edit there is a hand edit whoever makes it. Changing a spec input alone never fails, because spec first is ARCH's flow (S-ARCH-021).
 21. **Red `main` (S-DEV-042):** "no base-passing test fails" replaces "all tests pass", so a run can fix a failing `main`, and failures it didn't cause are shown, not hidden.
+22. **Experience code lists (S-DEV-046; OD-GEN-11 is closed):** no new number.
+   - **Classifications** are the sub-cases of each CC item's "Finds" column, so a class key names a concrete miss a lesson can target. Severity has two levels tied to the verdict, so the harness can check it.
+   - **Flag codes** are sign-off requests, not errors. Their `flag_` prefix and `signoff` mark let the report and the human tell an expected flag (for example `flag_dependency` on a `dev:dependency` PR) from a `block_` code. S-GEN-075 counts them only toward a flag rate, which closed OD-DEV-4.
+   - **Refusals and the gate:** a gate failure counts as a refusal only when base code, after the model exits, sees it on the head alone. An unreachable mirror or environment is infrastructure (S-GEN-029). A base that doesn't build sets no code; the head must then build and pass the whole suite, so a run can still fix a broken `main` build (Assumption 21). The gate codes get an item fallback, because defect items, design requests and questions don't depend on the code building and S-DEV-008 needs them to go back. Every other refusal is whole-output.
+   - **`case_clash`** mirrors the harness check found in practice: names equal up to the first dot, ignoring case, in one directory. Such files collide on case-insensitive file systems and break module resolution there, because an import of `./planView` can resolve to `PlanView.tsx`.
+   - **Design requests** use `need` as their class code, and the staff-engineering list includes DEVOPS's `deployment`. Defect-item kinds stay S-BA-048's, so DEV and BA items share classes. Questions follow the common form (`docs/decisions.md`, 2026-12-05).
+   - **The CC list ships in staff-review,** whose harness validates `reviewer/code` output. DEV still owns its content (S-DEV-031).
+23. **Router starts (S-DEV-006):** `dev:upkeep` and `dev:bootstrap` dispatches and the weekly `dev-upkeep` run start only through `staff-router` (S-GEN-060, S-DEVOPS-017). The router routes on event metadata only, so the run's fetch step checks for new report items and ends without a model call when there are none.
 
 ## Open dependencies
 
@@ -470,6 +518,8 @@ Items 1 and 14 list the values the human accepted as starting values. Item 2 app
   - per-job tokens without the workflow-file permission for the Developer and `dev-upkeep` (S-DEV-003);
   - lint, deprecation and dependency reports per area as CI artifacts, through the package mirror (S-SEC-009);
   - how `protected` data migrations are applied at deploy time.
+
+- **OD-DEV-4 (general strategy): closed** by S-GEN-075 (sign-off codes). What it asked for: count a failed-check item whose code the owning list marks `signoff` (S-DEV-046's `flag_` codes; ARCH's and BA's flagged-diff codes alike) only as a flag rate per agent, never as a recurring class, a lesson target or a seeding candidate.
 
 ## Open questions
 
