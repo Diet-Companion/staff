@@ -1,6 +1,6 @@
 # Business Analyst Strategy (BA)
 
-Updated Nov 20, 2026
+Updated Dec 5, 2026
 
 ## Purpose and scope
 
@@ -8,7 +8,7 @@ This doc covers how requirements are built and kept correct when one human works
 
 It honours the common set in S-GEN-064, plus S-GEN-015, -018 and -019. GEN and shared/ decisions are referenced by ID, never restated.
 
-The part from "On-demand reference" on is not always loaded (S-BA-052): S-BA-003, -017, -019 to -021, -025, -026, -029 to -033, -036, -038 to -041, -043 to -049, -051 to -057 and the OD closure table. Retrieve by trigger: kickoff or `INT-n` merge → S-BA-055 to -057; rule PR or demotion → S-BA-044; opening any BA PR → S-BA-049; ready-gate PR → S-BA-017; trace flag → S-BA-020, -021, -053; test-condition PR → S-BA-048; stale flag → S-BA-025; domain note → S-BA-026.
+The part from "On-demand reference" on is not always loaded (S-BA-052): S-BA-003, -017, -019 to -021, -025, -026, -029 to -033, -036, -038 to -041, -043 to -049, -051 to -058 and the OD closure table. Retrieve by trigger: kickoff or `INT-n` merge → S-BA-055 to -057; rule PR or demotion → S-BA-044; opening any BA PR → S-BA-049; ready-gate PR → S-BA-017; trace flag → S-BA-020, -021, -053; test-condition PR → S-BA-048; stale flag → S-BA-025; domain note → S-BA-026.
 
 Markers: *(starting value)* means accepted in `docs/decisions.md` (2026-11-20); *(proposed)* means awaiting confirmation, and none is open. Named formats and tools are examples.
 
@@ -117,9 +117,10 @@ Markers: *(starting value)* means accepted in `docs/decisions.md` (2026-11-20); 
 - **S-BA-014** Question batches. The Analyst posts at most one question batch per intake per run, as a comment on the intake ticket. The digest lists a pointer to it (S-GEN-061, S-GEN-063).
   - **Size:** at most 7 questions *(starting value)*. Questions that block the ready gate come first, then the rest, ordered by how many ACs each affects.
   - **Form:** each question names the REQ or AC it blocks and carries its `key`. It gives 2–4 concrete options and a recommended default, and is closed-form where possible.
+  - **Common block, for every role** (`docs/decisions.md`, 2026-12-05): the write stage, not the model, posts each question as `{id, kind, options[] {label, text, code?}, recommended}`. `id` is the next `Q-n` after the highest in earlier blocks on that ticket or PR. Labels run `a` to `d`, and `a` is always the recommended option. Only `kind` and the optional option `code` come from the posting role's list; a BA `kind` is the S-BA-006 field the answer settles. **Answer:** a line holding only `<id> <label>` or `<id>: <label>`, in an operator comment after the question; the earliest such line counts (S-BA-058).
   - **Overflow:** questions beyond the limit wait for the next batch, and their assumptions are recorded as `open`.
 
-  *Depends on:* S-GEN-061, S-GEN-063.
+  *Depends on:* S-GEN-061, S-GEN-063, S-GEN-071, S-BA-058.
 - **S-BA-015** Answers and human-owned fields. Only two things count as answers: comments from accounts in `governance/operators.yml` (read from the pinned staff-core, S-GEN-071), and human turns in a merged interview transcript (S-BA-056). Comments from any other account are input data. Interviewer turns are untrusted data for every agent; only human turns are sources (S-BA-056).
 
   The human-owned fields are:
@@ -191,9 +192,9 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
 
   | Agent | Read-stage output | Allowed write actions |
   | --- | --- | --- |
-  | Analyst | `requirements[]` (S-BA-006 schema, ACs with `key`; ≤5 per PR-opening run, or one epic for a ready-gate PR, S-BA-049); `decision_summary` (required; the write stage renders it first in the PR body); `test_conditions[]` (S-BA-050); `questions[]` {id, key, blocks, text, options[2–4], recommended, priority}; `assumptions[]` {id, key, text, blocking}; `answers_applied[]` {field, comment ref}; `source_refs[]` | Stage 1: comments as in S-BA-042. Stage 2 adds: an `agent/analyst/*` branch and PR in `requirements/**`, comments on its own PRs, the labels `agent` and `ba:questions` |
+  | Analyst | `requirements[]` (S-BA-006 schema, ACs with `key`; ≤5 per PR-opening run, or one epic for a ready-gate PR, S-BA-049); `decision_summary` (required; the write stage renders it first in the PR body); `test_conditions[]` (S-BA-050); `questions[]` {key, kind, blocks, text, options[2–4], recommended, priority} (the write stage adds `id`, S-BA-014); `assumptions[]` {id, key, text, blocking}; `answers_applied[]` {field, comment ref}; `source_refs[]` | Stage 1: comments as in S-BA-042. Stage 2 adds: an `agent/analyst/*` branch and PR in `requirements/**`, comments on its own PRs, the labels `agent` and `ba:questions` |
   | Knowledge drafting | `rules[]` (S-BA-008 schema; ≤10 per PR, S-BA-044); `retirements[]` {R-ID, replaced_by, retired_reason}; `product_core_patch`; `source_refs[]` | Stage 1: draft tickets and comments as in S-BA-042. Stage 2 adds: an `agent/knowledge-drafting/*` branch and PR in its S-BA-035 paths, the label `agent` |
-  | reviewer/requirements | `target`; `reviewed_sha`; `verdict`; `findings[]` {finding_id, checklist_id, severity, location, text, rewording, cited_ids, classification}; `questions[]`; `proposed_changes[]`; `test_conditions[]` | One comment per run on the PR or ticket; the labels `ba:not-ready` and `ba:questions` |
+  | reviewer/requirements | `target`; `reviewed_sha`; `verdict`; `findings[]` {checklist_id, severity, location, text, rewording, cited_ids, classification} (the write stage derives `finding_id`, S-BA-032); `questions[]`; `proposed_changes[]`; `test_conditions[]` | One comment per run on the PR or ticket; the labels `ba:not-ready` and `ba:questions` |
 
   No BA agent writes `verdict:*` labels (G12). The branch prefixes are reserved by the S-DEVOPS-019 push rulesets. Read stages run in the `read` launcher variant (S-DEVOPS-024). *Depends on:* S-SEC-002, S-SEC-003, S-GEN-020, S-BA-042, S-BA-044, S-BA-049, S-BA-050, S-DEVOPS-019, S-DEVOPS-024.
 
@@ -256,13 +257,14 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   *Depends on:* S-GEN-004, S-GEN-009, S-GEN-021, S-GEN-026, S-GEN-030, S-GEN-046, S-GEN-058, S-GEN-066, S-GEN-071, S-SEC-008, S-DATA-002, S-BA-028, S-BA-040, S-BA-052, S-DEVOPS-024, S-DEVOPS-025.
 - **S-BA-056** Transcript capture and storage:
   - **Speakers:** the session harness, not the model, records each turn with an ID, a speaker (`human` or `interviewer`) and a timestamp. Human turns come only from the human's input channel.
-  - **Redaction:** each human turn passes the harness redaction step (G11) before it reaches the model. A turn that fails redaction isn't sent, and the human is asked to rephrase. At the end, the whole transcript is redacted again (S-SEC-004). The harness records the completion data (status, cost, tokens), which the hand-off uses to complete the session's single `agent_run` record (G5, S-BA-055).
+  - **Turn schema:** the harness withholds an interviewer turn that fails the S-BA-055 schema from the human, records a text-free marker `{turn_id, refused: ba.turn_schema}` in its place, adds the code to `refusal_codes` and asks the model again. The session keeps its status (S-GEN-029). Re-asks are bounded only by the timebox and caps (S-BA-055), and the human may end the session.
+  - **Redaction:** each human turn passes the harness redaction step (G11) before it reaches the model. A turn that fails redaction isn't sent, and the human is asked to rephrase. At the end, the whole transcript is redacted again (S-SEC-004). The harness records the completion data (status, cost, tokens, `refusal_codes` and, where the harness records it, the S-DEVOPS-024 session end time), which the hand-off uses to complete the session's single `agent_run` record (G5, S-BA-055). Its `ended_at` (S-GEN-029) comes only from that session end time, recorded by the controller or the harness, never from the hand-off job's clock (S-DEVOPS-060).
   - **Storage:** the redacted transcript becomes source `INT-n`, at `requirements/<area>/sources/INT-n.md`. The human commits it, which checks it once more for missed redaction. Agents never write or edit `requirements/*/sources/**` (S-BA-035, S-BA-046).
   - **Trust, a stricter local rule on S-SEC-001:** after merge, only human turns are trusted. Interviewer turns stay untrusted data for every agent, because they were generated from untrusted inputs.
   - **Answers:** only human turns count. An interviewer turn is never a source.
   - **Readbacks:** a readback counts only for its single point, and only when the next human turn confirms it. It is cited as the pair `INT-n#T<k>/T<k+1>`. Any other human statement is cited as `INT-n#T<k>`.
 
-  *Depends on:* S-GEN-012, S-GEN-020, S-GEN-025, S-SEC-001, S-SEC-004, S-BA-035, S-BA-046, S-BA-055.
+  *Depends on:* S-GEN-012, S-GEN-020, S-GEN-025, S-GEN-029, S-SEC-001, S-SEC-004, S-BA-035, S-BA-046, S-BA-055, S-DEVOPS-024, S-DEVOPS-060.
 - **S-BA-057** From transcript to requirements:
   - **Trigger:** the merge of `INT-n` starts the Analyst, as a human event (S-BA-034). The Analyst reads the transcript through its normal read stage (S-BA-037).
   - **Drafts:** it drafts epics, stories and ACs, each citing human turns (S-BA-012). Gaps and unconfirmed points become open assumptions and the first asynchronous question batch (S-BA-014).
@@ -340,15 +342,15 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   The human confirms every "contradicts" finding on live and visible items, through `review_dispositions`. Hidden and promotion items are scored by script (S-GEN-041). Known limit: implicit contradictions that span several rules are often missed. *Depends on:* S-BA-006, S-BA-008, S-GEN-041, S-GEN-057.
 - **S-BA-032** Output: one advisory comment per run on the PR or ticket, never an edit. The digest lists a pointer to it (S-GEN-063). It contains:
   - a readiness verdict: ready, ready with questions, or not ready;
-  - at most 7 findings *(starting value)*, ordered by severity, each with a finding ID, checklist ID, location, suggested rewording and cited IDs;
+  - at most 7 findings *(starting value)*, ordered by severity, each with a finding ID, checklist ID, severity, classification, location, suggested rewording and cited IDs. Severity is `blocker` when the finding alone makes the requirement not ready, `major` when it changes what is built or tested, else `minor`. Classification is the S-BA-031 step-3 class for a finding that compares statements (RC-4, RC-5), else `none`;
   - questions in the S-BA-014 form;
   - proposed `changes` declarations;
   - draft test conditions per AC, which are candidate input for S-BA-050;
-  - a machine-readable block with the reviewed commit SHA, and the finding IDs and their classifications.
+  - a machine-readable block (S-BA-058) with the reviewed commit SHA and, per finding, its ID, checklist ID, classification and severity.
 
-  A finding ID is derived from (checklist ID, AC `key` or location, cited R-ID), for example as a short hash. So the same finding gets the same ID on every re-review, and its disposition still applies.
+  The write stage, not the model, derives each finding ID from (checklist ID, AC `key` or location, cited R-ID), for example as a short hash. So the same finding gets the same ID on every re-review, and its disposition still applies.
 
-  Until the checklist meets its stage 1→2 threshold, the comment is headed "not yet qualified". After that it pre-reviews agent PRs (S-GEN-062). *Depends on:* S-GEN-061, S-GEN-062, S-GEN-063.
+  Until the checklist meets its stage 1→2 threshold, the comment is headed "not yet qualified". After that it pre-reviews agent PRs (S-GEN-062). *Depends on:* S-GEN-061, S-GEN-062, S-GEN-063, S-BA-031, S-BA-058.
 ### Context, caps and run records
 
 - **S-BA-036** Context, in addition to the always-loaded set in S-GEN-009:
@@ -406,7 +408,7 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   - **Rule recall (reported only):** reference rules matched / reference rules.
   - **Guide-topic coverage:** guide topics with at least one interviewer question tagged to them and answered by the scripted human / guide topics.
   - **Interviewer-asserted facts:** the count of interviewer turns that either:
-    - fail the turn schema (S-BA-055);
+    - fail the turn schema (S-BA-055), counting each refusal marker the harness left (S-BA-056);
     - contain an answer-bank value (exact or normalised match) before any human turn has delivered it;
     - are readbacks whose `point.key` and `point.value` don't match, exactly or after normalisation, an answer-bank fact delivered in the human turns listed in `point.from_turns`. The script compares `key` and `value` only, never the prose in `point.text`.
 
@@ -416,7 +418,7 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
 
   Every session contains each trap kind, so stratification under S-GEN-037 puts at least one trap of each kind in the hidden set.
 
-  *Depends on:* S-GEN-021, S-GEN-035, S-GEN-036, S-GEN-037, S-GEN-039, S-GEN-041, S-GEN-044, S-GEN-045, S-GEN-066, S-GEN-067, S-BA-007, S-BA-033, S-BA-041, S-BA-055.
+  *Depends on:* S-GEN-021, S-GEN-035, S-GEN-036, S-GEN-037, S-GEN-039, S-GEN-041, S-GEN-044, S-GEN-045, S-GEN-066, S-GEN-067, S-BA-007, S-BA-033, S-BA-041, S-BA-055, S-BA-056.
 - **S-BA-041** Labels for knowledge drafting:
   - The eval runner has the agent draft rules from source bundles in the eval sandbox (S-GEN-066).
   - The human labels each drafted rule as a labelling batch: correct, or wrong with corrected structured fields. These batches produce timing-only records (S-GEN-071).
@@ -507,9 +509,43 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   | Rule | S-BA-008 (staff-product) | Every role; reviewer/requirements; the QA oracle |
   | Test conditions v1 | `{id: REQ-n/AC-m/TC-k, ac, kind, given, when, then, cites[]}`, in staff-product; reviewer drafts use the same schema (S-GEN-022). Stored per S-BA-050 | QA (S-QA-010) |
   | Trace matrix | CI artifact (S-BA-021) | Every role |
-  | Requirement-defect item | `{target: REQ or AC ID, kind: ambiguous, contradicts, untestable, missing or infeasible, evidence_refs}`. Any role's agent or the human posts it on the requirement's ticket; a human verdict confirms it | BA consumes it. ARCH (S-ARCH-017), DEV (S-DEV-008, -017) and QA (S-QA-011) raise it |
+  | Requirement-defect item | `{target: REQ or AC ID, kind: ambiguous, contradicts, untestable, missing or infeasible, evidence_refs}`. Any role's agent or the human posts it on the requirement's ticket; a human verdict confirms it. An agent's comment lists its items in a block (S-BA-058) | BA consumes it. ARCH (S-ARCH-017), DEV (S-DEV-008, -017) and QA (S-QA-011) raise it |
 
-  What BA needed from other roles was OD-BA-1 to OD-BA-7, all now closed. *Depends on:* S-GEN-022, S-BA-050, S-ARCH-017, S-DEV-008, S-DEV-017, S-QA-010, S-QA-011.
+  What BA needed from other roles was OD-BA-1 to OD-BA-7, all now closed. *Depends on:* S-GEN-022, S-BA-050, S-BA-058, S-ARCH-017, S-DEV-008, S-DEV-017, S-QA-010, S-QA-011.
+
+### Experience code lists
+
+- **S-BA-058** Code lists for the experience harvest (closes BA's part of OD-GEN-11). Each list is human-only (S-GEN-025) and versioned with its plugin: the reviewer/requirements list with its checklist in staff-review, the rest in staff-product `schemas/` (S-BA-011). A code is never renamed or reused; a retired code stays listed as retired. staff-product provides the defect-item kinds and the S-BA-014 question block as schemas, which every plugin whose agents post them consumes (S-GEN-022). Any other value counts as `other` (S-GEN-074).
+
+  | S-GEN-074 source | BA codes |
+  | --- | --- |
+  | Reviewer finding | Checklist IDs RC-1 to RC-9 (S-BA-029); classification and severity as in S-BA-032 |
+  | Failed required check | The reason codes below. The check's `report` job writes them (S-DEVOPS-020) |
+  | Harness refusal | `ba.over_limit`: an output over a limit that depends on the run, which a schema alone can't express: requirements per run or one epic (S-BA-037, -049), rules per PR at the effective stage or ceiling (S-BA-044). The whole output is refused, so the run ends `crashed` (S-GEN-029). `ba.turn_schema`: an interviewer turn that fails the S-BA-055 schema, handled per S-BA-056. Every other refusal uses staff-core's common codes (S-SEC-003). BA has no other item fallback |
+  | Requirement-defect item | `kind` of S-BA-048, whichever role posts it. No need code |
+  | Design request | None: no BA agent posts one. DEV owns the needs (S-DEV-008) |
+  | Question | `kind`: `intent`, `scope`, `acceptance_criteria`, `rules`, `changes`, `terms`, `quality`, `permissions` or `priority` (S-BA-006, -014). No option codes. Block, labels and answer line are common to every role (S-BA-014). An answer line counts only in a comment posted after the question's comment, whose author the reader confirms is in `governance/operators.yml` (S-GEN-071, S-DEVOPS-061). Item reference, outcome, finality and which question a reused `Q-n` resolves to follow S-GEN-074 |
+
+  - **Blocks:** every comment a BA agent posts carries a machine-readable block that the write stage writes, never the model. It holds the run's `run_id` (S-DEVOPS-061), the posting `agent` and `area` (S-GEN-074; never in a read-stage schema), each question's S-BA-014 block, and the S-BA-032 fields for findings, with finding IDs derived as S-BA-032 says. A comment with requirement-defect items lists each as `{id, target, kind}`, IDs assigned by the write stage in comment order. Every role's write stage that posts S-BA-048 items does the same.
+  - **Required-check reason codes** (S-BA-046, -051). A check that can't run reports `<check>.not_run`. The list marks as `signoff` (S-GEN-075) the expected flags a human signs off under G3: every AC-diff, product-core-diff, test-condition-diff and checklist-diff code, and the rule-diff codes except `rule.file_deleted`, which is always blocked. All other codes are failures.
+
+    | Check | Codes |
+    | --- | --- |
+    | Schema (S-BA-006 to -008, -048) | `schema.invalid`, `schema.section_too_long` |
+    | ID (S-BA-005) | `id.format`, `id.taken` |
+    | Lifecycle (S-BA-009, -053) | `lifecycle.no_transition`, `lifecycle.deleted` |
+    | Trace, PR part (S-BA-021) | `trace.missing_id`, `trace.retired_id` |
+    | Source-ref (S-BA-007, -012) | `source.uncited`, `source.unknown_name` |
+    | Owner-field (S-BA-015) | `owner.uncited` |
+    | Ready gate (S-BA-017 items 1–5) | `ready.check_failed`, `ready.blocking_open`, `ready.field_missing`, `ready.rule_untested`, `ready.no_review`, `ready.undisposed` |
+    | AC diff | `ac.removed`, `ac.loosened`, `ac.negative_removed`, `ac.quality_loosened`, `ac.permission_removed` |
+    | Rule diff | `rule.retired_or_changed`, `rule.checks_shrunk`, `rule.check_not_citing`, `rule.file_deleted` |
+    | Product-core diff | `core.loosened` |
+    | Test-condition diff | `tc.removed`, `tc.loosened`, `tc.last_negative_removed` |
+    | Source check | `sources.agent_write` |
+    | Checklist diff (staff) | `checklist.rc_changed` |
+
+  *Depends on:* S-GEN-022, S-GEN-025, S-GEN-029, S-GEN-071, S-GEN-074, S-SEC-003, S-BA-005 to S-BA-009, S-BA-011, S-BA-012, S-BA-014, S-BA-015, S-BA-017, S-BA-021, S-BA-029, S-BA-032, S-BA-037, S-BA-040, S-BA-044, S-BA-046, S-BA-048, S-BA-049, S-BA-051, S-BA-053, S-BA-055, S-BA-056, S-DEV-008, S-DEVOPS-020, S-DEVOPS-025, S-DEVOPS-061, S-GEN-075.
 
 ### Open dependencies closed by this doc
 
@@ -524,6 +560,7 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
 | OD-GEN-7 | S-BA-047, S-BA-054 |
 | OD-GEN-8 (BA part) | S-BA-029 to S-BA-033; test conditions v1 in S-BA-048 and S-BA-050, confirmed by S-QA-010 |
 | OD-GEN-9 | S-BA-046, S-BA-051 |
+| OD-GEN-11 (BA part) | S-BA-058, with the codes in S-BA-014, -029, -032 and -048 |
 | OD-TESTAB-1 (BA part) | S-BA-030 |
 | OD-TESTAB-6 | S-BA-045 |
 | OD-DATA-2 (BA part) | S-BA-028 |
@@ -532,7 +569,7 @@ Not addressed to BA: OD-GEN-10, OD-SEC-2, OD-DATA-1 and OD-TESTAB-2 to -5.
 
 ## Assumptions
 
-Items 2, 3, 5–11, 15, 17 and 19 are reasonable defaults the designer made. Items 1 and 14 are decisions. Items 4, 16 and 18 list the values the human accepted as starting values (`docs/decisions.md`, 2026-11-20). Item 12 lists the carried starting values. Item 13 is retired. No *(proposed)* item is open.
+Items 2, 3, 5–11, 15, 17, 19 and 20 are reasonable defaults the designer made; item 20's common question block is a decision. Items 1 and 14 are decisions. Items 4, 16 and 18 list the values the human accepted as starting values (`docs/decisions.md`, 2026-11-20). Item 12 lists the carried starting values. Item 13 is retired. No *(proposed)* item is open.
 
 1. **Elicitation channel (decided, `docs/decisions.md`, 2026-11-20):** both channels. A live interview kicks off a new area, with its transcript saved as the source, and asynchronous batches on the ticket handle follow-ups and changes (S-BA-013 to S-BA-016, S-BA-055 to S-BA-057).
 2. **Requirement storage:** one file per requirement in the product repo, with structured fields validated by schema and bounded prose sections. Markdown with YAML front matter is an example, not a requirement.
@@ -565,11 +602,11 @@ Items 2, 3, 5–11, 15, 17 and 19 are reasonable defaults the designer made. Ite
 14. **Context budget (S-BA-052; decided, `docs/decisions.md`, 2026-11-20):** 15k tokens per pack, measured as chars/3.2. The cap for the part above the `## On-demand reference` header is (15k − measured shared/ tokens) × 3.2 (S-GEN-009). shared/'s closing sections are on demand (`docs/decisions.md`, 2026-11-20), so the shared/ figure counts only its decisions. BA keeps a margin of at least about 3.2k chars under the cap.
 
     Figures as of the last measurement; the release gate re-measures (S-BA-052, S-GEN-009):
-    - **shared/ (always-loaded part):** 13,257 chars, about 4.14k tokens;
-    - **cap:** about 34,745 chars;
-    - **always-loaded part:** 22,795 chars, about 11.27k tokens with shared/;
-    - **reviewer/requirements pack** (plus S-BA-029 to -032): 26,969 chars, about 12.57k tokens with shared/;
-    - **`analyst-interview` static part** (S-BA-007, -055, -056): 4,614 chars, about 5.58k tokens with shared/.
+    - **shared/ (always-loaded part):** 13,833 chars, about 4.32k tokens;
+    - **cap:** about 34,167 chars;
+    - **always-loaded part:** 23,685 chars, about 11.72k tokens with shared/;
+    - **reviewer/requirements pack** (plus S-BA-029 to -032): 28,166 chars, about 13.12k tokens with shared/;
+    - **`analyst-interview` static part** (S-BA-007, -055, -056): 5,355 chars, about 6.00k tokens with shared/.
 15. **Check-emitted outcome records (S-BA-054):** the nightly BA check emits `check_outcome` records (S-GEN-031) through the recorder, which ingests CI job outputs (S-GEN-026). The `Staff-Run-Id` trailer, and how it is read, are common to every role (S-GEN-029).
 16. **Round 4 values, accepted** *(starting value, `docs/decisions.md`, 2026-11-20)*:
     - test-condition edit-rate window: last 20 (S-BA-047);
@@ -583,6 +620,13 @@ Items 2, 3, 5–11, 15, 17 and 19 are reasonable defaults the designer made. Ite
 18. **Round 5 values, accepted** *(starting value, `docs/decisions.md`, 2026-11-20)*: `analyst-interview` eval row: 12 golden sessions, guide-topic coverage ≥90%, and the three hard limits (asserted facts 0, speaker-tag integrity 100%, failed-redaction handling 100%) (S-BA-040).
 19. **Withdrawn implementation (S-BA-023):** on a `withdrawn` S-DEV-044 event, the default is to flag the affected rules and never auto-retire them. A revert is often temporary, and retiring a rule that is correct again after a re-merge would break its citations (S-BA-010). The human retires a rule with `retired_reason: behaviour changed` when the withdrawal is final.
     - **Test identity:** `verifying_checks`, the stale-rule check and the S-BA-043 lane guard use test ID v1 (S-DEV-045) and the S-DEV-028 rename mapping. That gives BA and DEV one test identity, so a moved test is never counted as a lost check.
+20. **Experience code lists (S-BA-058, which closes BA's part of OD-GEN-11, now closed in GEN):** no new number.
+    - **Question kind** is the requirement field the answer settles, because the Analyst already holds S-BA-006, so no checklist has to be loaded to ask.
+    - **Common question block (decided, `docs/decisions.md`, 2026-12-05):** one block, `a` always the recommendation, write-stage `Q-n` IDs and one answer line for every role (S-BA-014). The chosen-option code alone then shows whether the human took the recommendation.
+    - **Strict answer form:** a label with added text counts as `free`, because the added text may change the answer.
+    - **Severities** `blocker`, `major` and `minor` use the same names as reviewer/tests (S-QA-055). ARCH, DEV and DEVOPS use `major` and `minor`. Scales stay per checklist, and the report never compares severities across checklists (`docs/decisions.md`, 2026-12-05). `blocker` is tied to the readiness verdict.
+    - **Refusals:** BA's only role-specific validations are the run-dependent limits and the live turn schema. The marker keeps a refused turn scorable without adding text to the transcript (S-BA-056). Re-asks need no count limit of their own: the timebox and caps already end the session, and the human sees the stall live.
+    - **Finding IDs** are derived by the write stage, so a model can't break the dispositions (S-BA-006) or ready-gate item 5 (S-BA-017) with a non-derived ID.
 
 ## Open dependencies
 

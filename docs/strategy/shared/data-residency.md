@@ -1,6 +1,6 @@
 # Shared: Data residency (DATA)
 
-Updated Nov 20, 2026
+Updated Dec 5, 2026
 
 Covers where model calls and stored data may go, and which data agents may handle. It applies to every agent, every staff identity and every CI job, in all disciplines. Role strategies reference these IDs and never restate them.
 
@@ -13,7 +13,7 @@ Markers: *(starting value)* = accepted by the human in `docs/decisions.md`. No *
 ## Where data may go
 
 - **S-DATA-002** Every model call goes to an endpoint in an allowed region. This covers working agents, the improver, the eval runner and LLM judge, the seeding agent, the strategy designer and the reviewer, and it applies to calls from CI too. An example is Claude on Bedrock or Vertex in EU regions. The endpoint is set once, in config only the human edits. Product workflows read it from `.staff/product.yml`. Staff workflows read it from `governance/ops-config/`, which must satisfy the residency of every product served. It is never kept in a CI variable that the ops jobs can write (S-GEN-069). The egress allowlist admits only that endpoint (S-SEC-007). *Depends on:* S-DATA-001, S-SEC-007, S-GEN-025, S-GEN-069.
-- **S-DATA-003** Stored data stays in an allowed region: the outcome store, transcripts, `staff-evals-private`, eval-private object storage, CI artifacts and logs. So do the runners that hold code or test data, and the host of the interactive sandbox (S-GEN-004). Where hosted runners can't guarantee the region, self-hosted runners in that region are used. *Depends on:* S-DATA-001, S-GEN-004, S-DEVOPS-028.
+- **S-DATA-003** Stored data stays in an allowed region: the outcome store (its ledger repo's issues and its object storage, S-GEN-010), transcripts, `staff-evals-private`, eval-private object storage, CI artifacts and logs. So do the runners that hold code or test data, and the host of the interactive sandbox (S-GEN-004). Where hosted runners can't guarantee the region, self-hosted runners in that region are used. *Depends on:* S-DATA-001, S-GEN-004, S-GEN-010, S-DEVOPS-028.
 
 ## Which data agents handle
 
@@ -29,10 +29,12 @@ Markers: *(starting value)* = accepted by the human in `docs/decisions.md`. No *
 - **S-DATA-007** Retention periods:
   - **Transcripts of live and visible-set runs:** 90 days *(starting value, `docs/decisions.md`, 2026-11-20)*.
   - **Hidden-run and promotion-run records and transcripts** (eval-private object storage, S-GEN-065): kept until the hidden task rotates to visible, or until that agent's promotion set is rebuilt. That covers leak checks. At that point the eval runner releases the items the human must review to the outcome store (S-GEN-041). The eval-private copies are deleted within 90 days of release *(starting value)*.
-  - **Run records:** kept for the life of the project. They hold no transcripts or raw inputs. They do hold redacted structured fields and short free text (S-SEC-002), which counts as untrusted (S-SEC-001). While run records still live in CI artifacts, they are moved to the database before the artifacts expire.
+  - **Run records:** kept for the life of the project, in the ledger repo or under `eval-records/` (S-GEN-010), with no expiry rule on either. They hold no transcripts or raw inputs. They do hold redacted structured fields and short free text (S-SEC-002), which counts as untrusted (S-SEC-001).
+  - **The eval runner's scoring state** (eval-private storage, S-GEN-010): scores and counts only, kept like run records, not under the hidden-run rule.
+  - **`private-findings/` objects:** kept until the human files and deletes them (S-GEN-063).
 
-  *Depends on:* S-GEN-012, S-GEN-038, S-GEN-041, S-GEN-065.
-- **S-DATA-008** Every item in a store outside Git (outcome store, object storage, CI artifacts) is keyed by `run_id`, so one run's data can be deleted across those stores. Deleting a run also deletes the `check_outcome` records whose `drafting_run_id` matches it (S-GEN-031). Content that reached a Git repo through a merged PR can only be removed by a history rewrite, which is a manual action by the human. *Depends on:* S-GEN-029, S-GEN-031.
+  *Depends on:* S-GEN-010, S-GEN-012, S-GEN-038, S-GEN-041, S-GEN-063, S-GEN-065.
+- **S-DATA-008** Every item in a store outside Git (outcome store, object storage, CI artifacts) is keyed by `run_id`, so one run's data can be deleted across those stores. Deleting a run also deletes the `check_outcome` and `experience` records that name it as `drafting_run_id` or `source_run_id` (S-GEN-031, S-GEN-074). Content that reached a Git repo through a merged PR can only be removed by a history rewrite, which is a manual action by the human. *Depends on:* S-GEN-029, S-GEN-031, S-GEN-074.
 
 ## Assumptions
 
@@ -42,7 +44,7 @@ Markers: *(starting value)* = accepted by the human in `docs/decisions.md`. No *
 
 ## Open dependencies
 
-- **OD-DATA-1 (DevOps):** region placement of runners, CI artifacts, the outcome database and object storage (S-DATA-003). **Closed** by S-DEVOPS-028.
+- **OD-DATA-1 (DevOps):** region placement of runners, CI artifacts, the outcome store (ledger repo and object storage) and eval-private object storage (S-DATA-003). **Closed** by S-DEVOPS-028.
 - **OD-DATA-2 (business analyst, test engineer):** the redaction path for production-derived sources that their agents read (S-DATA-004). **Closed:** BA by S-BA-028, QA by S-QA-048.
 
 ## Open questions

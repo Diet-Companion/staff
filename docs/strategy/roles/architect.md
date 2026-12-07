@@ -1,6 +1,6 @@
 # Architect Strategy (ARCH)
 
-Updated Nov 20, 2026
+Updated Dec 5, 2026
 
 ## Purpose and scope
 
@@ -122,7 +122,7 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
   - `accepted` and `rejected` entries in `review_dispositions`, and `review_waiver`;
   - sign-offs on flagged diffs (S-ARCH-053).
 
-  Answers count as in S-BA-015. The ARCH owner-field check fails an agent commit that sets one of these fields without citing an operator answer. *Depends on:* S-BA-015, S-ARCH-023, S-ARCH-053.
+  Answers count as in S-BA-015. The ARCH owner-field check fails an agent commit that sets one of these fields without citing an operator answer. For `decision.chosen`, it reads the cited answer's label, maps it through that question's block to an option key (S-ARCH-055), and fails a `chosen` that differs. *Depends on:* S-BA-015, S-ARCH-023, S-ARCH-053, S-ARCH-055.
 
 ## Interfaces
 
@@ -177,11 +177,13 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
 
   | Agent | Starts when |
   | --- | --- |
-  | Architect | A ready-gate PR merges with a quality REQ pending (S-ARCH-015). An operator applies `arch:design`. An operator dispatches `arch:bootstrap` for an area: one run per component or interface, drafted with `provenance: as-built`. The human answers on a design PR or drift ticket, or submits a review on an Architect PR. The nightly run reports new drift, an unanswered quality REQ, or an ARCH artifact citing a retired or changed ID. Or the BA trace check (S-BA-021) flags an ARCH artifact citing a retired or changed BA ID |
-  | `arch-upkeep` | One nightly run across all areas, when product PRs that touch mapped code merged that day or mapping findings exist. It runs in the concurrency group of the `system` area (S-ARCH-013, S-GEN-060), and works area by area, oldest change first. It stops before its cap. The remaining areas wait for the next night, and the digest lists them. Overlap with open Architect PRs follows S-GEN-060. Overview updates for the acceptances merged since the last one are batched weekly *(starting value)* into that run |
+  | Architect | A ready-gate PR merges with a quality REQ pending (S-ARCH-015). An operator applies `arch:design`. An operator dispatches `arch:bootstrap` for an area, as a `staff-router` dispatch: one routed start drafts at most 8 components *(starting value, `docs/decisions.md`, 2026-12-05)*, each as its own run with `provenance: as-built` (S-ARCH-039). The human answers on a design PR or drift ticket, or submits a review on an Architect PR. The nightly run reports new drift, an unanswered quality REQ, or an ARCH artifact citing a retired or changed ID. Or the BA trace check (S-BA-021) flags an ARCH artifact citing a retired or changed BA ID |
+  | `arch-upkeep` | One nightly run across all areas, when product PRs that touch mapped code merged that day or mapping findings exist. It starts as a router schedule event, and the router's call job puts it in the group of the area that `.staff/areas.yml` maps `architecture/overview.md` to (S-ARCH-013, S-GEN-060). It works area by area, oldest change first. It stops before its cap. The remaining areas wait for the next night, and the digest lists them. Overlap with open Architect PRs follows S-GEN-060. Overview updates for the acceptances merged since the last one are batched weekly *(starting value)* into that run |
   | `reviewer/architecture` | A PR touching `architecture/**` becomes ready for review, or its review is re-requested |
 
-  *Depends on:* S-GEN-005, S-GEN-060, S-BA-021, S-BA-034, S-ARCH-013, S-ARCH-015, S-ARCH-027, S-ARCH-030, S-DEVOPS-017, S-DEVOPS-031, OD-GEN-1.
+  Every ARCH agent start goes through the router (S-GEN-060, S-DEVOPS-017). ARCH agent workflows have no schedule or dispatch trigger and no concurrency group of their own: the router's call job carries the area's group. ARCH check jobs use none (S-DEVOPS-031).
+
+  *Depends on:* S-GEN-005, S-GEN-060, S-BA-021, S-BA-034, S-ARCH-013, S-ARCH-015, S-ARCH-027, S-ARCH-030, S-ARCH-039, S-DEVOPS-017, S-DEVOPS-031, OD-GEN-1.
 - **S-ARCH-035** Path scope (closes the agent-scope part of OD-GEN-2 for ARCH). The scope lint (G2) enforces it by branch prefix (S-ARCH-003). It also fails an ARCH agent commit that has no `Staff-Run-Id` trailer (S-GEN-029).
 
   | Agent | Writes | Never writes |
@@ -240,9 +242,9 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
 
   | Agent and trigger | Retrieves |
   | --- | --- |
-  | Architect: design need or `arch:bootstrap` | S-ARCH-006 to -010 (fields), -019 (gate), -022 (compatibility), -026 (conformance rules), -044 (diff checks) |
-  | Architect: human answer on a design PR | S-ARCH-019 item 6 (re-review), -053 (sign-off form) |
-  | Architect: drift batch | S-ARCH-026, -027 |
+  | Architect: design need or `arch:bootstrap` | S-ARCH-006 to -010 (fields), -019 (gate), -022 (compatibility), -026 (conformance rules), -044 (diff checks), -055 (comment blocks) |
+  | Architect: human answer on a design PR | S-ARCH-019 item 6 (re-review), -053 (sign-off form), -055 (label to option key) |
+  | Architect: drift batch | S-ARCH-026, -027, -055 |
   | `arch-upkeep`: nightly run | S-ARCH-007, -010, -044 (component and overview checks), -050 (lane class) |
   | `reviewer/architecture`: any run | S-ARCH-019 item 6, -022, -023. S-ARCH-031 to -033 are its always-loaded checklist (S-ARCH-036) |
 
@@ -308,7 +310,7 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
   3. every driver is a ready REQ, an accepted QAS, or an operator comment ref;
   4. every ID in `affects`, `provides`, `consumes` and `allowed_dependencies` exists;
   5. every new or changed component has a complete `testability` field (S-ARCH-025);
-  6. a `reviewer/architecture` result exists for a commit whose fields match the head, ignoring `decision`, `status`, answer entries in `sources`, and the `review_*` fields. Every AR-1 "conflicts" finding has a `review_dispositions` entry. Alternatively, `review_waiver` cites an operator comment for this revision. An option added after the human's answer always needs a new review.
+  6. a `reviewer/architecture` result exists for a commit whose fields match the head, ignoring `decision`, `status`, answer entries in `sources`, and the `review_*` fields. Every AR-1 finding classified `conflicts` (S-ARCH-031) has a `review_dispositions` entry. Alternatively, `review_waiver` cites an operator comment for this revision. An option added after the human's answer always needs a new review.
 
   The human judges the semantic items from the decision summary: whether the options are real, the trade-offs fair, and the choice sound. *Depends on:* S-ARCH-018, S-ARCH-020, S-ARCH-022, S-ARCH-025, S-ARCH-044, S-ARCH-053.
 - **S-ARCH-022** Compatibility rules. The compatibility check combines a diff tool for the spec's format (for example an OpenAPI diff, GraphQL Inspector or `buf breaking`) with these rules. A diff to an existing element is **breaking** if it does any of these:
@@ -374,7 +376,7 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
   - **QAS:** a `measure` loosened or removed; `addressed_by` set to `gap`; a retirement without `replaced_by`.
   - **Conformance rules:** a rule removed or loosened.
   - **Overview:** a cited active ADR or QAS ID removed.
-  - **Checklist (staff repo):** a skill PR that removes or rewords an AR item.
+  - **Checklist (staff repo):** a skill PR that removes or rewords an AR item, or removes or renames a classification code (S-ARCH-031).
 
   The Architect and `arch-upkeep` stay at stage 1 until all the product-side checks exist (G3). *Depends on:* S-GEN-020, S-GEN-051, S-ARCH-011, S-ARCH-053.
 - **S-ARCH-045** ARCH check scripts. They ship from staff-engineering `checks/`, and run as required checks from a source the PR can't change (OD-SEC-2). They don't depend on switches and fail closed, as in S-BA-051. Who they apply to:
@@ -384,7 +386,7 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
   - **agent PRs:** the diff checks (S-ARCH-044).
 
   The ADR, interface, conformance and overview diff checks also run on human PRs, as reports. *Depends on:* S-BA-051, S-ARCH-019, S-ARCH-044, OD-SEC-2.
-- **S-ARCH-053** Sign-off form. A sign-off is an operator comment on the PR that cites the flag ID the check printed, which is derived from (check, file, element). The owner-field logic verifies it (S-ARCH-020). A new push that changes the flagged element voids the sign-off. *Depends on:* S-BA-015, S-ARCH-020.
+- **S-ARCH-053** Sign-off form. A sign-off is an operator comment on the PR that cites the flag ID the check printed, which is derived from (check, file, element). Flag IDs print as `<check prefix>-<hash>`, never in the `Q-n` form of question IDs. A line matching the question answer rule (S-BA-014) is never a sign-off, and a sign-off line is never an answer, as in S-DEV-028 and S-QA-053. The owner-field logic verifies it (S-ARCH-020). A new push that changes the flagged element voids the sign-off. *Depends on:* S-BA-014, S-BA-015, S-ARCH-020, S-DEV-028, S-QA-053.
 - **S-ARCH-054** Spec-change event. When a PR that changes an interface version merges, the compatibility check's post-merge run fires. It is an event workflow with no `run` job, so no PR code runs in it, and it is separate from the `interface_source` generation (S-DEVOPS-017):
   - it publishes `{if_id, versions, compat_class, pr}` as a CI artifact;
   - the router starts the QA workflow from it, as a check event (S-ARCH-034 classes; S-DEVOPS-017, -031).
@@ -393,22 +395,22 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
 
 ### Architecture checklist (reviewer/architecture)
 
-- **S-ARCH-031** The checklist (closes the ARCH part of OD-GEN-8). Item IDs are stable and protected by the checklist diff check (S-ARCH-044).
+- **S-ARCH-031** The checklist (closes the ARCH part of OD-GEN-8). Item IDs and classification codes are stable, protected by the checklist diff check (S-ARCH-044), and are ARCH's checklist code list (S-ARCH-055). Each finding's `classification` is one code from its item's row.
 
-  | ID | Item | Finds |
-  | --- | --- | --- |
-  | AR-1 | ADR consistency | Conflicts with accepted ADRs and their constraints; a supersession that isn't declared |
-  | AR-2 | Quality coverage | A driver quality REQ with no QAS; a `measure` looser than the target; claims without a measure |
-  | AR-3 | Options | Fewer than 2 real options; one-sided trade-offs; a recommendation that doesn't follow from the drivers; a human-owned field set |
-  | AR-4 | Boundaries and coupling | Unclear responsibilities, cycles, shared stores, dependencies outside `allowed_dependencies` |
-  | AR-5 | Interfaces | A wrong compatibility class, a missing major bump or deprecation plan, an unlisted consumer, a missing unit or security field (S-ARCH-022, -023) |
-  | AR-6 | Security and data | A `permissions` entry of a driver REQ with no enforcement point. A design that needs production data in tests (S-DATA-004), prevents test-only credentials (S-SEC-005), or adds a third-party service that fails the residency rule (S-DATA-006) |
-  | AR-7 | Operability and cost | No failure modes, no deployment impact for DevOps, an uncited cost |
-  | AR-8 | Testability | The items in S-ARCH-032 |
-  | AR-9 | Reversibility | A one-way option without a reason or evidence; no rollback or migration path |
-  | AR-10 | Sources | Uncited claims, assumptions presented as facts, stale citations (S-ARCH-014) |
+  | ID | Item | Finds | Classifications |
+  | --- | --- | --- | --- |
+  | AR-1 | ADR consistency | Conflicts with accepted ADRs and their constraints; a supersession that isn't declared | `conflicts`, `undeclared_supersession` |
+  | AR-2 | Quality coverage | A driver quality REQ with no QAS; a `measure` looser than the target; claims without a measure | `qas_missing`, `measure_looser`, `unmeasured_claim` |
+  | AR-3 | Options | Fewer than 2 real options; one-sided trade-offs; a recommendation that doesn't follow from the drivers; a human-owned field set | `too_few_options`, `one_sided`, `unsupported_recommendation`, `owner_field_set` |
+  | AR-4 | Boundaries and coupling | Unclear responsibilities, cycles, shared stores, dependencies outside `allowed_dependencies` | `unclear_responsibility`, `cycle`, `shared_store`, `undeclared_dependency` |
+  | AR-5 | Interfaces | A wrong compatibility class, a missing major bump or deprecation plan, an unlisted consumer, a missing unit or security field (S-ARCH-022, -023) | `wrong_compat_class`, `missing_major`, `no_deprecation_plan`, `unlisted_consumer`, `unit_or_security_missing` |
+  | AR-6 | Security and data | A `permissions` entry of a driver REQ with no enforcement point. A design that needs production data in tests (S-DATA-004), prevents test-only credentials (S-SEC-005), or adds a third-party service that fails the residency rule (S-DATA-006) | `unenforced_permission`, `production_data`, `blocks_test_credentials`, `residency` |
+  | AR-7 | Operability and cost | No failure modes, no deployment impact for DevOps, an uncited cost | `no_failure_modes`, `no_deployment_impact`, `uncited_cost` |
+  | AR-8 | Testability | The items in S-ARCH-032, in order | `spec_missing`, `testability_incomplete`, `verification_invalid`, `completion_unobservable` |
+  | AR-9 | Reversibility | A one-way option without a reason or evidence; no rollback or migration path | `one_way_unjustified`, `no_rollback` |
+  | AR-10 | Sources | Uncited claims, assumptions presented as facts, stale citations (S-ARCH-014) | `uncited`, `assumption_as_fact`, `stale_citation` |
 
-  *Depends on:* S-GEN-015, S-SEC-005, S-DATA-004, S-DATA-006, S-ARCH-014, S-ARCH-022, S-ARCH-023, S-ARCH-032, OD-GEN-8.
+  *Depends on:* S-GEN-015, S-SEC-005, S-DATA-004, S-DATA-006, S-ARCH-014, S-ARCH-022, S-ARCH-023, S-ARCH-032, S-ARCH-055, OD-GEN-8.
 - **S-ARCH-032** AR-8 testability items (closes the ARCH part of OD-TESTAB-1, and delivers ARCH's share of S-TESTAB-009):
   - every new or changed interface has a machine-readable spec (S-TESTAB-006);
   - every component's `testability` field covers S-ARCH-025, and each `n/a` gives a reason;
@@ -419,15 +421,15 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
 - **S-ARCH-033** Output and evaluation:
   - **Output:** one advisory comment per run, never an edit. The digest lists a pointer to it. It holds:
     - a verdict: ready, ready with questions, or not ready;
-    - at most 7 findings, as in S-BA-032, ordered by severity. Each has a finding ID derived from (AR ID, location, cited ADR or IF ID), an AR ID, the location, a rewording and the cited IDs;
+    - at most 7 findings, with the cap and ordering of S-BA-032 and the severity below. Each has a finding ID derived from (AR ID, location, cited ADR or IF ID), an AR ID, the location, a rewording and the cited IDs;
     - questions in the S-BA-014 form;
-    - a machine-readable block with the reviewed SHA and the finding IDs and their classifications.
+    - a machine-readable block, written by the write stage (S-ARCH-055), with the run's `run_id`, the reviewed SHA, each finding's ID, AR ID, classification and severity, and the questions.
 
-    Until the checklist qualifies, the comment is headed "not yet qualified".
+    **Severity:** `major`, the PR shouldn't merge until it is resolved; or `minor`. A `not ready` verdict carries at least one `major` finding, and a `ready` verdict none. Until the checklist qualifies, the comment is headed "not yet qualified".
   - **Evaluation:** the default `reviewer/<other type>` row of S-GEN-045, unchanged, with seeds covering every AR item. The caps are as in S-GEN-057.
   - **Escaped defects:** ADRs superseded as `wrong` become seeding inputs, as in S-BA-033. The escaped ADR itself never becomes a hidden or promotion task (S-GEN-028).
 
-  *Depends on:* S-GEN-028, S-GEN-045, S-GEN-057, S-GEN-062, S-BA-014, S-BA-032, S-BA-033.
+  *Depends on:* S-GEN-028, S-GEN-045, S-GEN-057, S-GEN-062, S-BA-014, S-BA-032, S-BA-033, S-ARCH-055.
 
 ### Interfaces with other roles
 
@@ -449,7 +451,10 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
 ### Caps, records and prerequisites
 
 - **S-ARCH-039** Per-run caps (closes OD-GEN-4 for ARCH):
-  - **Architect:** $4 per run, 30 min *(starting value)*. One run covers one design need, one area's drift batch, or one component or interface of an `arch:bootstrap`. A bootstrap therefore runs as several runs.
+  - **Architect:** $4 per run, 30 min *(starting value)*. One run covers one design need, one area's drift batch, or one component of an `arch:bootstrap`, with the interfaces it provides.
+  - **`arch:bootstrap` start:** at most 8 components per routed start *(starting value, `docs/decisions.md`, 2026-12-05)*.
+    - **Jobs:** the called workflow's first job, which is base code, runs the S-DEVOPS-017 duplicate step once for the start and lists the candidates (Assumptions item 15). It skips a candidate only when an open PR, a merged component, or a stage-1 draft comment without `verdict:rejected` already covers it, meaning that draft's `code_paths` cover the candidate directory. So a re-dispatch resumes, and a rejected draft or a closed unmerged PR never blocks a directory. Each component then runs as its own job in a sequential matrix, with its own timeout and turn limit (S-GEN-056), and emits its own `agent_run`. No component job repeats the duplicate step.
+    - **Leftovers:** candidates beyond the 8, and components whose job ended without a draft (crash, cancel, cap hit, switch off), go to the digest, as `arch-upkeep`'s remaining areas do. The operator re-dispatches to continue.
   - **`arch-upkeep`:** $2 per run, 15 min *(starting value)*.
   - **`reviewer/architecture`:** as in S-GEN-057.
 
@@ -458,7 +463,7 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
   - `arch-upkeep`: 20 × 5 × $2 = $200, so the budget is $120.
   - `reviewer/architecture`: 30 × 5 × $1 = $150, with no judge, so the budget is $90.
 
-  *Depends on:* S-GEN-056, S-GEN-057, S-GEN-059, S-GEN-070.
+  *Depends on:* S-GEN-056, S-GEN-057, S-GEN-059, S-GEN-063, S-GEN-070, S-DEVOPS-017.
 - **S-ARCH-040** ARCH run records add these fields inside `role` (S-GEN-029): `req_ids`, `adr_ids`, `cmp_ids`, `if_versions`, `qas_ids`, `options_count`, `recommended_option`, `compat_class`, `defect_items_raised`, `drift_ids`. *Depends on:* S-GEN-029.
 - **S-ARCH-043** Testability prerequisites (closes OD-TESTAB-6 for ARCH):
   - **Architect:** none beyond the manifest (S-TESTAB-001). It produces S-TESTAB-005 and -006 sources. In an area without specs, `arch:bootstrap` comes first.
@@ -526,7 +531,7 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
   | Interface test coverage | Active IF operations cited by ≥1 test / active IF operations, nightly snapshot. Reported, from test citations (S-QA-007) |
 
   *Depends on:* S-GEN-032, S-GEN-071, S-ARCH-052, S-QA-007.
-- **S-ARCH-052** Outcome records. A nightly ARCH check derives per-artifact outcomes from the product repo and the tracker. It emits them through the recorder as linked `check_outcome` records (S-GEN-031). Their `drafting_run_id` comes from `Staff-Run-Id`, read per merged PR (S-GEN-029). The `role` fields are:
+- **S-ARCH-052** Outcome records. A nightly ARCH check derives per-artifact outcomes from the product repo and the tracker. It emits them through the recorder as linked `check_outcome` records (S-GEN-031). Their `drafting_run_id` comes from `Staff-Run-Id`, read per merged PR (S-GEN-029). Comments carry no trailer, so defect-item records take it from the comment block's `run_id` (S-ARCH-055). The check reads blocks only from comments authored by the staff-engineering identity (S-DEVOPS-021), and emits only items whose block names `agent: architect`. The `role` fields are:
   - `adr_accepted`, `adr_recommended_chosen` and `adr_superseded_wrong_60d`;
   - `defect_items_confirmed` and `defect_items_rejected`, from operator verdicts read through the tracker (S-DEVOPS-021);
   - `code_paths_human_edited_14d`.
@@ -551,7 +556,49 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
   | Trace finding (S-ARCH-030) | The citing artifact's ID plus the cited ID |
   | Unanswered quality REQ (S-ARCH-016) | The REQ ID |
 
-  *Depends on:* S-GEN-026, S-GEN-029, S-GEN-031, S-GEN-071, S-ARCH-040, S-ARCH-051, S-DEVOPS-021, S-DEVOPS-031.
+  *Depends on:* S-GEN-026, S-GEN-029, S-GEN-031, S-GEN-071, S-ARCH-040, S-ARCH-051, S-ARCH-055, S-DEVOPS-021, S-DEVOPS-031.
+
+### Experience code lists
+
+- **S-ARCH-055** Code lists for the experience harvest (closes OD-GEN-11 for ARCH). They ship as ARCH code-list files in `schemas/`, human-only (S-GEN-025) and versioned with the plugin (S-GEN-022): the reviewer's in staff-review with the `architecture` checklist, the rest in staff-engineering. A code is never renamed or reused. A retired code stays listed as retired, so older records still validate. Any other value counts as `other` (S-GEN-074).
+
+  | Source (S-GEN-074) | ARCH codes |
+  | --- | --- |
+  | Reviewer finding | AR-1 to AR-10 with their classifications (S-ARCH-031); severity `major` or `minor` (S-ARCH-033) |
+  | Failed required check | The reason codes below, per ARCH check (S-ARCH-045), in the `report` job's stamped block (S-DEVOPS-020) |
+  | Harness refusal | The refusal codes below. Staff-core lists the common schema and action refusals (S-SEC-003) |
+  | Requirement-defect item | The S-BA-048 kinds that S-ARCH-017 maps: `untestable`, `contradicts`, `infeasible`. ARCH raises no design requests; it consumes the developer's (S-DEV-008) |
+  | Question | `kind`: `adr` (S-ARCH-018), `drift` (S-ARCH-028), and `clarification` (any other S-BA-014 question, the reviewer's included). Option codes: `adr` and `clarification`, `recommended` or `alternative`; `drift`, `fix_code`, `change_design` or `exception`. Chosen option: below |
+
+  **Questions.** Every ARCH question uses the common question form and answer rule of S-BA-014 (`docs/decisions.md`, 2026-12-05): `{id, kind, options[] {label, text, code}, recommended}`. The write stage assigns the `id` and the labels `a` to `d`, with `a` always the recommended option, and sets each option's `code` from the table above. For an ADR, each label maps to one option `key` (S-ARCH-006): the ADR's `recommended` key is `a` and coded `recommended`, the others `alternative`, and S-ARCH-020 records the mapped key as `chosen`. An answer that the common rule doesn't match is `free`. The harvest stores the chosen option's code (S-DEVOPS-061).
+
+  **Comment blocks.** The write stage writes every ARCH comment block, never the model: the run's `run_id` (S-DEVOPS-061), its `agent` and `area` (S-GEN-074), the question fields above, each requirement-defect item as `{id, target, kind}` with IDs in comment order (S-BA-058), and the S-ARCH-033 reviewer block. No read-stage schema holds `run_id`, `agent` or `area` (S-ARCH-037). staff-engineering also posts the Developer's and DevOps's items, so the `agent` field is what tells ARCH items apart (S-ARCH-052).
+
+  **Check reason codes.** Every ARCH check that can't run fails closed with `check_error` (S-ARCH-045). The diff check's flagged codes and `semantic_change_unsigned` are marked `signoff` in the list: expected flags the human signs off, which count only toward the flag rate (S-GEN-075). Each fails only while it has no sign-off (S-ARCH-053). Every other code is a plain failure.
+
+  | Check | Reason codes |
+  | --- | --- |
+  | Schema, ID (S-ARCH-005) | `schema_invalid`, `id_malformed`, `id_duplicate` |
+  | Lifecycle (S-ARCH-011) | `merged_proposed`, `status_change` |
+  | Trace (S-ARCH-030) | `cites_missing`, `cites_retired` |
+  | Compatibility (S-ARCH-022, -023) | `breaking_without_major`: breaking by the format tool or any other S-ARCH-022 rule, or the tool is unsure, so no sign-off clears it; `removed_before_sunset`, `removed_with_consumer`. `semantic_change_unsigned`, marked `signoff`: breaking only by S-ARCH-022's last rule (description, unit or security requirement), not yet signed off as compatible |
+  | Conformance (S-ARCH-027) | `violation_added`, `differs_from_spec`, `unspecified_element` |
+  | Source-ref; owner-field (S-ARCH-020) | `source_unresolved`; `owner_field_unanswered` |
+  | Gate (S-ARCH-019 items 1–6) | `checks_failed`, `decision_incomplete`, `driver_invalid`, `ref_unknown`, `testability_incomplete`, `review_missing`, `conflict_undisposed` |
+  | Diff, flagged, `signoff` (S-ARCH-044) | ADR: `adr_decision_changed`, `adr_exception_added`, `adr_status_change`. Interface: `if_loosened`, `if_policy_changed`, `semantic_change_unsigned`. Component: `cmp_widened`, `cmp_testability_reduced`, `cmp_remapped`. QAS: `qas_loosened`, `qas_gap`, `qas_retired_unreplaced`. Others: `rule_loosened`, `overview_id_removed`, `checklist_item_changed` |
+  | Diff, blocked (S-ARCH-044) | `adr_deleted`; the compatibility codes except `semantic_change_unsigned`; `cmp_name_changed`, `upkeep_outside_code_paths` |
+
+  **Refusal codes** of the staff-engineering and staff-review output validation (S-ARCH-037). Each refuses the whole output, so the run ends `crashed` (S-GEN-029). ARCH has no item-level fallback.
+  - `spec_invalid`: a `spec_versions[]` document fails its format's schema;
+  - `id_duplicate`, `ref_unknown`: an allocated ID that already exists, or a cited ID (in `conflicts[]`, `component_patches[]`, `findings[]`) missing at the base;
+  - `options_count`: an ADR without 2–4 options (S-ARCH-006);
+  - `owner_field_set`: a human-owned field without an applied operator answer (S-ARCH-020);
+  - `status_invalid`: an artifact in a state its agent can't set (S-ARCH-011);
+  - `revision_rewritten`: an existing `revision` entry changed (S-BA-006);
+  - `defect_kind`, `question_invalid`: a defect kind outside S-ARCH-017, or a question without 2–4 options, a drift question without its three options, or an ADR question whose recommended option isn't the ADR's `recommended` key;
+  - `finding_invalid`, `classification_mismatch`, `verdict_severity_mismatch`: a finding over the limit, with an unknown code or an ID not derived as in S-ARCH-033; a classification from another AR item's row (S-ARCH-031); a verdict that breaks the severity rule (S-ARCH-033).
+
+  *Depends on:* S-GEN-022, S-GEN-025, S-GEN-029, S-GEN-074, S-GEN-075, S-SEC-003, S-BA-006, S-BA-014, S-BA-048, S-BA-058, S-ARCH-005, S-ARCH-006, S-ARCH-011, S-ARCH-017 to S-ARCH-020, S-ARCH-022, S-ARCH-023, S-ARCH-027, S-ARCH-028, S-ARCH-030, S-ARCH-031, S-ARCH-033, S-ARCH-037, S-ARCH-044, S-ARCH-045, S-ARCH-053, S-DEV-008, S-DEVOPS-020, S-DEVOPS-061.
 
 ### Open dependencies closed by this doc
 
@@ -566,6 +613,7 @@ The required fields are in the on-demand reference (S-ARCH-006 to -010). They sh
 | OD-GEN-7 | S-ARCH-051, S-ARCH-052 |
 | OD-GEN-8 (ARCH part) | S-ARCH-031 to S-ARCH-033 |
 | OD-GEN-9 | S-ARCH-044, S-ARCH-045, S-ARCH-053 |
+| OD-GEN-11 (ARCH part) | S-ARCH-055, with the classifications in S-ARCH-031 and the severities in S-ARCH-033 |
 | OD-TESTAB-1 (ARCH part) | S-ARCH-032 |
 | OD-TESTAB-2 | S-ARCH-025 |
 | OD-TESTAB-6 | S-ARCH-043 |
@@ -575,7 +623,7 @@ No OD-DATA item is addressed to ARCH: OD-DATA-1 is DevOps, and OD-DATA-2 is BA a
 
 ## Assumptions
 
-Item 1 lists the values the human accepted as starting values (`docs/decisions.md`, 2026-11-20). Item 2 applies a human decision. Items 3–13 are designer defaults. No *(proposed)* item is open.
+Item 1 lists the values the human accepted as starting values (`docs/decisions.md`, 2026-11-20). Item 2 applies a human decision. Items 3–15 are designer defaults; their only number, item 15's bootstrap limit, was accepted as a starting value (`docs/decisions.md`, 2026-12-05). No *(proposed)* item is open.
 
 1. **Accepted values** *(starting value, `docs/decisions.md`, 2026-11-20, roles/architect rounds 1–2)*:
    - ADRs: 2–4 options each, at most 3 per design PR (S-ARCH-006, -018);
@@ -590,9 +638,9 @@ Item 1 lists the values the human accepted as starting values (`docs/decisions.m
    - ADR rework rate: 60-day window, last 10, demotion above 30%. Live defect-item precision: last 20, demotion below 50%;
    - mapping correction rate: 14-day window, last 20, ≤5% to hold for stage 3, >15% to demote. Recommended-option rate: last 10.
 2. **Context budget (`docs/decisions.md`, 2026-11-20):** the 15k budget stays. The always-loaded part is everything before the on-demand header, measured at characters / 3.2. The cap is computed per S-GEN-009 (S-ARCH-048). Figures as of the last measurement. The release gate re-measures them (S-GEN-009):
-   - **shared/, always-loaded part only:** 13,257 characters, about 4.14k tokens. The cap is about 34,745 characters.
-   - **Working agents:** the always-loaded part is 24,057 characters. With shared/, about 11.66k tokens.
-   - **`reviewer/architecture`:** the reviewer pack (the part above plus S-ARCH-031 to -033) is 27,276 characters. With shared/, about 12.67k tokens, within 15k.
+   - **shared/, always-loaded part only:** 13,833 characters, about 4.32k tokens. The cap is about 34,167 characters.
+   - **Working agents:** the always-loaded part is 24,921 characters. With shared/, about 12.11k tokens.
+   - **`reviewer/architecture`:** the reviewer pack (the part above plus S-ARCH-031 to -033) is 29,494 characters. With shared/, about 13.54k tokens, within 15k (about 4.7k characters of headroom).
 
    Human-owned fields, path scope and triggers stay always loaded. Field lists, checks, the checklist, the evals and the closing sections are on demand. ARCH agents also load the field definitions as schemas (S-ARCH-036).
 3. **Conformance as scripts plus the developer's code checklist (S-ARCH-002):** this is revisited if drift reports show misses on `check: review` constraints.
@@ -606,6 +654,13 @@ Item 1 lists the values the human accepted as starting values (`docs/decisions.m
 11. **Cross-area work (S-ARCH-013):** uses the ordinary area directory `architecture/system/`, which `areas.yml` maps like any path. No new product-contract key is needed.
 12. **Description changes are breaking by default (S-ARCH-022):** this catches unit and meaning changes that format tools can't see. The cost is a sign-off on typo fixes.
 13. **Architect judge:** reported, not gating, until it is calibrated (S-GEN-042).
+14. **Code lists (S-ARCH-055):**
+    - The classifications split each AR item's "Finds" column, and the check codes follow the conditions each check decision already lists, so no new rule is added.
+    - Two severities, tied to the verdict, as DEV uses (S-DEV-031).
+    - ADR and clarification options are coded `recommended` or `alternative`, because option keys differ per question and a class keyed by a key would never recur.
+    - Every refusal refuses the whole output (S-GEN-029's first case). An item-level fallback would need its own decision.
+    - Items are told apart by a write-stage `agent` field in the comment block, not by the drafting run's record. Product CI can't read the outcome store (item 6), so only the block lets the ARCH check emit Architect items alone, and S-ARCH-052 and S-DEV-039 never emit the same item twice. The write stage knows its agent, and the model can't set the field.
+15. **One routed start per `arch:bootstrap` (S-ARCH-034, -039):** S-DEVOPS-017 ends a later start with the same `event_id` as a `duplicate`, so one start runs its components as a sequential matrix and checks for duplicates once. The 8-component limit *(starting value, `docs/decisions.md`, 2026-12-05)* bounds how long the start holds the area's group (8 × 30 min) and its cost (8 × $4). Candidates are the top-level directories of the area's unmapped code (S-ARCH-027), in path order. Each run drafts one component and the interfaces it provides. A candidate counts as done only while a live draft covers it by `code_paths` (an open PR, a merged component, or an unrejected stage-1 draft), so rejected or abandoned drafts are retried.
 
 ## Open dependencies
 
