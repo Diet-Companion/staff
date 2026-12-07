@@ -136,6 +136,24 @@ class ReadinessTest(unittest.TestCase):
                 self.assertEqual(status, "waiting")
                 self.assertTrue(any(hint in b for b in d["blockers"]), d["blockers"])
 
+    def test_acs_section_limits_what_links(self):
+        body = ("Area: `system`\n\n**ACs (server side):**\nREQ-012/AC-001, REQ-012/AC-002.\n\n"
+                "Drop the tests for REQ-012/AC-003 and REQ-013/AC-001; they are retired.")
+        status, d = self.check("implement", body)
+        self.assertEqual((status, d["acs"], d["reqs"], d["blockers"]),
+                         ("ready", ["REQ-012/AC-001", "REQ-012/AC-002"], ["REQ-012"], []))
+        status, d = self.check("implement", "ACs: REQ-012/AC-001\nREQ-012/AC-002\n\nREQ-012/AC-003 is retired")
+        self.assertEqual((status, d["acs"]), ("ready", ["REQ-012/AC-001", "REQ-012/AC-002"]))  # runs to a blank line
+        status, d = self.check("implement", "Build REQ-012/AC-001.\n\nDrop REQ-012/AC-003.")  # no section: whole body
+        self.assertTrue(any("REQ-012/AC-003 is retired" in b for b in d["blockers"]), d["blockers"])
+
+    def test_ac_range_blocks(self):
+        for body in ("**ACs:** REQ-012/AC-001 to AC-002", "REQ-012/AC-001\u2013AC-002", "ACs: REQ-012/AC-001..AC-002"):
+            with self.subTest(body):
+                status, d = self.check("implement", body)
+                self.assertEqual(status, "waiting")
+                self.assertTrue(any("AC range" in b for b in d["blockers"]), d["blockers"])
+
     def test_refactor_fix_and_operator(self):
         self.assertEqual(self.check("implement", "Kind: refactor\nTidy the layout")[0], "ready")
         self.assertEqual(self.check("fix", "Target: R-004")[0], "ready")
