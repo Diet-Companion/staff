@@ -1,6 +1,8 @@
 {
   "name": "staff-meta",
-  "version": "0.1.0",
-  "description": "Cross-role meta agents (S-GEN-014): the seeding agent first (S-GEN-028, S-GEN-067). The strategy designer, improver and LLM judge come later.",
-  "dependencies": ["staff-core"]
+  "version": "0.2.0",
+  "description": "Cross-role meta agents (S-GEN-014): the seeding agent (S-GEN-028, S-GEN-067) and the LLM judge with its rubrics (S-GEN-042). The strategy designer and improver come later.",
+  "dependencies": [
+    "staff-core"
+  ]
 }

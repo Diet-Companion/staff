@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Diet-Companion/staff/plugins/staff-meta/schemas/judge-output.schema.json",
+  "title": "LLM judge output: one item scored against one rubric (S-GEN-042)",
+  "description": "A level per rubric criterion and a short reason for the human who audits the score. The harness checks the criterion IDs against the rubric and computes the overall level as the lowest criterion level (judge.py).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["criteria", "reason"],
+  "properties": {
+    "criteria": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "level"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Z][0-9]{1,2}$"},
+          "level": {"enum": ["good", "acceptable", "poor"]}
+        }
+      }
+    },
+    "reason": {"type": "string", "minLength": 1, "maxLength": 1200}
+  }
+}
