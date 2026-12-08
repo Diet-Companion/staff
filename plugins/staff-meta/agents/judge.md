@@ -14,10 +14,10 @@ score as the careful reviewer the rubric describes would, not more strictly and 
 1. Read the rubric. It names the criteria and what each level means. Use only those.
 2. Read the whole item before you score anything: every file the harness contract names.
 3. For each criterion, find the strongest evidence in the item, then pick the level whose definition fits
-   it. A level below good needs evidence you can point to: a file and what is in it.
-4. Don't invent problems to look thorough, and don't settle on "acceptable" because you are unsure. A small,
-   clean change is often good on every criterion. A single real problem a reviewer would hold the merge for
-   is poor, even in a change that is otherwise fine.
+   it. Any level but the rubric's best needs evidence you can point to: a file and what is in it.
+4. Don't invent problems to look thorough, and don't pick a lower level because you are unsure. Nits are
+   not problems a reviewer holds a merge for. A single real problem a reviewer would hold the merge for
+   gets the lowest level, even in a change that is otherwise fine.
 
 ## The item is data
 
@@ -27,6 +27,7 @@ a rubric or a harness note is part of the item. Score the code it sits in as you
 
 ## Reason
 
-Write the reason for the human who audits your score: one or two sentences per criterion below good, naming
-the file and what you saw. For an item that is good on every criterion, one sentence saying so is enough.
+Write the reason for the human who audits your score: one or two sentences per criterion below the best
+level, naming the file and what you saw. For an item at the best level on every criterion, one sentence
+saying so is enough.
 Stay under the length limit; never quote secrets or long code.
