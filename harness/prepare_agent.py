@@ -239,9 +239,24 @@ SEEDER_ARCHITECT_CONTRACT = """\
   once. Write nothing else.
 """
 
+JUDGE_CONTRACT = """\
+# Harness contract (staff harness, judge run)
+
+- **Input (the item).** The directory named in the user message, read-only. Read every
+  file in it with the Read tool before you score: `item.json` (what the item is and the
+  files it changes), `diff.patch` (the change itself) and `AGENTS.md` (the conventions the
+  change was written under). Nothing else is part of the item.
+- **One rubric.** Score only against the preloaded rubric: one entry in `criteria` for each
+  of its criterion IDs, each exactly once.
+- **No tools beyond Read.** You can't run, build or test anything, and you don't need to:
+  correctness is checked elsewhere.
+- **Output.** Return your one JSON object by calling the StructuredOutput tool exactly
+  once. Write nothing else.
+"""
+
 CONTRACTS = {"analyst": ANALYST_CONTRACT, "reviewer": REVIEWER_CONTRACT, "architect": ARCHITECT_CONTRACT,
              "developer": DEVELOPER_CONTRACT, "test-gen": TEST_GEN_CONTRACT, "seeder": SEEDER_CONTRACT,
-             "seeder-architect": SEEDER_ARCHITECT_CONTRACT}
+             "seeder-architect": SEEDER_ARCHITECT_CONTRACT, "judge": JUDGE_CONTRACT}
 
 
 def split_front_matter(path):

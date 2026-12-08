@@ -119,3 +119,27 @@ regression rule (S-GEN-036) per primary metric on visible and hidden combined: m
 a per-run range entirely below the baseline's (2 or more runs on both sides), is a regression; more than 5
 points better with no regression on the hidden set alone is an improvement; anything else is no detectable
 difference. A gain on the visible set alone is flagged as possible overfitting.
+
+## LLM judge (S-GEN-042)
+
+The judge scores quality that no script can decide, against one rubric at a time. It never scores
+correctness, and it reports without gating until it is calibrated. The first rubric is the Developer's
+maintainability (`plugins/staff-meta/skills/rubric-dev-maintainability/SKILL.md`): six criteria (readability,
+duplication, structure, error handling, dead code, test maintainability), each good, acceptable or poor; the
+overall level is the lowest of the six.
+
+- **Agent:** `plugins/staff-meta/agents/judge.md`, tools Read only, with the rubric preloaded as a skill and
+  the `judge` harness contract. Output: `plugins/staff-meta/schemas/judge-output.schema.json`, a level per
+  criterion and a short reason for the auditor.
+- **Item:** `judge.py item` turns a pull request's diff (lockfiles and binaries left out) and the product's
+  `AGENTS.md` at the PR's base into a directory the judge reads. The judge job holds only the model
+  credential, the item and the rubric; it fetches the public diff without a GitHub token.
+- **Check:** `judge.py validate` checks the envelope and the output, computes the overall level, and records
+  the rubric's version: the first 12 hex digits of its file's sha256.
+- **Calibration:** the operator labels at least 30 live items against the same rubric version, before the
+  judge runs and without seeing its scores (operator decision, 2026-12-08). `judge.py agree` measures exact
+  agreement on the overall level, pooled over item x run; a failed or missing judge result counts as a
+  disagreement. The bar is 80% (S-GEN-042). It also reports Cohen's kappa (plain and quadratic-weighted), the
+  confusion matrix and, with 2 or more runs, the judge's self-consistency. The summary holds totals only; the
+  per-item detail is for the operator's audit.
+- **Runner:** `judge.yml` in staff-evals-private. Labels live there under `calibration/<rubric>/`.
