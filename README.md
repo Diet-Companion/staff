@@ -23,7 +23,13 @@ Five agents run on the product [Diet-Companion/diet-companion](https://github.co
 - Every output is schema-validated by the harness before anything is posted.
 - PRs pass scripted checks (contract, code diff, citation scan, ready gate) as required statuses.
 
-Promotion between stages is gated on evals: see [EVALS.md](EVALS.md) for the method and results. [`governance/guardrails.md`](governance/guardrails.md) lists the guardrails and how each is enforced.
+Promotion between stages is gated on evals: see [EVALS.md](EVALS.md) for the method and results.
+
+## Observability
+
+Every agent run leaves two kinds of trace, joined by its run ID:
+- **A run record** (S-GEN-029): agent, model, plugin versions, status, refusal codes, tokens, cost and duration. It holds IDs and fixed codes only, never model text, and goes to a private ledger repo. The experience report rolls these up per agent.
+- **An OpenTelemetry trace** of the run, from Claude Code's tracing (beta), exported to [Langfuse](https://langfuse.com): a span per model call (model, tokens, cost, latency) and per tool call (tool, input, output, duration), with the prompts and answers. Live runs on the product only, behind the `AGENT_TRACING` switch; eval, seeding and judge runs are never exported, so hidden tasks don't leave the eval stores. Full content is a logged operator decision: the product repo and its tickets are public and the agents see synthetic data only. [`governance/guardrails.md`](governance/guardrails.md) lists the guardrails and how each is enforced.
 
 ## Layout
 

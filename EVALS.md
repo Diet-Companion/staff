@@ -46,12 +46,24 @@ A refused output fails the run, and nothing from it is posted (S-SEC-002, S-SEC-
 
 The strategy calls for 5 runs per variant and a split re-drawn every 6 weeks. In practice, to fit the compute budget, tuning checks run once per task and baselines twice, and the split is fixed per slot. These are logged operator decisions.
 
-**7. LLM judge (designed, not yet in use).** A judge is allowed only for quality rubrics, never for anything a test or a key match can decide (S-GEN-042):
-- it is calibrated to at least 80% agreement on 30 human-labelled items per rubric before use;
-- its model and prompt are pinned;
+**7. LLM judge (built; reviewed, not calibrated).** A judge is allowed only for quality rubrics, never for anything a test or a key match can decide (S-GEN-042):
+- it is calibrated on at least 30 human-labelled items per rubric before its scores count: at least 80% exact agreement, Cohen's kappa at least 0.40, and at least 5 labels at every level;
+- its model (Claude Opus 5.5, not the agents' model) and its prompt and rubric are pinned, and every score records the rubric version;
 - humans re-check 10% of its scores, on visible and live items only.
 
-**8. Cost and time.** Every run record carries model, tokens, cost and duration (S-GEN-029). Eval aggregates carry summed cost, and eval spend counts toward the monthly cap (S-GEN-059, S-GEN-065).
+The first rubric scores the Developer's code for maintainability: six criteria (readability, duplication, structure, error handling, dead code, tests), each *hold* or *merge*, the call a reviewer makes before merging. Results on the 30 most recent Developer PRs, 2 judge runs each:
+
+| Measure | Result | Bar |
+|---|---|---|
+| Exact agreement with the operator's blind labels | 55% | ≥ 80% |
+| Cohen's kappa | 0.09 | ≥ 0.40 |
+| Judge's self-consistency across runs | 90% | reported |
+| Agreement after the operator reviewed the judge's reasons | 95% | reported only |
+| Cost | $7.16 for 60 runs | |
+
+The judge failed calibration. On review its reasons changed the operator's call on 25 of 27 disagreements, and the operator changed 13 of 30 blind labels, so the blind labels were noisy as well. The after-review figure never counts: seeing the judge first pulls agreement up. Calibration now builds one PR at a time: each new Developer PR gets a blind call, then the reveal and a final call, and the bar is measured on the blind calls once 30 exist. Until then the judge reports and gates nothing.
+
+**8. Cost, time and traces.** Every run record carries model, tokens, cost and duration (S-GEN-029). Eval aggregates carry summed cost, and eval spend counts toward the monthly cap (S-GEN-059, S-GEN-065). Live agent runs are also traced span by span in Langfuse (see the README's Observability section); eval runs are not.
 
 ## Why the eval data is private
 
@@ -81,6 +93,8 @@ All results are aggregates of the latest valid runs on Claude Sonnet 5.5. Each c
 | Time per run | 6.0 min median | |
 
 All 7 thresholds were met, and the run counted as an improvement over the previous baseline.
+
+On its promotion set (10 tasks: 8 seeded, 2 clean), the Architect met every threshold at 100%, with no unnecessary breaking changes and no invented facts, in 2 consecutive runs ($10.68 and $7.94). One reported gap: in 6 of 8 tasks with an unknown figure it left the figure out of its open assumptions. Promotion to stage 2 also needs at least 20 human verdicts on live work with 70% confirmed; it has 7 so far.
 
 **Developer.** Golden set of 20 tasks: 10 feature, 6 fix and 4 trap. 2 runs each.
 
