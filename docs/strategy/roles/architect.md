@@ -1,6 +1,6 @@
 # Architect Strategy (ARCH)
 
-Updated Dec 5, 2026
+Updated Dec 8, 2026
 
 ## Purpose and scope
 
@@ -637,10 +637,10 @@ Item 1 lists the values the human accepted as starting values (`docs/decisions.m
    - `arch-upkeep` eval: 20 golden and 10 promotion tasks with the mixes and thresholds in S-ARCH-049;
    - ADR rework rate: 60-day window, last 10, demotion above 30%. Live defect-item precision: last 20, demotion below 50%;
    - mapping correction rate: 14-day window, last 20, ≤5% to hold for stage 3, >15% to demote. Recommended-option rate: last 10.
-2. **Context budget (`docs/decisions.md`, 2026-11-20):** the 15k budget stays. The always-loaded part is everything before the on-demand header, measured at characters / 3.2. The cap is computed per S-GEN-009 (S-ARCH-048). Figures as of the last measurement. The release gate re-measures them (S-GEN-009):
-   - **shared/, always-loaded part only:** 13,833 characters, about 4.32k tokens. The cap is about 34,167 characters.
-   - **Working agents:** the always-loaded part is 24,921 characters. With shared/, about 12.11k tokens.
-   - **`reviewer/architecture`:** the reviewer pack (the part above plus S-ARCH-031 to -033) is 29,494 characters. With shared/, about 13.54k tokens, within 15k (about 4.7k characters of headroom).
+2. **Context budget (`docs/decisions.md`, 2026-11-20):** the 15k budget stays. The always-loaded part is everything before the on-demand header, measured at characters / 3.2. The cap is computed per S-GEN-009 (S-ARCH-048). Figures as of the last measurement (2026-12-08, after S-SEC-012), newlines included; a section runs from its heading to the next heading. The release gate re-measures them (S-GEN-009):
+   - **shared/, always-loaded part only** (each doc from its top to "## Assumptions"): 15,273 characters (security 7,142, data residency 4,666, testability 3,465), about 4.77k tokens. The cap is 32,727 characters.
+   - **Working agents:** the always-loaded part is 24,921 characters. With shared/, about 12.56k tokens, within 15k (7,806 characters of headroom).
+   - **`reviewer/architecture`:** the reviewer pack (the part above plus the section "Architecture checklist (reviewer/architecture)", 4,626 characters, which holds S-ARCH-031 to -033) is 29,547 characters. With shared/, about 14.01k tokens, within 15k (3,180 characters of headroom).
 
    Human-owned fields, path scope and triggers stay always loaded. Field lists, checks, the checklist, the evals and the closing sections are on demand. ARCH agents also load the field definitions as schemas (S-ARCH-036).
 3. **Conformance as scripts plus the developer's code checklist (S-ARCH-002):** this is revisited if drift reports show misses on `check: review` constraints.

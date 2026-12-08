@@ -1,6 +1,6 @@
 # Developer Strategy (DEV)
 
-Updated Dec 5, 2026
+Updated Dec 8, 2026
 
 ## Purpose and scope
 
@@ -208,14 +208,14 @@ Security findings (S-DEV-019), production-derived content (S-DEV-020) and the wo
   For the Developer and `dev-upkeep`, on-demand items come from the fetched bundle and the checkout (S-DEV-042). The fetch step assembles the bundle from this table. *Depends on:* S-GEN-009, S-GEN-048, S-DEV-031, S-DEV-032, S-DEV-042.
 - **S-DEV-042** Work sandbox, a stricter local rule on S-SEC-002 and S-SEC-007 for agents whose edits run. A Developer or `dev-upkeep` run has three steps:
   - **Fetch:** a harness step without a model, holding read-only tokens, bundles the inputs: a checkout of the base, the ticket and its comments redacted per S-DEV-020, CI and check results, and this doc's on-demand reference.
-  - **Work (the read stage):** the model runs in the S-GEN-066 sandbox profile, which the DEV workflow launches from that bundle. It holds the model credential and test-only credentials (S-SEC-005), but no repo, tracker or private-store token. Its egress reaches only the model endpoint, the package mirror and the area's test environment (S-TESTAB-002). Its tools edit the workspace, build it and run tests.
+  - **Work (the read stage):** the model runs in the S-GEN-066 sandbox profile, which the DEV workflow launches from that bundle. It holds the model credential and test-only credentials (S-SEC-005), but no repo, tracker or private-store token. Its egress reaches only the model endpoint, the package mirror and the area's test environment (S-TESTAB-002), plus the collector on traced runs (S-DEVOPS-024, S-SEC-007; Assumption 24). Its tools edit the workspace, build it and run tests.
   - **Gate:** a harness step after the model exits, base code with no model, in the same profile. The harness derives `files[]` from the workspace diff. On a fresh checkout of the base it builds the base and runs the area's unit tests, then applies `files[]`, builds and runs them again. A stage-1 draft or a push needs three things: the head builds, no unit test of the area that passes on the base fails on the head, and the PR's added tests pass. Tests already failing on the base are listed in the decision summary (S-DEV-024), so a red `main` doesn't block its own fix. A base-passing test that fails on the head is re-run once, and counts as failing only if it fails again. If it passes on the re-run, it is listed as flaky in the decision summary, for the QA CI healer (OD-DEV-2).
     - **Infrastructure outcome:** the package mirror or the test environment is unreachable. No refusal code is set (S-GEN-029). The run reports it and the digest lists it.
     - **Base doesn't build:** no refusal code either. The gate then requires the head to build and the area's whole unit suite to pass, and the decision summary lists the base build failure (S-DEV-024). So a run can still fix a broken `main` build. A head that fails here is dropped as in the item fallback below, with no code, because there is no base to compare against.
     - **Head-only failure:** the harness sets `build_failed`, `base_test_regressed` or `added_test_failed` (S-DEV-046). It drops `files[]` and `pr`, still posts the run's defect items, design requests, questions and hand-offs, and the run keeps its status (S-GEN-029's item case). The posted report holds only the codes, failure counts and the IDs of failing base tests. Full logs stay a CI artifact (S-DATA-003). The digest lists the run.
   - **Hand-off:** the harness validates `files[]` with the structured output (S-DEV-021). The write stage commits it byte for byte and never passes it to a model.
 
-  *Depends on:* S-GEN-029, S-GEN-066, S-SEC-002, S-SEC-005, S-SEC-007, S-TESTAB-002, S-DATA-003, S-DEV-020, S-DEV-021, S-DEV-024, S-DEV-046, S-DEVOPS-024, OD-DEV-2.
+  *Depends on:* S-GEN-029, S-GEN-066, S-SEC-002, S-SEC-005, S-SEC-007, S-SEC-012, S-TESTAB-002, S-DATA-003, S-DEV-020, S-DEV-021, S-DEV-024, S-DEV-046, S-DEVOPS-024, OD-DEV-2.
 
 ### DEV check scripts
 
@@ -448,7 +448,7 @@ No OD-DATA item is addressed to DEV: OD-DATA-1 is DevOps, and OD-DATA-2 is BA an
 
 ## Assumptions
 
-Items 1 and 14 list the values the human accepted as starting values. Item 2 applies a human decision. Items 3–13 and 15–23 are designer defaults. No *(proposed)* item is open.
+Items 1 and 14 list the values the human accepted as starting values. Item 2 applies a human decision. Items 3–13 and 15–24 are designer defaults. No *(proposed)* item is open.
 
 1. **Accepted values** *(starting value, `docs/decisions.md`, 2026-11-20, roles/developer round 1, auto-accepted recommendation)*:
    - at most 3 fix-up runs per PR (S-DEV-006); a weekly `dev-upkeep` run per area (S-DEV-006);
@@ -460,10 +460,10 @@ Items 1 and 14 list the values the human accepted as starting values. Item 2 app
    - escaped code defect rate: 30-day window, last 20, demotion above 25%. Live defect-item precision: last 20, demotion below 50%;
    - upkeep rework rate: 14-day window, last 20, ≤5% to hold for stage 3, >15% to demote;
    - design-request conversion: 14 days, last 20. Fix-up runs and characterization share: last 20.
-2. **Context budget (`docs/decisions.md`, 2026-11-20):** the 15k budget stays, measured at characters / 3.2, with the cap computed per S-GEN-009 (S-DEV-026). The figures below are as of the last measurement (2026-12-05, after general round 25 and this doc's follow-up to it), shared/'s decisions only, newlines included. The release gate re-measures every pack, and the current cap is the one S-GEN-009 computes:
-   - **Always-loaded shared/:** 13,833 characters (security 5,902, data residency 4,466, testability 3,465), about 4.32k tokens. The cap is about 34,167 characters.
-   - **Working agents** (Developer, `dev-upkeep`): the always-loaded part is 26,800 characters. With shared/, about 12.70k tokens, about 7.4k characters under the cap.
-   - **`reviewer/code`:** the part above plus the checklist section (S-DEV-031, -032) is 30,784 characters. With shared/, about 13.94k tokens, within 15k and about 3.4k characters under the cap.
+2. **Context budget (`docs/decisions.md`, 2026-11-20):** the 15k budget stays, measured at characters / 3.2, with the cap computed per S-GEN-009 (S-DEV-026). The figures below are as of the last measurement (shared/ on 2026-12-08, after general round 38 added S-SEC-012; this doc's parts unchanged since 2026-12-05, as the tracing follow-up edited only on-demand sections). Method: each shared/ doc from the top to "## Assumptions"; this doc's always-loaded part from the top to "## On-demand reference"; a pack section from its heading to the next heading; newlines included; tokens = characters / 3.2. The release gate re-measures every pack, and the current cap is the one S-GEN-009 computes:
+   - **Always-loaded shared/:** 15,273 characters (security 7,142, data residency 4,666, testability 3,465), about 4.77k tokens. The cap is 48,000 − 15,273 = 32,727 characters.
+   - **Working agents** (Developer, `dev-upkeep`): the always-loaded part is 26,800 characters. With shared/, about 13.15k tokens, about 5.9k characters under the cap.
+   - **`reviewer/code`:** the part above plus "### Code checklist (reviewer/code)" (S-DEV-031, -032) is 30,784 characters. With shared/, about 14.39k tokens, within 15k and about 1.9k characters under the cap.
 
    Round 2 moved context (S-DEV-023), the interface source (S-DEV-012) and the security handling (S-DEV-019, -020) on demand, and put the new sandbox (S-DEV-042) and checks (S-DEV-043 to -045) there too. Human-owned items, path scope, triggers, readiness, the PR contract and the schemas stay always loaded.
 3. **`.staff/code.yml` (S-DEV-004):** code layouts are product-specific, so the paths and patterns DEV checks need live in one human-only product-contract file. S-GEN-017 now lists the file in the product-contract layout, and S-GEN-025 makes it human-only, like every other `.staff/` file.
@@ -495,6 +495,7 @@ Items 1 and 14 list the values the human accepted as starting values. Item 2 app
    - **Design requests** use `need` as their class code, and the staff-engineering list includes DEVOPS's `deployment`. Defect-item kinds stay S-BA-048's, so DEV and BA items share classes. Questions follow the common form (`docs/decisions.md`, 2026-12-05).
    - **The CC list ships in staff-review,** whose harness validates `reviewer/code` output. DEV still owns its content (S-DEV-031).
 23. **Router starts (S-DEV-006):** `dev:upkeep` and `dev:bootstrap` dispatches and the weekly `dev-upkeep` run start only through `staff-router` (S-GEN-060, S-DEVOPS-017). The router routes on event metadata only, so the run's fetch step checks for new report items and ends without a model call when there are none.
+24. **Tracing in the work sandbox (S-DEV-042, S-SEC-012):** the Developer and `dev-upkeep` execute commands in `work`, so they can export spans only under case 2 of S-GEN-020's tracing checks: a collector the runner controller runs outside the sandbox, and a model credential their commands can't reach (SEC Assumption 7, S-DEVOPS-024). Until case 2 exists, the launcher keeps their exporter off, so their runs stay untraced even with `AGENT_TRACING` on. The collector is the only egress tracing adds to S-DEV-042; the sandbox never holds a store credential (S-DEVOPS-024). No new number.
 
 ## Open dependencies
 
