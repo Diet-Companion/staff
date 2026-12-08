@@ -125,8 +125,9 @@ difference. A gain on the visible set alone is flagged as possible overfitting.
 The judge scores quality that no script can decide, against one rubric at a time. It never scores
 correctness, and it reports without gating until it is calibrated. The first rubric is the Developer's
 maintainability (`plugins/staff-meta/skills/rubric-dev-maintainability/SKILL.md`): six criteria (readability,
-duplication, structure, error handling, dead code, test maintainability), each good, acceptable or poor; the
-overall level is the lowest of the six.
+duplication, structure, error handling, dead code, test maintainability), each hold or merge: the call a
+reviewer makes before merging. The change is hold if any criterion is. A rubric's front matter lists its
+levels, worst first (two levels since the operator's decision of 2026-12-08).
 
 - **Agent:** `plugins/staff-meta/agents/judge.md`, tools Read only, with the rubric preloaded as a skill and
   the `judge` harness contract. Output: `plugins/staff-meta/schemas/judge-output.schema.json`, a level per
@@ -139,7 +140,13 @@ overall level is the lowest of the six.
 - **Calibration:** the operator labels at least 30 live items against the same rubric version, before the
   judge runs and without seeing its scores (operator decision, 2026-12-08). `judge.py agree` measures exact
   agreement on the overall level, pooled over item x run; a failed or missing judge result counts as a
-  disagreement. The bar is 80% (S-GEN-042). It also reports Cohen's kappa (plain and quadratic-weighted), the
-  confusion matrix and, with 2 or more runs, the judge's self-consistency. The summary holds totals only; the
-  per-item detail is for the operator's audit.
+  disagreement. The bar: 80% exact agreement (S-GEN-042), Cohen's kappa at least 0.40 so agreement by chance
+  can't pass, and at least 5 labels at every level so the labels can show the judge tells the levels apart
+  (starting values, 2026-12-08). Labels that miss a level make the run NOT CALIBRATED and withhold every
+  figure that depends on the labels, since those figures would give the labels away. It also reports
+  quadratic-weighted kappa, the confusion matrix and, with 2 or more runs, the judge's self-consistency. The
+  summary holds totals only; the per-item detail is for the operator's audit.
+- **Void run:** run 48044433589 (2026-12-08) scored the first, three-level rubric against placeholder labels
+  the operator had not graded. Its agreement figures mean nothing; only its self-consistency (96.7%) and
+  cost ($7.25 for 60 cells) carry over.
 - **Runner:** `judge.yml` in staff-evals-private. Labels live there under `calibration/<rubric>/`.

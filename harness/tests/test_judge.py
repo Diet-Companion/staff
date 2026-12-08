@@ -6,7 +6,7 @@ import unittest
 
 from helpers import STAFF, run_cli
 from common import HarnessError
-from judge import LEVELS, agreement, build_item, kappa, load_labels, load_rubric, judge_result, render_summary
+from judge import agreement, build_item, kappa, load_labels, load_rubric, judge_result, render_summary
 from prepare_agent import build_prompt
 
 RUBRIC = os.path.join(STAFF, "plugins", "staff-meta", "skills", "rubric-dev-maintainability", "SKILL.md")
@@ -15,6 +15,8 @@ SCHEMA_PATH = os.path.join(STAFF, "plugins", "staff-meta", "schemas", "judge-out
 with open(SCHEMA_PATH, encoding="utf-8") as _fh:
     SCHEMA = json.load(_fh)
 SHA = "a" * 40
+SCALE = ("hold", "merge")
+SCALE3 = ("poor", "acceptable", "good")
 
 DIFF = (
     "diff --git a/backend/src/dish.ts b/backend/src/dish.ts\n"
@@ -35,16 +37,17 @@ def envelope(out, cost=0.1, **kw):
     return env
 
 
-def good_out(criteria, level="good"):
+def good_out(criteria, level="merge"):
     return {"criteria": [{"id": c, "level": level} for c in criteria], "reason": "Clean change."}
 
 
 class RubricTest(unittest.TestCase):
     def test_the_maintainability_rubric_loads(self):
-        name, version, criteria = load_rubric(RUBRIC)
+        name, version, criteria, scale = load_rubric(RUBRIC)
         self.assertEqual(name, "rubric-dev-maintainability")
         self.assertRegex(version, r"^[0-9a-f]{12}$")
         self.assertEqual(criteria, ["M1", "M2", "M3", "M4", "M5", "M6"])
+        self.assertEqual(scale, SCALE)
 
     def test_the_version_follows_the_text(self):
         with tempfile.TemporaryDirectory() as d:
@@ -58,10 +61,19 @@ class RubricTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "SKILL.md")
             with open(path, "w", encoding="utf-8") as fh:
-                fh.write("---\nname: rubric-x\ncriteria: [M1, M1]\n---\nbody\n")
+                fh.write("---\nname: rubric-x\ncriteria: [M1, M1]\nlevels: [hold, merge]\n---\nbody\n")
             with self.assertRaises(HarnessError) as ctx:
                 load_rubric(path)
             self.assertEqual(ctx.exception.reason, "agent_invalid")
+
+    def test_a_rubric_must_declare_its_levels(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "SKILL.md")
+            for levels in ("", "levels: [merge]\n", "levels: [hold, hold]\n", "levels: [Hold, merge]\n"):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(f"---\nname: rubric-x\ncriteria: [M1]\n{levels}---\nbody\n")
+                with self.assertRaises(HarnessError, msg=levels):
+                    load_rubric(path)
 
     def test_the_judge_prompt_preloads_the_rubric_and_contract(self):
         prompt, tools = build_prompt(AGENT, os.path.join(STAFF, "plugins"),
@@ -112,32 +124,40 @@ class ItemTest(unittest.TestCase):
 
 
 class ValidateTest(unittest.TestCase):
-    RUB = ("rubric-dev-maintainability", "abc123abc123", ["M1", "M2", "M3"])
+    RUB = ("rubric-dev-maintainability", "abc123abc123", ["M1", "M2", "M3"], SCALE)
     PROV = {"model": "m", "staff_sha": SHA}
 
     def result(self, env):
         return judge_result(env, SCHEMA, self.RUB, {"pr": 7}, 1, 0.2, self.PROV)
 
-    def test_the_overall_level_is_the_lowest_criterion_level(self):
-        out = {"criteria": [{"id": "M1", "level": "good"}, {"id": "M2", "level": "acceptable"},
-                            {"id": "M3", "level": "good"}], "reason": "M2: a copied mapping in dish.ts."}
+    def test_one_hold_criterion_holds_the_change(self):
+        out = {"criteria": [{"id": "M1", "level": "merge"}, {"id": "M2", "level": "hold"},
+                            {"id": "M3", "level": "merge"}], "reason": "M2: a copied mapping in dish.ts."}
         r = self.result(envelope(out))
         self.assertTrue(r["ok"])
-        self.assertEqual(r["level"], "acceptable")
-        self.assertEqual(r["criteria"], {"M1": "good", "M2": "acceptable", "M3": "good"})
+        self.assertEqual(r["level"], "hold")
+        self.assertEqual(r["criteria"], {"M1": "merge", "M2": "hold", "M3": "merge"})
         self.assertEqual(r["rubric"], {"name": "rubric-dev-maintainability", "version": "abc123abc123"})
+        self.assertEqual(self.result(envelope(good_out(["M1", "M2", "M3"])))["level"], "merge")
+
+    def test_the_lowest_level_wins_on_a_longer_scale(self):
+        rub = ("rubric-x", "abc123abc123", ["M1", "M2"], SCALE3)
+        out = {"criteria": [{"id": "M1", "level": "good"}, {"id": "M2", "level": "acceptable"}], "reason": "r"}
+        r = judge_result(envelope(out), SCHEMA, rub, {"pr": 7}, 1, 0.2, self.PROV)
+        self.assertEqual(r["level"], "acceptable")
 
     def test_every_criterion_must_be_scored_once(self):
-        out = {"criteria": [{"id": "M1", "level": "good"}, {"id": "M1", "level": "poor"},
-                            {"id": "M3", "level": "good"}], "reason": "r"}
+        out = {"criteria": [{"id": "M1", "level": "merge"}, {"id": "M1", "level": "hold"},
+                            {"id": "M3", "level": "merge"}], "reason": "r"}
         r = self.result(envelope(out))
         self.assertFalse(r["ok"])
         self.assertEqual(r["reason"], "schema_invalid")
 
-    def test_a_level_outside_the_scale_fails_the_schema(self):
-        out = good_out(["M1", "M2", "M3"])
-        out["criteria"][0]["level"] = "excellent"
-        self.assertEqual(self.result(envelope(out))["reason"], "schema_invalid")
+    def test_a_level_outside_the_rubric_scale_fails(self):
+        for bad in ("good", "Merge", "x" * 17):
+            out = good_out(["M1", "M2", "M3"])
+            out["criteria"][0]["level"] = bad
+            self.assertEqual(self.result(envelope(out))["reason"], "schema_invalid", bad)
 
     def test_a_run_over_its_cap_fails(self):
         r = self.result(envelope(good_out(["M1", "M2", "M3"]), cost=0.5))
@@ -171,68 +191,97 @@ class AgreeTest(unittest.TestCase):
         rubric = load_rubric(RUBRIC)
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(HarnessError) as ctx:
-                load_labels(labels_file(d, {"7": "good"}, version="0" * 12), rubric)
+                load_labels(labels_file(d, {"7": "merge"}, version="0" * 12), rubric)
             self.assertEqual(ctx.exception.reason, "input_invalid")
-            self.assertEqual(load_labels(labels_file(d, {"7": "good"}), rubric), {7: "good"})
+            self.assertEqual(load_labels(labels_file(d, {"7": "merge"}), rubric), {7: "merge"})
 
-    def test_labels_take_only_the_three_levels(self):
+    def test_labels_take_only_the_rubric_levels(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(HarnessError):
-                load_labels(labels_file(d, {"7": "fine"}), load_rubric(RUBRIC))
+            for bad in ("fine", "good"):
+                with self.assertRaises(HarnessError):
+                    load_labels(labels_file(d, {"7": bad}), load_rubric(RUBRIC))
 
-    def test_exact_agreement_and_the_bar(self):
-        labels = {n: "good" for n in range(1, 31)}
-        results = [res(n, "good") for n in range(1, 25)] + [res(n, "acceptable") for n in range(25, 31)]
-        agg, _ = agreement(labels, results, 1, 30, 0.80)
+    def test_exact_agreement_kappa_and_the_bar(self):
+        labels = {n: ("hold" if n <= 10 else "merge") for n in range(1, 31)}
+        # 9 of 10 holds and 15 of 20 merges agree: 24/30 = 80%.
+        results = ([res(n, "hold") for n in range(1, 10)] + [res(10, "merge")]
+                   + [res(n, "merge") for n in range(11, 26)] + [res(n, "hold") for n in range(26, 31)])
+        agg, _ = agreement(labels, results, 1, SCALE)
         self.assertEqual(agg["agreement"], 0.8)
+        self.assertTrue(agg["labels_cover_scale"])
+        self.assertGreaterEqual(agg["kappa"], 0.40)
         self.assertTrue(agg["passed"])
-        self.assertEqual(agg["confusion"]["good"], {"poor": 0, "acceptable": 6, "good": 24})
-        results[0] = res(1, "poor")
-        agg, _ = agreement(labels, results, 1, 30, 0.80)
+        self.assertEqual(agg["confusion"]["hold"], {"hold": 9, "merge": 1})
+        results[0] = res(1, "merge")
+        self.assertFalse(agreement(labels, results, 1, SCALE)[0]["passed"])
+
+    def test_agreement_by_chance_fails_on_kappa(self):
+        # 26 merge and 4 hold labels (each level >= min_per_level 4 here); a judge that always says merge
+        # agrees 87% of the time and has kappa 0.
+        labels = {n: ("hold" if n <= 4 else "merge") for n in range(1, 31)}
+        agg, _ = agreement(labels, [res(n, "merge") for n in range(1, 31)], 1, SCALE, min_per_level=4)
+        self.assertEqual(agg["agreement"], round(26 / 30, 3))
+        self.assertEqual(agg["kappa"], 0.0)
         self.assertFalse(agg["passed"])
 
+    def test_labels_missing_a_level_withhold_every_label_figure(self):
+        labels = {n: "merge" for n in range(1, 31)}
+        agg, detail = agreement(labels, [res(n, "hold") for n in range(1, 31)], 2, SCALE)
+        self.assertFalse(agg["labels_cover_scale"])
+        self.assertFalse(agg["passed"])
+        for key in ("agreement", "kappa", "weighted_kappa", "confusion", "human_levels"):
+            self.assertIsNone(agg[key], key)
+        self.assertEqual(agg["judge_levels"], {"hold": 30, "merge": 0})
+        text = render_summary(agg, "rubric-dev-maintainability", "abc", SCALE)
+        self.assertIn("NOT CALIBRATED", text)
+        self.assertNotIn("merge 30", text)
+        self.assertNotIn("Human", text)
+        self.assertEqual(detail[0]["human"], "merge")      # the operator's own audit file keeps them
+
     def test_a_failed_or_missing_cell_counts_as_a_disagreement(self):
-        labels = {1: "good", 2: "poor", 3: "acceptable"}
-        results = [res(1, "good"), res(2, None, ok=False, reason="cost_cap")]
-        agg, _ = agreement(labels, results, 1, 1, 0.80)
+        labels = {1: "merge", 2: "hold", 3: "merge"}
+        results = [res(1, "merge"), res(2, None, ok=False, reason="cost_cap")]
+        agg, _ = agreement(labels, results, 1, SCALE, min_items=1, min_per_level=1)
         self.assertEqual(agg["cells"], 3)
         self.assertEqual(agg["scored_cells"], 1)
         self.assertEqual(agg["agreement"], round(1 / 3, 3))
         self.assertEqual(agg["failures"], {"cost_cap": 1, "missing": 1})
 
     def test_too_few_items_never_pass(self):
-        agg, _ = agreement({1: "good"}, [res(1, "good")], 1, 30, 0.80)
+        labels = {1: "merge", 2: "hold"}
+        agg, _ = agreement(labels, [res(1, "merge"), res(2, "hold")], 1, SCALE, min_per_level=1)
         self.assertEqual(agg["agreement"], 1.0)
+        self.assertEqual(agg["kappa"], 1.0)
         self.assertFalse(agg["passed"])
 
     def test_runs_pool_and_self_consistency(self):
-        labels = {1: "good", 2: "poor"}
-        results = [res(1, "good", 1), res(1, "good", 2), res(2, "poor", 1), res(2, "acceptable", 2)]
-        agg, detail = agreement(labels, results, 2, 1, 0.80)
+        labels = {1: "merge", 2: "hold"}
+        results = [res(1, "merge", 1), res(1, "merge", 2), res(2, "hold", 1), res(2, "merge", 2)]
+        agg, detail = agreement(labels, results, 2, SCALE, min_items=1, min_per_level=1)
         self.assertEqual(agg["cells"], 4)
         self.assertEqual(agg["agreement"], 0.75)
         self.assertEqual(agg["self_consistency"], 0.5)
-        self.assertEqual(detail[1]["judge"], ["poor", "acceptable"])
+        self.assertEqual(detail[1]["judge"], ["hold", "merge"])
 
     def test_kappa(self):
-        self.assertEqual(kappa([("good", "good"), ("poor", "poor")]), 1.0)
-        self.assertEqual(kappa([("good", "poor"), ("poor", "good")]), -1.0)
-        self.assertIsNone(kappa([]))
-        self.assertIsNone(kappa([("good", "good")] * 3))     # one level only: chance agreement is total
+        self.assertEqual(kappa([("merge", "merge"), ("hold", "hold")], SCALE), 1.0)
+        self.assertEqual(kappa([("merge", "hold"), ("hold", "merge")], SCALE), -1.0)
+        self.assertIsNone(kappa([], SCALE))
+        self.assertIsNone(kappa([("merge", "merge")] * 3, SCALE))     # one level only: chance agreement is total
         near = [("good", "acceptable"), ("acceptable", "acceptable"), ("poor", "poor"), ("good", "good")]
         far = [("good", "poor"), ("acceptable", "acceptable"), ("poor", "poor"), ("good", "good")]
-        self.assertGreater(kappa(near, weighted=True), kappa(far, weighted=True))
+        self.assertGreater(kappa(near, SCALE3, weighted=True), kappa(far, SCALE3, weighted=True))
 
     def test_the_summary_holds_totals_only(self):
-        labels = {101: "good", 102: "poor"}
-        results = [res(101, "good"), res(102, "acceptable")]
-        agg, _ = agreement(labels, results, 1, 30, 0.80)
-        text = render_summary(agg, "rubric-dev-maintainability", "abc")
+        labels = {101: "merge", 102: "hold"}
+        results = [res(101, "merge"), res(102, "merge")]
+        agg, _ = agreement(labels, results, 1, SCALE, min_per_level=1)
+        text = render_summary(agg, "rubric-dev-maintainability", "abc", SCALE)
         self.assertIn("FAIL", text)
         self.assertIn("50.0%", text)
         self.assertNotIn("101", text)
         self.assertNotIn("102", text)
-        for lv in LEVELS:
+        for lv in SCALE:
             self.assertIn(f"| {lv} |", text)
 
     def test_the_cli_writes_aggregate_detail_and_summary(self):
@@ -241,25 +290,27 @@ class AgreeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rdir = os.path.join(d, "results")
             os.makedirs(os.path.join(rdir, "judge-7-1"))
-            r = dict(res(7, "good"), rubric=rubric)
-            json.dump(r, open(os.path.join(rdir, "judge-7-1", "result.json"), "w"))
+            os.makedirs(os.path.join(rdir, "judge-8-1"))
+            json.dump(dict(res(7, "merge"), rubric=rubric), open(os.path.join(rdir, "judge-7-1", "result.json"), "w"))
+            json.dump(dict(res(8, "hold"), rubric=rubric), open(os.path.join(rdir, "judge-8-1", "result.json"), "w"))
             out, summary, detail = (os.path.join(d, n) for n in ("agg.json", "summary.md", "detail.json"))
-            p = run_cli("judge.py", "agree", "--results", rdir, "--labels", labels_file(d, {"7": "good"}),
-                        "--rubric", RUBRIC, "--min-items", "1", "--out", out, "--summary", summary,
-                        "--detail", detail)
+            p = run_cli("judge.py", "agree", "--results", rdir,
+                        "--labels", labels_file(d, {"7": "merge", "8": "hold"}),
+                        "--rubric", RUBRIC, "--min-items", "1", "--min-per-level", "1", "--out", out,
+                        "--summary", summary, "--detail", detail)
             self.assertEqual(p.returncode, 0, p.stderr)
             agg = json.load(open(out))
             self.assertTrue(agg["passed"])
             self.assertEqual(agg["rubric"], rubric)
-            self.assertEqual(json.load(open(detail))[0]["human"], "good")
+            self.assertEqual(json.load(open(detail))[0]["human"], "merge")
 
     def test_a_result_for_another_rubric_version_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             rdir = os.path.join(d, "results")
             os.makedirs(rdir)
-            r = dict(res(7, "good"), rubric={"name": "rubric-dev-maintainability", "version": "0" * 12})
+            r = dict(res(7, "merge"), rubric={"name": "rubric-dev-maintainability", "version": "0" * 12})
             json.dump(r, open(os.path.join(rdir, "r.json"), "w"))
-            p = run_cli("judge.py", "agree", "--results", rdir, "--labels", labels_file(d, {"7": "good"}),
+            p = run_cli("judge.py", "agree", "--results", rdir, "--labels", labels_file(d, {"7": "merge"}),
                         "--rubric", RUBRIC, "--out", os.path.join(d, "a.json"),
                         "--summary", os.path.join(d, "s.md"))
             self.assertEqual(p.returncode, 2)

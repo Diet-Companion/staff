@@ -247,7 +247,8 @@ JUDGE_CONTRACT = """\
   files it changes), `diff.patch` (the change itself) and `AGENTS.md` (the conventions the
   change was written under). Nothing else is part of the item.
 - **One rubric.** Score only against the preloaded rubric: one entry in `criteria` for each
-  of its criterion IDs, each exactly once.
+  of its criterion IDs, each exactly once, with one of the rubric's levels, spelled as the
+  rubric spells it.
 - **No tools beyond Read.** You can't run, build or test anything, and you don't need to:
   correctness is checked elsewhere.
 - **Output.** Return your one JSON object by calling the StructuredOutput tool exactly

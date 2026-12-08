@@ -3,16 +3,21 @@
   item      Turn one pull request's diff and the product's AGENTS.md into an item directory: diff.patch (lockfiles
             and binary files left out), AGENTS.md, and item.json (what the item is and the files it changes).
             Refuses an empty item or one over MAX_ITEM_CHARS: a diff the judge can't read whole isn't judged.
-  validate  Check the judge run's envelope (cost, status) and output (schema, one level per rubric criterion), and
-            write the result: the level per criterion, the overall level (the lowest criterion level, per the
-            rubric), the reason, the rubric's name and version, and the run's provenance. A failed run writes a
+  validate  Check the judge run's envelope (cost, status) and output (schema, one of the rubric's levels per rubric
+            criterion), and write the result: the level per criterion, the overall level (the lowest criterion
+            level; the rubric's front matter lists its levels, worst first), the reason, the rubric's name and version, and the run's provenance. A failed run writes a
             result too, with ok false and a fixed reason code, so agreement counts it.
-  agree     Compare the judge's results with the operator's labels for the same rubric version (S-GEN-042: agree on
-            >= 80% of >= 30 labelled items, starting values). Agreement is exact match on the overall level,
-            pooled over item x run (S-GEN-035); a failed or missing judge result counts as a disagreement. Also
-            reports Cohen's kappa (unweighted and quadratic-weighted, over the scored cells), the confusion
-            matrix, each side's level counts, and with 2 or more runs the judge's self-consistency. The summary
-            holds totals only; the per-item detail is a separate file for the operator's audit.
+  agree     Compare the judge's results with the operator's labels for the same rubric version. The bar (S-GEN-042
+            and operator decisions of 2026-12-08, starting values): >= 30 labelled items, exact agreement >= 80%,
+            Cohen's kappa >= 0.40, and at least 5 labels at every level. Agreement is exact match on the overall
+            level, pooled over item x run (S-GEN-035); a failed or missing judge result counts as a disagreement.
+            Also reports quadratic-weighted kappa, the confusion matrix, each side's level counts, and with 2 or
+            more runs the judge's self-consistency. The summary holds totals only; the per-item detail is a
+            separate file for the operator's audit.
+
+            Labels that miss a level can't calibrate anything, and their totals would give them away: then the
+            aggregate withholds every figure that depends on the labels and says only that the labels don't
+            cover the scale.
 
 The rubric version is the first 12 hex digits of the rubric file's sha256, so labels made against one wording of a
 rubric are never compared with scores made against another. Nothing here prints item content or model text.
@@ -28,7 +33,6 @@ import yaml
 from common import HarnessError, load_json, run_main, write_json
 from validate_output import check_run, check_schema, extract, metrics
 
-LEVELS = ("poor", "acceptable", "good")          # ordinal, worst first
 MAX_ITEM_CHARS = 200_000
 EXCLUDED = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$")
 DIFF_HEADER = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
@@ -38,7 +42,7 @@ ITEM_KEY = re.compile(r"^[0-9]{1,7}$")
 # ---------------------------------------------------------------- rubric
 
 def load_rubric(path):
-    """(name, version, criterion IDs) of a rubric skill file."""
+    """(name, version, criterion IDs, levels worst first) of a rubric skill file."""
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
@@ -49,13 +53,16 @@ def load_rubric(path):
     if not m:
         raise HarnessError("agent_invalid", "rubric has no front matter")
     front = yaml.safe_load(m.group(1)) or {}
-    name, criteria = front.get("name"), front.get("criteria")
+    name, criteria, levels = front.get("name"), front.get("criteria"), front.get("levels")
     if not isinstance(name, str) or not re.fullmatch(r"rubric-[a-z0-9-]+", name):
         raise HarnessError("agent_invalid", "rubric name must be rubric-<what>")
     if (not isinstance(criteria, list) or not criteria or len(set(criteria)) != len(criteria)
             or not all(isinstance(c, str) and re.fullmatch(r"[A-Z][0-9]{1,2}", c) for c in criteria)):
         raise HarnessError("agent_invalid", "rubric criteria must be distinct IDs like M1")
-    return name, hashlib.sha256(raw).hexdigest()[:12], list(criteria)
+    if (not isinstance(levels, list) or not 2 <= len(levels) <= 5 or len(set(levels)) != len(levels)
+            or not all(isinstance(lv, str) and re.fullmatch(r"[a-z]{1,16}", lv) for lv in levels)):
+        raise HarnessError("agent_invalid", "rubric levels must be 2 to 5 distinct lowercase words, worst first")
+    return name, hashlib.sha256(raw).hexdigest()[:12], list(criteria), tuple(levels)
 
 
 # ---------------------------------------------------------------- item
@@ -123,19 +130,21 @@ def cmd_item(args):
 
 # ---------------------------------------------------------------- validate
 
-def overall(levels):
-    return min(levels, key=LEVELS.index)
+def overall(scale, levels):
+    return min(levels, key=scale.index)
 
 
-def check_output(out, criteria):
+def check_output(out, criteria, scale):
     got = [c["id"] for c in out["criteria"]]
     if sorted(got) != sorted(criteria):
         raise HarnessError("schema_invalid", "criteria must name each rubric criterion exactly once")
+    if any(c["level"] not in scale for c in out["criteria"]):
+        raise HarnessError("schema_invalid", "a criterion level is not one of the rubric's levels")
     return {c["id"]: c["level"] for c in out["criteria"]}
 
 
 def judge_result(env, out_schema, rubric, item, run, max_usd, provenance):
-    name, version, criteria = rubric
+    name, version, criteria, scale = rubric
     result = {"ok": False, "reason": None, "item": item["pr"], "run": run,
               "rubric": {"name": name, "version": version}, **provenance}
     try:
@@ -144,8 +153,8 @@ def judge_result(env, out_schema, rubric, item, run, max_usd, provenance):
         check_run(env, max_usd)
         out = extract(env)
         check_schema(out, out_schema)
-        levels = check_output(out, criteria)
-        result.update(ok=True, criteria=levels, level=overall(levels.values()), reason_text=out["reason"])
+        levels = check_output(out, criteria, scale)
+        result.update(ok=True, criteria=levels, level=overall(scale, levels.values()), reason_text=out["reason"])
     except HarnessError as err:
         result["reason"] = err.reason
     return result
@@ -169,12 +178,12 @@ def cmd_validate(args):
 
 # ---------------------------------------------------------------- agree
 
-def kappa(pairs, weighted=False):
+def kappa(pairs, scale, weighted=False):
     """Cohen's kappa over (human, judge) level pairs; quadratic weights when weighted. None when undefined."""
-    n, k = len(pairs), len(LEVELS)
+    n, k = len(pairs), len(scale)
     if not n:
         return None
-    idx = {lv: i for i, lv in enumerate(LEVELS)}
+    idx = {lv: i for i, lv in enumerate(scale)}
     obs = [[0] * k for _ in range(k)]
     for h, j in pairs:
         obs[idx[h]][idx[j]] += 1
@@ -192,20 +201,20 @@ def kappa(pairs, weighted=False):
 
 def load_labels(path, rubric):
     labels = load_json(path, "input_invalid")
-    name, version, _ = rubric
+    name, version, _, scale = rubric
     if not isinstance(labels, dict) or labels.get("rubric") != name:
         raise HarnessError("input_invalid", f"labels are not for {name}")
     if labels.get("rubric_version") != version:
         raise HarnessError("input_invalid", "labels were made against another version of the rubric")
     items = labels.get("labels")
     if (not isinstance(items, dict) or not items
-            or not all(ITEM_KEY.match(str(k)) and v in LEVELS for k, v in items.items())):
-        raise HarnessError("input_invalid", "labels must map PR numbers to good, acceptable or poor")
+            or not all(ITEM_KEY.match(str(k)) and v in scale for k, v in items.items())):
+        raise HarnessError("input_invalid", "labels must map PR numbers to the rubric's levels")
     return {int(k): v for k, v in items.items()}
 
 
 def load_results(directory, rubric):
-    name, version, _ = rubric
+    name, version = rubric[0], rubric[1]
     results = []
     for path in sorted(glob.glob(os.path.join(directory, "**", "*.json"), recursive=True)):
         r = load_json(path, "input_invalid")
@@ -217,10 +226,10 @@ def load_results(directory, rubric):
     return results
 
 
-def agreement(labels, results, runs, min_items, threshold):
+def agreement(labels, results, runs, scale, min_items=30, threshold=0.80, min_kappa=0.40, min_per_level=5):
     by_cell = {(r["item"], r["run"]): r for r in results}
     cells, pairs, matches, failures, detail = 0, [], 0, {}, []
-    confusion = {h: {j: 0 for j in LEVELS} for h in LEVELS}
+    confusion = {h: {j: 0 for j in scale} for h in scale}
     for item in sorted(labels):
         human, judged = labels[item], []
         for run in range(1, runs + 1):
@@ -246,37 +255,56 @@ def agreement(labels, results, runs, min_items, threshold):
         complete = [d["judge"] for d in detail if None not in d["judge"]]
         consistent = round(sum(len(set(j)) == 1 for j in complete) / len(complete), 3) if complete else None
     unlabelled = sorted({r["item"] for r in results} - set(labels))
+    covered = all(sum(v == lv for v in labels.values()) >= min_per_level for lv in scale)
+    k = kappa(pairs, scale)
     agg = {
         "items": len(labels), "runs": runs, "cells": cells, "scored_cells": len(pairs), "failures": failures,
-        "agreement": rate, "kappa": kappa(pairs), "weighted_kappa": kappa(pairs, weighted=True),
-        "confusion": confusion, "human_levels": {lv: sum(v == lv for v in labels.values()) for lv in LEVELS},
-        "judge_levels": {lv: sum(j == lv for _, j in pairs) for lv in LEVELS},
+        "labels_cover_scale": covered,
+        "agreement": rate, "kappa": k, "weighted_kappa": kappa(pairs, scale, weighted=True),
+        "confusion": confusion, "human_levels": {lv: sum(v == lv for v in labels.values()) for lv in scale},
+        "judge_levels": {lv: sum(j == lv for _, j in pairs) for lv in scale},
         "self_consistency": consistent, "unlabelled_results": len(unlabelled),
-        "threshold": threshold, "min_items": min_items,
-        "passed": bool(rate is not None and len(labels) >= min_items and rate >= threshold),
+        "threshold": threshold, "min_kappa": min_kappa, "min_items": min_items, "min_per_level": min_per_level,
+        "passed": bool(covered and rate is not None and len(labels) >= min_items and rate >= threshold
+                       and k is not None and k >= min_kappa),
         "cost_usd": round(sum(r.get("cost_usd") or 0 for r in results), 4),
     }
+    if not covered:
+        for key in ("agreement", "kappa", "weighted_kappa", "confusion", "human_levels"):
+            agg[key] = None
     return agg, detail
 
 
-def render_summary(agg, rubric_name, version):
+def render_summary(agg, rubric_name, version, scale):
+    head = f"## LLM judge calibration: {rubric_name} (rubric {version})"
+    judged = ", ".join(f"{lv} {agg['judge_levels'][lv]}" for lv in scale)
+    if not agg["labels_cover_scale"]:
+        return "\n".join([
+            head, "",
+            f"**NOT CALIBRATED**: the labels don't have at least {agg['min_per_level']} items at every level, so "
+            "they can't show whether the judge tells the levels apart. Agreement figures are withheld: they "
+            "would give the labels away.", "",
+            f"Judge levels over {agg['scored_cells']} scored cells: {judged}. "
+            + ("" if agg["self_consistency"] is None
+               else f"Judge self-consistency {agg['self_consistency'] * 100:.1f}%. ")
+            + f"Cost ${agg['cost_usd']}."]) + "\n"
     pct = "n/a" if agg["agreement"] is None else f"{agg['agreement'] * 100:.1f}%"
     consistency = ("" if agg["self_consistency"] is None
                    else f"; judge self-consistency {agg['self_consistency'] * 100:.1f}%")
     failed = ", ".join(f"{k} {v}" for k, v in sorted(agg["failures"].items())) or "none"
     verdict = "PASS" if agg["passed"] else "FAIL"
-    lines = [f"## LLM judge calibration: {rubric_name} (rubric {version})", "",
+    lines = [head, "",
              f"**{verdict}**: exact agreement {pct} over {agg['cells']} cells ({agg['items']} items x "
-             f"{agg['runs']} runs); the bar is {agg['threshold'] * 100:.0f}% over at least {agg['min_items']} "
-             "items (S-GEN-042).", "",
-             f"Cohen's kappa {agg['kappa']}, quadratic-weighted {agg['weighted_kappa']}{consistency}. "
+             f"{agg['runs']} runs), Cohen's kappa {agg['kappa']}. The bar is {agg['threshold'] * 100:.0f}% and "
+             f"kappa {agg['min_kappa']} over at least {agg['min_items']} items (S-GEN-042).", "",
+             f"Quadratic-weighted kappa {agg['weighted_kappa']}{consistency}. "
              f"Failed or missing cells: {sum(agg['failures'].values())} ({failed}). Cost ${agg['cost_usd']}.", "",
-             "| Human \\ judge | " + " | ".join(LEVELS) + " | Human total |",
-             "| --- | " + " | ".join("---" for _ in LEVELS) + " | --- |"]
-    for h in LEVELS:
-        lines.append(f"| {h} | " + " | ".join(str(agg["confusion"][h][j]) for j in LEVELS)
+             "| Human \\ judge | " + " | ".join(scale) + " | Human total |",
+             "| --- | " + " | ".join("---" for _ in scale) + " | --- |"]
+    for h in scale:
+        lines.append(f"| {h} | " + " | ".join(str(agg["confusion"][h][j]) for j in scale)
                      + f" | {agg['human_levels'][h]} |")
-    lines.append("| Judge total | " + " | ".join(str(agg["judge_levels"][j]) for j in LEVELS) + " | |")
+    lines.append("| Judge total | " + " | ".join(str(agg["judge_levels"][j]) for j in scale) + " | |")
     return "\n".join(lines) + "\n"
 
 
@@ -284,14 +312,19 @@ def cmd_agree(args):
     rubric = load_rubric(args.rubric)
     labels = load_labels(args.labels, rubric)
     results = load_results(args.results, rubric)
-    agg, detail = agreement(labels, results, args.runs, args.min_items, args.threshold)
+    agg, detail = agreement(labels, results, args.runs, rubric[3], args.min_items, args.threshold, args.min_kappa,
+                            args.min_per_level)
     agg.update(rubric={"name": rubric[0], "version": rubric[1]})
     write_json(args.out, agg)
     if args.detail:
         write_json(args.detail, detail)
     with open(args.summary, "w", encoding="utf-8") as fh:
-        fh.write(render_summary(agg, rubric[0], rubric[1]))
-    print(f"agreement {agg['agreement']} over {agg['cells']} cells: {'pass' if agg['passed'] else 'fail'}")
+        fh.write(render_summary(agg, rubric[0], rubric[1], rubric[3]))
+    if not agg["labels_cover_scale"]:
+        print("labels don't cover the scale: not calibrated, figures withheld")
+    else:
+        print(f"agreement {agg['agreement']}, kappa {agg['kappa']} over {agg['cells']} cells: "
+              f"{'pass' if agg['passed'] else 'fail'}")
 
 
 def main():
@@ -321,6 +354,8 @@ def main():
     a.add_argument("--runs", type=int, default=1)
     a.add_argument("--min-items", type=int, default=30)
     a.add_argument("--threshold", type=float, default=0.80)
+    a.add_argument("--min-kappa", type=float, default=0.40)
+    a.add_argument("--min-per-level", type=int, default=5)
     a.add_argument("--out", required=True)
     a.add_argument("--summary", required=True)
     a.add_argument("--detail")
