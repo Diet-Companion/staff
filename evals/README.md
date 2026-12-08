@@ -149,4 +149,13 @@ levels, worst first (two levels since the operator's decision of 2026-12-08).
 - **Void run:** run 48044433589 (2026-12-08) scored the first, three-level rubric against placeholder labels
   the operator had not graded. Its agreement figures mean nothing; only its self-consistency (96.7%) and
   cost ($7.25 for 60 cells) carry over.
+- **Initial set, two-level rubric (run 48080978298, 2026-12-08): FAILED.** Blind agreement 55%, kappa 0.09
+  over 60 cells (30 PRs x 2 runs); self-consistency 90%; $7.16. The operator then reviewed every call with the
+  judge's reasons in view: agreement rose to 95%, the reasons changed the operator's call on 25 of 27
+  disagreeing cells, and the operator changed 13 of 30 blind calls. That second figure is reported, never the
+  gate: seeing the judge first pulls agreement up. Status: **reviewed, not calibrated**.
+- **Rolling set (operator decision, 2026-12-08):** each Developer PR merged afterwards is judged once
+  (`judge.yml`, `set=rolling`; the `store` job commits the result). The operator makes a blind call, then
+  reveals the judge and makes a final call; a blind call never changes after the reveal. The gate is measured
+  on the blind calls once 30 PRs have them; after-review agreement is reported beside it.
 - **Runner:** `judge.yml` in staff-evals-private. Labels live there under `calibration/<rubric>/`.
