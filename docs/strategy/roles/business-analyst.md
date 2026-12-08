@@ -1,6 +1,6 @@
 # Business Analyst Strategy (BA)
 
-Updated Dec 5, 2026
+Updated Dec 8, 2026
 
 ## Purpose and scope
 
@@ -360,9 +360,9 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   | Analyst | Product core, requirement schema, own learnings | Intake ticket and attachments, related requirements and rules, reviewer comments, domain glossary, code and specs for the area |
   | Knowledge drafting | Product core, rule schema and lifecycle, own learnings | Code, specs, tests, the implementing PR and its requirement, stale flags, discovered notes |
   | reviewer/requirements | Checklist, product core, domain summary | Related rules (S-BA-031 step 2), linked requirements, CI results, specs |
-  | `analyst-interview` | Only the interviewer pack (S-BA-052): shared/, S-BA-007, S-BA-055, S-BA-056, plus the guide, product core and redacted intake from the session bundle | None. The sandbox has no repo or tracker route (S-GEN-004) |
+  | `analyst-interview` | Only the interviewer pack (S-BA-052): shared/, S-BA-007, S-BA-055, S-BA-056, plus the guide, product core and redacted intake from the session bundle | None. The sandbox has no repo or tracker route (S-GEN-004), and no trace route, so sessions are never traced (S-GEN-066, S-SEC-012) |
 
-  *Depends on:* S-GEN-004, S-GEN-009, S-GEN-048, S-BA-031, S-BA-052.
+  *Depends on:* S-GEN-004, S-GEN-009, S-GEN-048, S-GEN-066, S-SEC-012, S-BA-031, S-BA-052.
 - **S-BA-038** Per-run caps (closes OD-GEN-4 for BA):
   - **Analyst:** $3 per run, 20 min *(starting value)*.
   - **Knowledge drafting:** $2 per run, 15 min *(starting value)*. One run covers one source bundle, so an area bootstrap runs as several runs.
@@ -601,12 +601,12 @@ Items 2, 3, 5–11, 15, 17, 19 and 20 are reasonable defaults the designer made;
 13. *(Retired: the `KD_SINGLE_RULE` variable is replaced by the demotion-ceiling fallback in S-BA-044.)*
 14. **Context budget (S-BA-052; decided, `docs/decisions.md`, 2026-11-20):** 15k tokens per pack, measured as chars/3.2. The cap for the part above the `## On-demand reference` header is (15k − measured shared/ tokens) × 3.2 (S-GEN-009). shared/'s closing sections are on demand (`docs/decisions.md`, 2026-11-20), so the shared/ figure counts only its decisions. BA keeps a margin of at least about 3.2k chars under the cap.
 
-    Figures as of the last measurement; the release gate re-measures (S-BA-052, S-GEN-009):
-    - **shared/ (always-loaded part):** 13,833 chars, about 4.32k tokens;
-    - **cap:** about 34,167 chars;
-    - **always-loaded part:** 23,685 chars, about 11.72k tokens with shared/;
-    - **reviewer/requirements pack** (plus S-BA-029 to -032): 28,166 chars, about 13.12k tokens with shared/;
-    - **`analyst-interview` static part** (S-BA-007, -055, -056): 5,355 chars, about 6.00k tokens with shared/.
+    Figures as of the last measurement (Dec 8, 2026, after S-SEC-012); the release gate re-measures (S-BA-052, S-GEN-009). Method: each shared/ doc from its top to `## Assumptions`, this doc from its top to `## On-demand reference`, a section from its heading to the next heading; newlines included; tokens = chars / 3.2.
+    - **shared/ (always-loaded part):** 15,273 chars (security 7,142, data residency 4,666, testability 3,465), about 4.77k tokens;
+    - **cap:** 48,000 − 15,273 = 32,727 chars;
+    - **always-loaded part:** 23,685 chars, about 12.17k tokens with shared/, 9,042 under the cap;
+    - **reviewer/requirements pack** (plus the "Requirements checklist (reviewer/requirements)" section, S-BA-029 to -032, 4,533 chars): 28,218 chars, about 13.59k tokens with shared/, 4,509 under the cap, so the 3.2k margin holds;
+    - **`analyst-interview` static part** (S-BA-007, -055, -056): 5,355 chars, not re-measured (single decisions have no heading boundary under this method, and this round didn't edit them), about 6.45k tokens with shared/.
 15. **Check-emitted outcome records (S-BA-054):** the nightly BA check emits `check_outcome` records (S-GEN-031) through the recorder, which ingests CI job outputs (S-GEN-026). The `Staff-Run-Id` trailer, and how it is read, are common to every role (S-GEN-029).
 16. **Round 4 values, accepted** *(starting value, `docs/decisions.md`, 2026-11-20)*:
     - test-condition edit-rate window: last 20 (S-BA-047);

@@ -1,6 +1,6 @@
 # Test Engineer Strategy (QA)
 
-Updated Dec 5, 2026
+Updated Dec 8, 2026
 
 ## Purpose and scope
 
@@ -8,9 +8,7 @@ This doc covers how the product is tested when one human works with agent staff:
 
 It honours the common set in S-GEN-064, plus S-GEN-015 (it consumes test conditions) and S-GEN-025 (it authors `knowledge/discovered/**`). GEN, shared/, BA, ARCH and DEV decisions are referenced by ID, never restated. Its main source is the legacy `docs/test-automation-strategy.md`; where a later decision differs, the later decision wins (Assumptions item 3).
 
-The part from "On-demand reference" on is not always loaded. Each QA agent loads a pack: the always-loaded part plus its own section (S-QA-020).
-
-Markers: *(starting value)* means accepted in `docs/decisions.md` (2026-11-20 or 2026-11-21). *(proposed)* means awaiting confirmation, and none is open. Named tools are examples.
+Markers: *(starting value)* means accepted in `docs/decisions.md`. *(proposed)* means awaiting confirmation, and none is open. Named tools are examples.
 
 ## Ownership and agents
 
@@ -144,7 +142,7 @@ Markers: *(starting value)* means accepted in `docs/decisions.md` (2026-11-20 or
   - QA checks block agent PRs, DEV's included, and only report on human PRs (S-QA-041).
 
   *Depends on:* S-GEN-020, S-GEN-051, S-QA-009, S-QA-028, S-QA-040, S-QA-041.
-- **S-QA-017** Work sandbox, a stricter local rule on S-SEC-002 and S-SEC-007 for every QA agent that runs the product or tests. It follows S-DEV-042's three steps: a model-free fetch step with read-only tokens builds the bundle (redacted per S-QA-048); the model works in the S-GEN-066 profile's `work` variant (S-DEVOPS-024), with test-only credentials and egress to the model endpoint, the package mirror and the run's isolated environment (S-TESTAB-002); the harness derives `files[]` from the workspace diff, as in S-DEV-021, and the write stage commits it byte for byte. *Depends on:* S-GEN-066, S-SEC-002, S-SEC-005, S-SEC-007, S-TESTAB-002, S-DEV-021, S-DEV-042, S-QA-048, S-DEVOPS-024.
+- **S-QA-017** Work sandbox, a stricter local rule on S-SEC-002 and S-SEC-007 for every QA agent that runs the product or tests. It follows S-DEV-042's three steps: a model-free fetch step with read-only tokens builds the bundle (redacted per S-QA-048); the model works in the S-GEN-066 profile's `work` variant (S-DEVOPS-024), with test-only credentials and egress to the model endpoint, the package mirror and the run's isolated environment (S-TESTAB-002), plus the collector on traced runs (S-DEVOPS-024, S-SEC-007; Assumptions item 30); the harness derives `files[]` from the workspace diff, as in S-DEV-021, and the write stage commits it byte for byte. *Depends on:* S-GEN-066, S-SEC-002, S-SEC-005, S-SEC-007, S-SEC-012, S-TESTAB-002, S-DEV-021, S-DEV-042, S-QA-048, S-DEVOPS-024.
 - **S-QA-018** Stage-1 output (comment and draft only, S-GEN-052). One comment per drafted test PR, heal or discovered note, with the rendered decision summary and the full patch as a CI artifact (S-DATA-003), so each draft gets its own verdict (S-GEN-071).
   - `test-gen-*` comments on the product PR, or on the area's nightly QA draft ticket for other triggers.
   - `ci-healer` comments on the failure item (S-QA-031).
@@ -619,22 +617,22 @@ Not addressed to QA: OD-DATA-1, OD-SEC-2, OD-TESTAB-1 to -4, OD-BA-2, -5 and -6,
 
 ## Assumptions
 
-Items 1, 4, 18, 19 and 20 list values and decisions the human accepted (`docs/decisions.md`, 2026-11-20 and 2026-11-21). Item 2 applies a human decision. Items 24, 26 and 27 list more accepted values. No *(proposed)* item is open. Items 3, 5–17, 21–23, 25, 28 and 29 are designer defaults; item 28 cites DEVOPS starting values, and item 29's question rule applies a decision of 2026-12-05.
+Items 1, 4, 18, 19 and 20 list values and decisions the human accepted (`docs/decisions.md`, 2026-11-20 and 2026-11-21). Item 2 applies a human decision. Items 24, 26 and 27 list more accepted values. No *(proposed)* item is open. Items 3, 5–17, 21–23, 25 and 28–30 are designer defaults; item 28 cites DEVOPS starting values, item 29's question rule applies a decision of 2026-12-05, and item 30 applies one of 2026-12-08.
 
 1. **Round-1 values, accepted** *(starting value, `docs/decisions.md`, 2026-11-20, roles/test-engineer round 1, auto-accepted recommendation)*:
    - at most 20 `repro[]` steps per draft defect ticket (S-QA-011);
    - at most 2 test PRs per area awaiting review; at most one heal PR and one quarantine PR per area per day; at most one discovered-knowledge PR per area per week; at most 500 changed lines per test PR (S-QA-019);
    - `equivalence-filter` caps of $0.50 and 5 min per gate run (S-QA-045); a 10% stage-2 review sample (S-QA-038); its live error rate over the last 30 calls with an explicit verdict, with demotion above 10% (S-QA-051, -052);
    - the generated-test flakiness window: the last 20 test PRs merged at least 28 days ago (S-QA-052).
-2. **Context budget (`docs/decisions.md`, 2026-11-20):** 15k tokens per pack at chars/3.2, with the cap per S-GEN-009 (S-QA-020). Figures as of the last measurement; the release gate re-measures:
-   - **always-loaded shared/:** 13,833 characters, newlines included (security 5,902, data residency 4,466, testability 3,465), about 4.32k tokens; the cap is about 34,167 characters (re-measured after general round 23, 2026-12-05);
-   - **always-loaded part:** 23,181 characters, newlines included; about 11.57k tokens with shared/;
+2. **Context budget (`docs/decisions.md`, 2026-11-20):** 15k tokens per pack at chars/3.2, with the cap per S-GEN-009 (S-QA-020). Figures as of the last measurement (2026-12-08, after S-SEC-012 and this doc's S-QA-017 follow-up); the release gate re-measures. Method: each shared/ doc from the top to "## Assumptions"; this doc from the top to "## On-demand reference"; a section from its heading to the next heading; newlines included; tokens = characters / 3.2.
+   - **always-loaded shared/:** 15,273 characters (security 7,142, data residency 4,666, testability 3,465), about 4.77k tokens; the cap is 48,000 − 15,273 = 32,727 characters;
+   - **always-loaded part:** 23,101 characters; about 11.99k tokens with shared/. The S-QA-017 follow-up added 93 characters and was offset by dropping the Purpose sentence that repeated S-QA-020 and the stale dates in the markers line (173 characters), so the part shrank by 80;
    - **packs** (always-loaded part plus own sections, S-QA-020), each within 15k:
-     - `mutant-drafter` and `equivalence-filter` (plus Mutation, 9,378 after the tool-mutant ID rule): 32,559 characters, about 14.50k tokens, about 1.61k under the cap. This is the tightest pack; if it grows past the cap, S-QA-038 moves to per-trigger retrieval for `mutant-drafter` (S-GEN-048). The OD-GEN-11 code lists (S-QA-055) sit outside every pack for this reason;
-     - `reviewer/tests` (plus Test checklist and QA checks, 9,047 after the S-QA-042 and -044 code rules): 32,228 characters, about 14.39k tokens, about 1.94k under the cap;
-     - `ci-healer` (plus CI healer, about 7.3k): 30,464 characters, about 13.84k tokens;
-     - `test-gen-*` (plus Test generation, 8,836 after the fuzzing alignment): 32,017 characters, about 14.33k tokens, about 2.15k under the cap;
-     - `exploratory` (plus Exploratory, about 2.4k): 25,536 characters, about 12.30k tokens.
+     - `mutant-drafter` and `equivalence-filter` (plus Mutation, 9,378): 32,479 characters, about 14.92k tokens, 248 under the cap. This is the tightest pack. The S-QA-038 fallback, per-trigger retrieval of S-QA-038 for `mutant-drafter` (S-GEN-048), triggers once this pack would pass the cap: today that takes more than 248 added characters across the always-loaded part, the Mutation section and always-loaded shared/. The OD-GEN-11 code lists (S-QA-055) sit outside every pack for this reason;
+     - `reviewer/tests` (plus Test checklist 3,250 and QA checks 5,797): 32,148 characters, about 14.82k tokens, 579 under the cap;
+     - `test-gen-*` (plus Test generation, 8,836): 31,937 characters, about 14.75k tokens, 790 under the cap;
+     - `ci-healer` (plus CI healer, 7,283): 30,384 characters, about 14.27k tokens, 2,343 under the cap;
+     - `exploratory` (plus Exploratory, 2,355): 25,456 characters, about 12.73k tokens, 7,271 under the cap.
 
    Human-owned items, path scope, triggers, the test convention and the DEV split stay always loaded. Each agent's mechanics and schema are in its own section. Caps, evals, stages, metrics and records are on demand, because the harness, the checks and the ops jobs apply them. In round 2 the QA checks section grew to about 5.1k, which would have left the `test-gen-*` and `ci-healer` packs only about 0.2k and 0.4k under the cap. So it moved from those packs to per-trigger retrieval, as planned in round 1 (S-GEN-048). It stays in the `reviewer/tests` pack.
 3. **Legacy deviations.** Later decisions win over the legacy doc:
@@ -696,12 +694,16 @@ Items 1, 4, 18, 19 and 20 list values and decisions the human accepted (`docs/de
     - **Refused drafter output:** the gate runs tool mutants only, so a drafter failure never blocks the gate, and the counted tool mutants still apply. The digest's crashed-run count shows it (S-GEN-063).
     - **Spec-fuzzing findings** move from the digest to the check's comment, for the same S-GEN-063 reason; security-class findings go to a private report (S-SEC-011). The fuzzer runs PR code in a tokenless `run` job whose log and artifact may be public, and no QA job can file a private report from it, so the findings travel encrypted through the existing S-DEVOPS-060 hand-off, and the human files the advisory (`docs/decisions.md`, 2026-12-05). The recorder stores the ciphertext and can't redact it, so the `run` job's base-code harness redacts per S-SEC-004 before it encrypts (S-GEN-031; `docs/decisions.md`, 2026-12-05). The store is the outcome store's `private-findings/` prefix: human-only reads, a list-only grant for the triage job's digest count and oldest age, retention until the human files and deletes (S-GEN-010, S-DATA-007; S-DEVOPS-059). DEVOPS realises the round-8 follow-up in S-DEVOPS-031 and -060: the `security_finding` hand-off type, a narrow `record` job validating against the staff-qa findings schema, vault policy rows of their own for the fuzzing workflows (derived from the fuzzing check's registry row, the same-repo fallback file included), which mint only the hand-off key and the `private-findings/` write and never the ledger writer, nothing handed off for a run with no security-class finding, the ciphertext always as its own artifact relayed by reference, a 10 MB blob cap that the harness keeps at the source (findings first, raw output cut, the cut stated in the count) and a 1-day ciphertext artifact retention *(starting values, `docs/decisions.md`, 2026-12-05; DEVOPS Assumptions item 36)*.
 29. **Code lists (S-QA-055, OD-GEN-11):**
-    - **Where:** the lists are long and only scripts read them, so they sit in a section no pack loads; the Mutation pack has about 1.61k characters of headroom (item 2). Agents get the codes they emit as schema enums. Only the severity and classification definitions sit in S-QA-044, because `reviewer/tests` has to apply them. The `reviewer/tests` list ships in staff-review, whose harness validates that agent's output, as BA, ARCH, DEV and DEVOPS do for their reviewer lists.
+    - **Where:** the lists are long and only scripts read them, so they sit in a section no pack loads; the Mutation pack is the tightest (item 2). Agents get the codes they emit as schema enums. Only the severity and classification definitions sit in S-QA-044, because `reviewer/tests` has to apply them. The `reviewer/tests` list ships in staff-review, whose harness validates that agent's output, as BA, ARCH, DEV and DEVOPS do for their reviewer lists.
     - **Pointing, not copying:** TR IDs, the S-QA-040 flag items, the S-QA-028/-038/-039 refusal points and the S-BA-048 kinds are already enumerated, so each code maps one to one onto an existing item. The `<group>.<item>` form keeps QA's own check and refusal codes unique if the QA checks are later split into more check runs. Where QA runs the same check as DEV (S-DEV-021's file checks, the reviewer output caps), it reuses S-DEV-046's code, so the report counts one failure under one code across roles.
     - **Severity and classification:** S-QA-044 keeps three severities, as BA does (S-BA-032; BA Assumption 20 relies on it), with a verdict rule shaped like S-DEV-031's so `verdict_severity_mismatch` applies. `source` is kept apart from `defect`, so the report can tell test mistakes from source problems, which only the human resolves (S-QA-015, -031).
     - **Questions** (`docs/decisions.md`, 2026-12-05: QA question answers, option A, refined by the common question form for every role): the common block and answer rule, with QA's four kinds and no option codes. `Q-n` IDs assigned by the write stage, plus the rule that an answer line and a verdict-form line are never read as each other, keep an operator's answer on a test PR from being read as a mutant sign-off (G12). S-QA-042's printed flag-ID form and S-QA-036's gate-assigned tool mutant IDs close the namespace for every ID QA prints.
     - **`signoff` codes (S-GEN-075):** only the S-QA-040 items that a sign-off clears are marked, so an expected flag counts toward the flag rate and never becomes a lesson or seeding class. Quarantine entries are flagged diffs (S-QA-029), so a new entry needed its own code, `quarantine.entry_added`; the other quarantine codes block.
     - **No new numbers:** the option labels `a` to `d` follow S-BA-014's 2–4 options.
+30. **Tracing in the work sandbox (S-QA-017, S-SEC-012; `docs/decisions.md`, 2026-12-08):**
+    - **`work` agents stay untraced for now:** `test-gen-*`, `ci-healer` and `exploratory` execute commands in `work`, so they can export only under case 2 of S-GEN-020's tracing checks (SEC Assumptions item 7, S-DEVOPS-024). Until case 2 exists, their runs stay untraced even with `AGENT_TRACING` on, as DEV Assumptions item 24 says for the Developer. The collector is the only egress tracing adds to S-QA-017; the sandbox never holds a store credential (S-DEVOPS-024). The gate's `run` job never exports (S-DEVOPS-024).
+    - **Token-less units:** `mutant-drafter` and `equivalence-filter` run in `tokenless`, where S-DEVOPS-024 allows case 1 for a live agent, with the store key only in the OTLP header. "No token" in S-QA-002, -014 and -039 means no identity or write token, as S-QA-038 says, so it stays true.
+    - **Budget:** the always-loaded part didn't grow (item 2). No new number.
 
 ## Open dependencies
 

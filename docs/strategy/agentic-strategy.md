@@ -1,6 +1,6 @@
 # Agentic Strategy — General (GEN)
 
-Updated Dec 6, 2026
+Updated Dec 8, 2026
 
 ## Purpose and scope
 
@@ -26,12 +26,12 @@ Named tools are examples.
   - Skills and learnings live in Git, so nothing needs always-on hosting. A separate service (Claude Agent SDK in a container) is added only for a measured long-running or cross-repo need.
   - **Interactive mode, the one exception to headless runs.** It is allowed only for `analyst-interview` (S-BA-055), and only the human launches it. Three parts make it up:
     - **Launch wrapper:** a human-dispatched CI job. It holds a short-lived per-job read token (S-SEC-008) that never reaches the sandbox. It runs the G6 preamble and stops on any failure. It publishes the redacted inputs as a bundle valid for one session. Through the recorder, it emits an opening `agent_run` record with status `open` and the agent's per-run cap as reserved `cost_usd`, so the cost job counts the session from the start.
-    - **Sandbox:** the S-GEN-066 profile, in its interactive variant. It starts only from that bundle, holds only the model credential, reaches only the model endpoint (S-DATA-002), and has no write tools. Its host is placed per S-DATA-003.
+    - **Sandbox:** the S-GEN-066 profile, in its interactive variant. It starts only from that bundle, holds only the model credential, reaches only the model endpoint (S-DATA-002), and has no write tools. It never admits the agent trace store or a collector, so interview sessions are never traced (S-SEC-012). Its host is placed per S-DATA-003.
     - **Post-session hand-off:** a human-dispatched CI job. It completes the opening record with the actual status and cost, and delivers the timing events through the recorder (S-GEN-026, S-GEN-071). The digest lists every session still `open` 2 h after its timebox ends *(starting value, `docs/decisions.md`, 2026-11-20)* (S-GEN-063).
 
     Any other agent that needs interactive mode needs an amendment to this decision.
 
-  *Depends on:* S-DATA-002, S-DATA-003, S-SEC-008, S-GEN-026, S-GEN-029, S-GEN-058, S-GEN-063, S-GEN-066, S-GEN-071, S-BA-055, OD-BA-6.
+  *Depends on:* S-DATA-002, S-DATA-003, S-SEC-008, S-SEC-012, S-GEN-026, S-GEN-029, S-GEN-058, S-GEN-063, S-GEN-066, S-GEN-071, S-BA-055, OD-BA-6.
 - **S-GEN-005** Each agent starts on its own event: a ticket change, a PR event, a CI failure or a schedule. There is no single linear pipeline. Role strategies define the triggers. *Depends on:* OD-GEN-1.
 
 ## Strategy system
@@ -59,7 +59,7 @@ Named tools are examples.
 
 ## Repo topology
 
-- **S-GEN-010** Three Git repos plus two stores (`docs/decisions.md`, 2026-11-20). The outcome store keeps its records about live work in the issues of a ledger repo, which holds no Git content, and its eval-derived records in object storage (`docs/decisions.md`, 2026-12-05). Each store has fixed readers and writers:
+- **S-GEN-010** Three Git repos plus two stores (`docs/decisions.md`, 2026-11-20), and the agent trace store (S-SEC-012; Langfuse Cloud EU, `docs/decisions.md`, 2026-12-08). The outcome store keeps its records about live work in the issues of a ledger repo, which holds no Git content, and its eval-derived records in object storage (`docs/decisions.md`, 2026-12-05). Each store has fixed readers and writers:
 
   | Store | Holds | Read | Write |
   | --- | --- | --- | --- |
@@ -70,10 +70,11 @@ Named tools are examples.
   | Outcome store: ledger repo (one private repo per installation: issues only, Actions disabled, one `staff:log` issue per month, S-DEVOPS-059) | Records about live work: run records and verdicts of live runs; `check_outcome`; `ops_event` from live producers (stage changes, switch flips, dropped live events); interview-turn `timing` and `experience` records (S-GEN-031, -074) | Improver, ops jobs; the recorder, only as S-GEN-026 lists; the human | Recorder only |
   | Outcome store: object storage | Transcripts of live and visible-set runs, access-controlled; never those of seeding runs or of judge runs on hidden or promotion items (S-GEN-065). Under an `eval-records/` prefix, separate from the eval-private prefix: eval-derived records. They are visible-set, seeding-agent and judge run records (the last two limited by S-GEN-065); aggregate records of hidden and promotion runs (S-GEN-065); items released at rotation or retirement (S-GEN-041); promotion-attempt events (S-GEN-038) and dropped-label-event records (S-GEN-071), both `ops_event`; labelling timing records, without item references or label values (S-GEN-071); and verdicts on seeds and released items (S-GEN-067). The full routing is in S-DEVOPS-059 | Improver, ops jobs; the human. Not `private-findings/` (next row) | Recorder only |
   | Outcome store: `private-findings/` prefix (same object storage, own access policy; not a record store) | Security-finding objects (S-QA-022, S-SEC-011): `security_finding` hand-offs, redacted per S-SEC-004 by the fuzzing `run` job's base-code harness before it encrypts, and stored as the hand-off ciphertext (`docs/decisions.md`, 2026-12-05). The stored object is exactly the ciphertext whose digest and decrypted content the recorder checked. Encrypted at rest by the storage's KMS; one object per producing run, keyed by its `run_id` (S-DATA-008) | Reads: the human only, with their own cloud principal and MFA. The human keeps their own copy of the hand-off private key outside CI and every vault-minted role, decrypts only locally, and treats the content as untrusted (S-SEC-001). A key rotation keeps each retired private key until every object encrypted to it is deleted, or re-encrypts those objects. List only: the ops triage job, for object keys and timestamps, never object contents, to compute the digest count and oldest age (S-GEN-063). The access policy is human-authored IaC in staff `ops/**`. No other ops job, and no improver, eval or agent job or other vault-minted role, gets any access (`docs/decisions.md`, 2026-12-05) | Recorder only, write-only; the human deletes objects once filed (S-DATA-007) |
+  | Agent trace store (third-party SaaS; not part of the outcome store) | Spans of traced live product-repo agent runs, each with the staff `run_id` as an attribute, within S-SEC-012's bounds. No run record, verdict or experience item lives there, and no metric reads it | The human only. No identity in S-GEN-026 reads it, so the improver and the ops jobs never do | The exporter only (S-SEC-012): the agent process, or the collector outside the sandbox (S-GEN-020). The store's own retention setting expires spans (S-DATA-007); the human deletes a run's spans by `run_id` with their own account (S-DATA-008). No job holds a delete credential |
 
   **Routing is by producer and set, not by record kind.** Every record produced by the eval runner or by a job in `staff-evals-private`, every record of a run with an `eval_set`, and every verdict or timing event on an eval item goes to `eval-records/`. Everything else goes to the ledger repo. A record the recorder can't classify goes to `eval-records/` (S-DEVOPS-060).
 
-  The eval runner reads no part of the outcome store. What it needs for scoring, it keeps in eval-private storage. The ops jobs compute the seed-validity rate (S-GEN-067). A database in an allowed region replaces the ledger repo only by a human decision (Assumptions item 1). *Depends on:* S-GEN-026, S-GEN-028, S-GEN-031, S-GEN-036, S-GEN-038, S-GEN-041, S-GEN-065, S-GEN-067, S-GEN-070, S-GEN-071, S-GEN-074, S-SEC-011, S-DATA-007, S-DATA-008, S-QA-022, S-DEVOPS-059, S-DEVOPS-060.
+  The eval runner reads no part of the outcome store. What it needs for scoring, it keeps in eval-private storage. The ops jobs compute the seed-validity rate (S-GEN-067). A database in an allowed region replaces the ledger repo only by a human decision (Assumptions item 1). *Depends on:* S-GEN-026, S-GEN-028, S-GEN-031, S-GEN-036, S-GEN-038, S-GEN-041, S-GEN-065, S-GEN-067, S-GEN-070, S-GEN-071, S-GEN-074, S-SEC-011, S-SEC-012, S-DATA-007, S-DATA-008, S-QA-022, S-DEVOPS-059, S-DEVOPS-060.
 - **S-GEN-011** Product knowledge (product core, rules registry, self-discovered knowledge) lives in the product repo, at the paths the product contract sets (S-GEN-017). Staff holds none. *Depends on:* S-GEN-017.
 - **S-GEN-012** Run records and transcripts never go into Git. Concurrent appends conflict, a missed redaction would stay in history for good, and transcripts are large. The ledger repo's issue comments (S-GEN-010) are not Git content: each is appended atomically, stays out of Git history, and can be deleted (S-DATA-008). Staff `metrics/` holds only the run-record schema and the metric definitions. Aggregate reports are generated from the outcome store, not committed, so they add no PRs. Redaction follows S-SEC-004 and retention follows S-DATA-007.
 
@@ -157,11 +158,12 @@ Named tools are examples.
   - plugin switches (S-GEN-069);
   - demotion ceilings per agent per area (S-GEN-050);
   - throttle ceilings per agent (S-GEN-072);
-  - pre-review switches per checklist (S-GEN-062).
+  - pre-review switches per checklist (S-GEN-062);
+  - the agent tracing switch `AGENT_TRACING` (S-SEC-012).
 
-  Nothing that affects security or residency is kept in a CI variable (S-GEN-069).
+  Nothing that affects security or residency is kept in a CI variable (S-GEN-069). `AGENT_TRACING` is the one exception, bounded in S-GEN-069.
 
-  Role strategies set the paths of role artifacts (requirements, ADRs, pipelines, infrastructure as code, tests). *Depends on:* OD-GEN-2.
+  Role strategies set the paths of role artifacts (requirements, ADRs, pipelines, infrastructure as code, tests). *Depends on:* S-GEN-069, S-SEC-012, OD-GEN-2.
 - **S-GEN-018** Knowledge layers:
 
   | Layer | Contents | Where | Owner |
@@ -186,7 +188,7 @@ Named tools are examples.
   | G3 | Never remove or weaken a verification artifact (a test assertion, lint rule, gate threshold, checklist item or CI check) to make output pass. Any such diff needs explicit human sign-off. An agent stays at stage 1 until every artifact type it changes has its diff check | Diff checks per artifact type in CI (OD-GEN-9); CODEOWNERS on config paths; the stage check (S-GEN-050) |
   | G4 | Agents propose changes to skills, learnings and guardrails but never merge them. Core, meta, governance, evals and metrics are human-authored | Improver allowlist (S-GEN-027); per-identity push rulesets (S-GEN-025) |
   | G5 | Every run emits a run record | staff-core harness; recorder (S-GEN-029) |
-  | G6 | Before starting, check the switches, the effective stage and the cost cap | CI preamble in every staff and product agent workflow (S-GEN-050, S-GEN-069) |
+  | G6 | Before starting, check the switches, the effective stage and the cost cap. Where `AGENT_TRACING` is on, also check the tracing bounds (below) | CI preamble in every staff and product agent workflow (S-GEN-050, S-GEN-069); with the sandbox launcher for the tracing case (S-DEVOPS-024) |
   | G7 | Run only on relevant paths | CI path filters from `areas.yml` |
   | G8 | Untrusted content (S-SEC-001, S-SEC-002) | Harness schema validation; separate read and write jobs with separate tokens |
   | G9 | Credentials, egress, tools (S-SEC-005 to S-SEC-010) | Token scope per job; environment-scoped secrets; runner egress policy; tool allowlist in agent definitions |
@@ -194,7 +196,21 @@ Named tools are examples.
   | G11 | Data (S-DATA-002, S-DATA-004) | Model endpoint in human-only config, plus the egress allowlist; redaction step in the harness |
   | G12 | Only the human gives verdicts. Agents never write, edit or apply verdict labels or digest checkboxes | Recorder actor check and label-strip job (S-GEN-071) |
 
-  *Depends on:* S-GEN-022, S-GEN-025, S-GEN-027, S-GEN-050, S-GEN-069, S-GEN-071, OD-GEN-2, OD-GEN-9.
+  **G6 tracing checks** (S-SEC-012). In a live product-repo agent workflow with `AGENT_TRACING` on, the preamble and the sandbox launcher (S-DEVOPS-024) decide what the exporter may send. They read only human-only config (S-GEN-025), the agent definition and the code-host API.
+  - **Secrets case.** Every export, content or metadata, needs one of two cases. Otherwise the exporter stays off.
+    - **Case 1, tools execute nothing:** the agent definition's tool allowlist (S-SEC-010) holds no tool that executes code, and the launcher confines the agent's file tools to its checkout and input directory. The store's keys are unset before the agent starts; only the agent's OTLP auth header carries them.
+    - **Case 2, tools execute code** (for example the `work` variant): the agent holds no store credential. It exports to an unauthenticated collector outside the sandbox, run by the runner controller, which adds the auth and forwards the spans. The commands it runs get no model credential: a scrubbed subprocess environment, or a model-credential proxy outside the sandbox. The launcher allows this case only when both are in place. So a job that runs agent-written code never gets the store's credential (S-SEC-005).
+  - **Content checks:**
+    - the residency declaration is `unrestricted` (S-DATA-001);
+    - the product repo and its tracker are public, read from the code-host API;
+    - `.staff/delivery.yml` lists no `exports` sources (S-DEVOPS-029), which is how "no production-derived input" is checked.
+  - **Metadata-only fallback:** if a content check fails or can't be made, the exporter sends metadata only (no prompts, responses, tool inputs or tool output), and only if the store's region, read from human-only config, meets the declaration (S-DATA-003, S-DATA-006). Otherwise it stays off.
+  - Raw API request and response bodies are never exported.
+  - **Run ID:** the launcher or harness sets the staff `run_id` (S-GEN-029) as a span resource attribute before the agent starts, never the model. Deletion by `run_id` relies on it (S-GEN-010, S-DATA-008).
+
+  A failed check only turns export down; it never stops the run.
+
+  *Depends on:* S-GEN-010, S-GEN-022, S-GEN-025, S-GEN-027, S-GEN-029, S-GEN-050, S-GEN-069, S-GEN-071, S-SEC-005, S-SEC-010, S-SEC-012, S-DATA-001, S-DATA-003, S-DATA-006, S-DATA-008, S-DEVOPS-024, S-DEVOPS-029, OD-GEN-2, OD-GEN-9.
 
 **Release process**
 
@@ -251,11 +267,13 @@ Named tools are examples.
   | Eval runner (it launches the judge's sandbox job but never shares its tokens with it, S-GEN-042) | Staff repo, `staff-evals-private`, eval-private object storage, pinned product builds and snapshots, labelling events with their values (S-GEN-071), `governance/operators.yml` from the pinned staff-core | Set assignments and label values in `staff-evals-private`. Eval-private object storage, including judge transcripts and outputs on hidden and promotion items (S-GEN-065). Through the recorder, to `eval-records/` (S-GEN-010): aggregate eval records, visible-set and judge run records, released items (S-GEN-041), promotion-attempt events (S-GEN-038), and dropped-label-event records (actor, timestamp, batch ID; no values). `agent/*` branches and PRs in staff touching only `evals/visible/**`. Eval-report comments on skill PRs | Product repo writes; any other staff path; outcome-store reads (S-GEN-010) |
   | Seeding agent | Staff repo, product repo, `staff-evals-private` | `staff-evals-private` only | Outcome store, eval-private object storage, repo branches, PRs |
   | Recorder (the `record` level, S-DEVOPS-060) | CI job outputs; webhook events for verdicts (S-GEN-071); `governance/operators.yml` from the pinned staff-core. A relayed artifact, fetched by reference from its own run or a fork PR's triggering run, with the CI job token's `actions: read` (S-DEVOPS-060). In the ledger repo, with its writer token: the `staff:log` issues it appends to, and an interactive session's opening record with its updates, for the `open` check of S-GEN-071. Once, the old log for the move (S-DEVOPS-062) | Outcome store (append-only): issues and comments in the ledger repo only, through the ledger writer app (`issues: write`, S-DEVOPS-059); objects in the outcome store's object storage; objects under `private-findings/`, with a write-only credential (S-GEN-010). A `security_finding` hand-off goes to a narrow `record` job that holds only the hand-off key and that write; the vault enforces this through the calling `workflow_ref` (S-DEVOPS-060) | Any other repo write: code, branches, PRs, labels, or issues of any other repo. Private eval stores |
-  | Ops jobs (cost, switch, stage, throttle, triage, label strip) | Outcome store, except `private-findings/`, where only the triage job lists object keys and timestamps (S-GEN-010); label and issue events; `governance/operators.yml` from the pinned staff-core. In the product repo, read-only: run history (`actions`), and PR and issue state. The router level borrows this read, down-scoped to `actions`, `issues`, `pull-requests` and metadata (S-DEVOPS-017, -018; `docs/decisions.md`, 2026-12-05). That token is minted only through the vault, never from a stored key. Without the vault, or when minting fails, the router uses the CI job token with the same read permissions | The switches (S-GEN-069), demotion and throttle ceilings, pre-review switches. The daily digest issue in the product repo. Removing `verdict:*` labels that any other actor applied (S-GEN-071) | `.staff/stages.yml`; verdicts; any other repo write |
+  | Ops jobs (cost, switch, stage, throttle, triage, label strip) | Outcome store, except `private-findings/`, where only the triage job lists object keys and timestamps (S-GEN-010); label and issue events; `governance/operators.yml` from the pinned staff-core. In the product repo, read-only: run history (`actions`), and PR and issue state. The router level borrows this read, down-scoped to `actions`, `issues`, `pull-requests` and metadata (S-DEVOPS-017, -018; `docs/decisions.md`, 2026-12-05). That token is minted only through the vault, never from a stored key. Without the vault, or when minting fails, the router uses the CI job token with the same read permissions | The switches (S-GEN-069), demotion and throttle ceilings, pre-review switches. The daily digest issue in the product repo. Removing `verdict:*` labels that any other actor applied (S-GEN-071) | `.staff/stages.yml`; verdicts; `AGENT_TRACING` (by ops code, not token scope, S-GEN-069); the agent trace store; any other repo write |
   | Release job | Staff repo, release-gate results | Tags in staff. `agent/*` branch and PR in the product repo, `.staff/plugins.lock` only | Everything else |
   | Strategy designer | Staff repo | `agent/*` branches and PRs in staff, `docs/strategy/**` only | Everything else |
 
   The strategy designer and the improver are separate identities. Agents under eval and the LLM judge hold none of these tokens (S-GEN-066, S-GEN-042). The router has no identity of its own: it borrows the ops jobs' product-repo read, and the digest lists its mint failures (S-DEVOPS-018). While the interim key secret is in use as environments (S-DEVOPS-022), the ops jobs and the improver's fetch step bind only the `ledger-read` environment, which holds the reader key alone. Under the repo-secret fallback (`docs/decisions.md`, 2026-12-05) there is no such split.
+
+  **Agent trace store credential** (S-SEC-012). No identity in this table holds it, and none reads the store; only the human does (S-GEN-010). No tool or command an agent runs can read it: it reaches an agent's job only as the OTLP auth header in case 1, and otherwise only the collector outside the sandbox in case 2 (S-GEN-020). It never reaches an eval, seeding or judge job, or any job that runs agent-written code (S-SEC-005). The credential, and the collector's in case 2, follows S-SEC-006 and S-DEVOPS-022: scoped to an environment or the vault, limited to protected refs and base-code agent workflows, never a plain repo secret. Jobs use it only to ingest; no job reads or deletes spans (S-GEN-010). Ops jobs never write `AGENT_TRACING` (S-GEN-069). *Depends on:* S-SEC-005, S-SEC-006, S-SEC-008, S-SEC-012, S-GEN-010, S-GEN-020, S-GEN-069, S-DEVOPS-022.
 - **S-GEN-027** Improver path allowlist:
   - `plugins/{staff-product,staff-engineering,staff-qa,staff-review}/skills/**`
   - `plugins/{staff-product,staff-engineering,staff-qa,staff-review}/learnings/**`
@@ -276,7 +294,7 @@ Named tools are examples.
 
 - **S-GEN-029** Every agent run emits one run record, a JSON object. Verdicts are appended later as update records with the same `run_id` (S-GEN-071):
 
-  `record_kind (S-GEN-031), run_id, identity, plugin, agent, area, stage, status (open / completed / timeout / cap_hit / crashed / skipped_by_switch / redaction_dropped), refusal_codes, skill_version, plugin_versions {plugin: version}, read_schema_version, model, judge {model, prompt_version}, trigger {type, ref}, input_refs, output_refs, label, rule_ids, app_version (build digest), seeded_bug_set (evals, opaque ID), eval_set (visible / hidden / promotion), human_verdict, verdict_by, verdict_at, tokens_in, tokens_out, cost_usd, duration_s, ended_at, transcript_ref, experiment_id, variant (skill / baseline), role {…}`
+  `record_kind (S-GEN-031), run_id, identity, plugin, agent, area, stage, status (open / completed / timeout / cap_hit / crashed / skipped_by_switch / redaction_dropped), refusal_codes, skill_version, plugin_versions {plugin: version}, read_schema_version, model, judge {model, prompt_version}, trigger {type, ref}, input_refs, output_refs, label, rule_ids, app_version (build digest), seeded_bug_set (evals, opaque ID), eval_set (visible / hidden / promotion), human_verdict, verdict_by, verdict_at, tokens_in, tokens_out, cost_usd, duration_s, ended_at, exporter_errors, spans_dropped, transcript_ref, experiment_id, variant (skill / baseline), role {…}`
 
   Role strategies add fields only inside `role`. The common fields are fixed here.
 
@@ -290,13 +308,19 @@ Named tools are examples.
 
   Infrastructure outcomes (usage limit, cancellation, timeout, cap hit) are not refusals and set no refusal code.
 
+  **Agent-trace export counts** (S-SEC-012, S-GEN-020). An export failure, a full store quota included, never fails or blocks a run; these counts record it instead. Both are integers with no message text, set by base code, never the model, and both are absent on untraced runs.
+  - `exporter_errors`: the number of span batches the agent's exporter failed to send. The harness sets it from its completion data. Every traced run carries it, 0 included.
+  - `spans_dropped`: in case 2 only, the number of the run's spans the collector failed to forward, matched by their `run_id` attribute. It comes from the sandbox controller's data (S-DEVOPS-024).
+
+  Both ship with the next normal staff-core release, like `ended_at` (Assumptions item 28).
+
   **`Staff-Run-Id` trailer.** Every agent commit carries a `Staff-Run-Id: <run_id>` trailer, which links each artifact to the run that drafted it. This generalises the BA convention (S-BA-054) to every role.
   - **Agent commits** are commits by the working-agent, shared-reviewer, improver and strategy-designer identities (S-GEN-026). The shared reviewer normally makes none.
   - **Enforcement:** in the product repo, the G2 scope lint fails an agent commit without the trailer. In staff, the S-GEN-025 CI path check does.
   - **Exempt:** release-job and eval-runner commits. They are not agent runs and have no `run_id`. Their PRs touch only `.staff/plugins.lock` or `evals/visible/**`.
   - **Reading:** a check job that links artifacts to runs (`check_outcome`, S-GEN-031) reads the run IDs from the merged PR's commits through the code host API, keyed by the PR, not from commit messages on `main`. So the human's merge method isn't constrained: a squash merge or a PR with several runs still resolves.
 
-  *Depends on:* S-SEC-003, S-GEN-004, S-GEN-020, S-GEN-022, S-GEN-025, S-GEN-026, S-GEN-042, S-GEN-074, S-BA-054, S-BA-056, S-DEV-042, S-QA-028, S-QA-038, S-QA-039, S-QA-046, S-DEVOPS-024.
+  *Depends on:* S-SEC-003, S-SEC-012, S-GEN-004, S-GEN-020, S-GEN-022, S-GEN-025, S-GEN-026, S-GEN-042, S-GEN-074, S-BA-054, S-BA-056, S-DEV-042, S-QA-028, S-QA-038, S-QA-039, S-QA-046, S-DEVOPS-024.
 - **S-GEN-030** In run records, eval sets, stages and caps, an "agent" is one eval unit: one agent definition with one skill set. Each reviewer checklist is its own unit (`reviewer/<artifact-type>`).
 - **S-GEN-031** The recorder stores records only after redaction (S-SEC-004), in the ledger repo or under `eval-records/` (S-GEN-010). Each record names its `record_kind`:
 
@@ -413,15 +437,19 @@ The eval method is defined once, here. Each agent's eval row lives in the strate
 - **S-GEN-066** Agents under eval run in a sandbox job:
   - It holds the model endpoint credential, plus test-only credentials for the pinned eval environment where the agent runs the product (S-TESTAB-004).
   - It holds no repo, tracker, private-store or outcome-store token.
-  - Its egress is limited to the model endpoint, the eval environment and the package mirror. It has no route to the code host or tracker.
+  - Its egress is limited to the model endpoint, the eval environment and the package mirror. It has no route to the code host or tracker, and none to the agent trace store or a collector (S-SEC-012). Neither has the LLM judge's sandbox (S-GEN-042).
   - The eval runner injects the task inputs, and the harness captures what the agent would have written (PRs, comments, labels) instead of posting it.
 
-  This sandbox profile can be reused outside eval runs, with a launcher taking the eval runner's place. The same launcher (S-DEVOPS-024) also runs the S-SEC-007 `read` stage. That stage is not an S-GEN-066 profile: it holds read-only code-host and tracker tokens. Its interactive variant (S-GEN-004) is narrower:
-  - it holds no test-environment credentials, and its egress reaches only the model endpoint;
+  This sandbox profile can be reused outside eval runs, with a launcher taking the eval runner's place. The same launcher (S-DEVOPS-024) also runs the S-SEC-007 `read` stage. That stage is not an S-GEN-066 profile: it holds read-only code-host and tracker tokens.
+
+  **Trace egress** (S-SEC-012). Of the jobs this launcher runs, only those of live product-repo agents may admit the agent trace store's OTLP endpoint (case 1) or the collector (case 2, S-GEN-020): a live reuse of this profile (for example `work`, or `tokenless` for a live agent) or the `read` stage. They admit it statically, in human-authored egress lists (S-SEC-007). Eval sandboxes, the LLM judge's sandbox, seeding jobs and check `run` jobs never do, and neither does the interactive variant.
+
+  The interactive variant (S-GEN-004) is narrower:
+  - it holds no test-environment credentials, and its egress reaches only the model endpoint, never the agent trace store or a collector;
   - it starts only from the single-session bundle the launch wrapper publishes;
   - its only output is the transcript, which the post-session hand-off takes over.
 
-  *Depends on:* S-TESTAB-004, S-SEC-007, S-GEN-004, S-DEVOPS-024.
+  *Depends on:* S-TESTAB-004, S-SEC-007, S-SEC-012, S-GEN-004, S-GEN-020, S-GEN-042, S-DEVOPS-024.
 - **S-GEN-067** Every seed and clean artifact carries a machine-checkable spec:
   - **Diff and image seeds:** a scripted symptom check that fails on the seeded version and passes on the corrected one.
   - **Artifact seeds:** a defect spec: location, the rule or ID it violates, and the corrected text.
@@ -626,9 +654,11 @@ The Experience DB turns structured findings from live work into a private ledger
   They are org-level CI variables, or the same variables set in each repo when the repos are not in one org. CI-variable write scope is granted per repo or org, not per variable, so the ops token alone cannot limit what it writes. The real controls are:
   - the ops job code is human-authored (`ops/**`, S-GEN-025) and writes only switches, ceilings and pre-review switches;
   - every flip is written to the outcome store and listed in the digest;
-  - nothing that affects security or residency lives in a CI variable. The model endpoint is in human-only config (S-DATA-002).
+  - nothing that affects security or residency lives in a CI variable, with the one exception below. The model endpoint is in human-only config (S-DATA-002).
 
-  *Depends on:* S-GEN-025, S-GEN-026, S-DATA-002.
+  **Exception: `AGENT_TRACING`** (S-SEC-012; `docs/decisions.md`, 2026-12-08). It is a repo-level variable of the product repo, never org-level, and off by default. Only the human sets it. The ops job code never writes it, though the ops token's write scope could reach it. That residual risk is contained because the switch can't widen S-SEC-012's bounds: it only turns the exporter on or off, and what may be exported is set by the fail-closed G6 tracing checks (S-GEN-020), which read only human-only config and the code-host API. Only live product-repo agent workflows read it. A flip of it writes no outcome-store event; the digest's traced-run count (S-GEN-063) shows its effect the next day.
+
+  *Depends on:* S-GEN-020, S-GEN-025, S-GEN-026, S-GEN-063, S-DATA-002, S-SEC-012.
 - **S-GEN-070** Eval cost control:
   - **Worst case per skill PR:** (visible + hidden tasks) × N × the agent's per-run cap, plus judged items × N × the judge cap. For example, test generation (unit): 20 × 5 × $5 = $500. reviewer/requirements: 30 × 5 × $0.50 = $75, plus 30 × 5 × $0.20 = $30 for the judge.
   - **Worst case per promotion attempt:** promotion tasks × N × the per-run cap. For example, 10 × 5 × $5 = $250 per test-generation layer.
@@ -671,13 +701,14 @@ The Experience DB turns structured findings from live work into a private ledger
   - Skill PRs get the eval report instead.
 
   *Depends on:* S-GEN-032, S-GEN-045, S-GEN-069.
-- **S-GEN-063** Triage. The ops jobs post one daily digest issue in the product repo. The product repo may be public, so every line holds only what S-DEVOPS-059's public-digest rule allows. It holds no record field other than `agent`, `area` and `status`, and those only to group counts and references. So it never holds free text, cost, tokens, `transcript_ref`, `run_id`, class codes, skill versions or eval item content. Item references point only to items already in the product repo or tracker. The digest lists:
+- **S-GEN-063** Triage. The ops jobs post one daily digest issue in the product repo. The product repo may be public, so every line holds only what S-DEVOPS-059's public-digest rule allows. It holds no record field other than `agent`, `area` and `status`, and those only to group counts and references, plus per-agent sums of the count fields `exporter_errors` and `spans_dropped`. So it never holds free text, cost, tokens, `transcript_ref`, `run_id`, class codes, skill versions or eval item content. Item references point only to items already in the product repo or tracker. The digest lists:
   - **Counts:**
     - runs per agent with status timeout, cap_hit or crashed, with references to the live runs' CI runs or triggering items. Blind-eval aggregates add their status counts (S-GEN-065), with no reference;
     - dropped verdict, label and timing events (S-GEN-071), and redaction_dropped records (S-SEC-004);
     - experience report counts per agent: recurring classes, lessons due for review, flagged lessons and unmeasured lessons (S-GEN-075, S-GEN-076);
     - experience drop counts per source, for items from an unexpected author, ignored answer lines and ignored reason lines (S-GEN-074);
-    - waiting routed events and the age of the oldest (S-GEN-060).
+    - waiting routed events and the age of the oldest (S-GEN-060);
+    - agent tracing per agent: traced runs (live runs whose record carries `exporter_errors`), and the sums of `exporter_errors` and `spans_dropped` (S-GEN-029, S-SEC-012). A traced-run count shows a flip of `AGENT_TRACING` the next day (S-GEN-069).
   - **Threshold alerts:**
     - cost alerts (S-GEN-058), without amounts;
     - switch flips and demotions;
@@ -692,7 +723,7 @@ The Experience DB turns structured findings from live work into a private ledger
     - advisory items awaiting a verdict, each already posted as a comment, draft or PR in the product repo or tracker (S-GEN-061).
   - **Other decisions' items,** under the same rule: unlinked-finding counts per check and area (S-GEN-031), and the counts, alerts and escalations that role strategies define (for example waits on overlapping PRs, CI compute minutes, harvest staleness).
 
-  *Depends on:* S-GEN-026, S-GEN-029, S-GEN-031, S-GEN-058, S-GEN-060, S-GEN-061, S-GEN-067, S-GEN-074, S-GEN-075, S-GEN-076, S-DEVOPS-059.
+  *Depends on:* S-GEN-026, S-GEN-029, S-GEN-031, S-GEN-058, S-GEN-060, S-GEN-061, S-GEN-067, S-GEN-074, S-GEN-075, S-GEN-076, S-SEC-012, S-DEVOPS-059.
 - **S-GEN-071** Verdict capture. The human gives verdicts in three ways:
   - by merging or closing a PR;
   - by applying a verdict label (`verdict:confirmed`, `verdict:rejected`, `verdict:duplicate`, `verdict:unclear`) on a PR, ticket or comment;
@@ -739,7 +770,7 @@ The Experience DB turns structured findings from live work into a private ledger
 
 ## Assumptions
 
-Items 1–10 are reasonable defaults the designer made. Item 11 is retired; it is now a decision. Item 12 lists the human decisions of general rounds 1 and 2 that this doc applies. Item 13 lists the starting values carried over from the legacy doc. Item 14 lists the items reworked in round 3, which the human has since confirmed as starting values. Item 15 records the review-minutes rule confirmed after round 4. Item 16 records the open-session alert confirmed after round 8. Items 17 and 18 are designer defaults. Item 19 applies the outcome-store decisions of 2026-12-05. Items 20 to 23 are designer defaults from rounds 20 and 21; item 20's interval is confirmed as a starting value. Items 24 and 25 apply auto-accepted recommendations logged on 2026-12-05. Item 26 applies the question and severity decisions of 2026-12-05 and adds designer defaults for the other harvest rules. No *(proposed)* item is open.
+Items 1–10 are reasonable defaults the designer made. Item 11 is retired; it is now a decision. Item 12 lists the human decisions of general rounds 1 and 2 that this doc applies. Item 13 lists the starting values carried over from the legacy doc. Item 14 lists the items reworked in round 3, which the human has since confirmed as starting values. Item 15 records the review-minutes rule confirmed after round 4. Item 16 records the open-session alert confirmed after round 8. Items 17 and 18 are designer defaults. Item 19 applies the outcome-store decisions of 2026-12-05. Items 20 to 23 are designer defaults from rounds 20 and 21; item 20's interval is confirmed as a starting value. Items 24 and 25 apply auto-accepted recommendations logged on 2026-12-05. Item 26 applies the question and severity decisions of 2026-12-05 and adds designer defaults for the other harvest rules. Item 27 applies the review-reason decision of 2026-12-06. Item 28 applies the agent-observability decision of 2026-12-08 (S-SEC-012). No *(proposed)* item is open.
 
 1. **Outcome store form** (amended by the decisions of 2026-12-05, item 19): live records in the ledger repo's issues, eval-derived records and transcripts in object storage (S-GEN-010). A database replaces the ledger repo only by a human decision, for example if the code host can't keep issues in an allowed region (S-DATA-003). Aggregate reports are generated, not committed.
 2. **Agent homes:**
@@ -837,6 +868,15 @@ Items 1–10 are reasonable defaults the designer made. Item 11 is retired; it i
       - **Where the append time is a close stand-in:** a live run record reaches the ledger from its own `record` job, usually within that job's 60-minute timeout (S-DEVOPS-060). An interactive session's completing record comes from its human-dispatched post-session hand-off (S-GEN-004), which can append later; the open-session alert fires only 2 h after the timebox. Both are small against 30-day and 4-week windows. So run records appended after the S-DEVOPS-062 move keep their append time as their date, and refusal recurring classes and lesson follow-up stay on while `ended_at` waits for its release.
       - **Where it isn't:** the move gave months of run history one append time. For 30 days after the move, those refusals would sit in one window and could form recurring classes that aren't real, which the improver and seeding would then use. So S-GEN-075 leaves refusals on run records appended up to the end of the move out of the recurring-class count, and S-GEN-076 marks a follow-up window holding such runs as confounded. The guard needs one cutoff, the end of the move, which the human sets once in the report's configuration. Experience records without `event_at` are left out wherever they were appended, because a harvest can append an item days or months after its event. They come only from harvests before the eval-free patch that adds `event_at`.
       - **Option weighed and rejected:** turning refusal recurring classes and lesson follow-up off until `ended_at` ships. Evals are paused with no end date set, so this would leave the report without refusal classes for an open-ended period, to guard against a skew on live records that is usually within one hour; an interactive session's hand-off can append later, still small against the windows.
+28. **Agent tracing follow-up (S-GEN-004, -010, -017, -020, -026, -029, -063, -066, -069; `docs/decisions.md`, 2026-12-08; S-SEC-012):**
+    - **A store outside the outcome store.** Spans are full content that the recorder doesn't redact, so they can't join the outcome store, which the improver and the ops jobs read. Only the human reads the trace store, and nothing in the loop or the digest depends on it: the digest counts export errors from the run records instead.
+    - **The switch is the one CI-variable exception.** S-GEN-069's rule exists because the ops token can write any CI variable in its scope. A flipped `AGENT_TRACING` turns the exporter on, but never past S-SEC-012's bounds, because the G6 checks read only human-only config and the code-host API and turn content export off on any failure. So a wrong flip exposes at most what those checks already admit.
+    - **Interview sessions are not traced** (S-GEN-004). The interactive sandbox holds only the model credential, so the first secrets case would put the store's key in it, and the second would add a collector route to a sandbox that is model-only by design. The session transcript is already kept, through the post-session hand-off. Tracing interviews needs an amendment to S-GEN-004.
+    - **Where the detail lives.** S-SEC-012 is always loaded by every agent pack (S-GEN-009), and its first draft took the always-loaded shared/ part past the 15k packs of QA, DEV and ARCH. So shared/ keeps only the binding rule, and the enforcement that only base code carries out sits here, which agents don't load: the secrets cases, content checks and fallback (S-GEN-020), the credential (S-GEN-026), the egress (S-GEN-066) and the export counts (S-GEN-029, -063). As of the 2026-12-08 measurement (top of each doc to its Assumptions, newlines included), the always-loaded shared/ part is 15,273 characters (security 7,142, data residency 4,666, testability 3,465). That leaves a role-pack cap of 48,000 − 15,273 = 32,727 characters, and the tightest pack, QA's `mutant-drafter`/`equivalence-filter` at 32,559, is 168 under it. Any later shared/ addition must be measured against that margin.
+    - **Two export counts, not one.** The agent's exporter fails per batch, and the collector drops individual spans, possibly from several runs per batch. Mixing the two units in one field would make the sum meaningless, so `exporter_errors` counts the agent's failed batches and `spans_dropped` counts the collector's dropped spans by `run_id`. Both are counts only, so they fit the public digest (S-DEVOPS-059) and carry no exporter message text, which could hold span content.
+    - **Traced-run count.** A human flip of `AGENT_TRACING` writes no outcome-store event. The traced-run count per agent shows when tracing starts or stops, so a flip the human didn't make is visible the next day.
+    - **Rollout of the counts.** The run-record emitter sets both, and it is staff-core code other than the harvest check, so they ship with the next normal staff-core release (S-GEN-022), which re-runs every plugin's evals. Evals are paused (`docs/decisions.md`, 2026-12-05), so until that release the digest shows no traced-run or export counts. Until then, export failures show only in the store itself and, in case 2, in the collector's own counters, and a flip shows only in the store. Export failures never block runs, so nothing waits on the release.
+    - **Deletion without a job credential.** The store's own retention setting enforces the 90 days (S-DATA-007), and the human deletes a run's spans with their own account (S-DATA-008). A deletion job would need a store credential with delete rights and an identity of its own, and none exists (S-GEN-026).
 
 ## Open dependencies
 
