@@ -1,107 +1,84 @@
 # staff
 
-Product-agnostic agent staff for one human operator, packaged as [Claude Code](https://code.claude.com/docs) plugins. A product repo installs the plugins from this repo, which is a Claude Code plugin marketplace. The agents run as Claude Code in headless mode in the product repo's GitHub Actions.
+**An AI agent team that builds and maintains a real product, run by one person.** Analyst, architect, developer, test engineer and reviewer agents are packaged as [Claude Code](https://code.claude.com/docs) plugins and run headless in GitHub Actions on the product repo, [Diet-Companion/diet-companion](https://github.com/Diet-Companion/diet-companion). The human decides and merges; the agents draft everything else.
 
-This repo holds no product facts. Requirements, rules, code and architecture live in the product repo, at the paths in [`governance/product-contract.md`](governance/product-contract.md) (S-GEN-002, S-GEN-011).
+Three ideas hold it together:
+- **Nothing an agent writes is trusted until a script has checked it.** Every output is validated against a schema and a set of rules before anything is posted, and every pull request passes scripted checks before a human sees it.
+- **Autonomy is earned with evidence.** An agent starts by only commenting. It may open pull requests only after passing a private eval set twice in a row and collecting enough confirmed human verdicts on live work.
+- **The tests stay hidden from the tuner.** Eval tasks live in a private repo, scored by script, and only aggregates are published, so prompt tuning can't drift toward the tests.
 
-The strategy behind it is in [`docs/strategy/`](docs/strategy/). That folder is a copy; the source of truth is designed elsewhere.
+## Results
+
+| Agent | Stage | Evidence |
+|---|---|---|
+| **Developer** | **Opens pull requests** that a human reviews and merges | On a 20-task eval set with hidden acceptance tests: 100% of acceptance criteria built, 100% of seeded bugs fixed, 75% of planted spec defects reported instead of coded around, 0% false escalations, about $0.40 and 2 minutes per task. Passed its promotion set twice in a row. **40 pull requests merged** into the product so far. |
+| **Architect** | Comments only | On a 20-task eval set: all 7 thresholds met, with 94% conflict recall, 100% defect recall and precision, and no invented facts, at about $1.03 per task. Passed its promotion set twice; promotion waits for 20 human verdicts on live work. |
+| **Code-quality judge** (LLM) | Gates nothing | **Failed calibration:** 55% agreement with blind human labels against an 80% bar. It stays out of every gate until it passes. |
+| Analyst, test engineer, reviewer | Comment only | Every output is reviewed by a human. Their eval sets aren't built yet. |
+
+The method, the thresholds and the full tables are in **[EVALS.md](EVALS.md)**.
+
+A recent example from the product: the weekly shopping feature went from one architecture design (three decision records and an OpenAPI interface) through 14 Developer pull requests and one test-only follow-up to production. Every pull request came from an agent, and every merge from the human.
+
+## How a change flows
+
+1. The human labels a ticket, for example `dev:implement`. A GitHub Actions workflow starts the agent.
+2. **Read stage:** the agent runs with read-only tools and no write token, and returns JSON only. Ticket and comment text reach it as untrusted data, never inside the prompt or a script.
+3. **Checks:** the harness validates the JSON against the agent's schema and rules and scans it for secrets. A refused output posts nothing.
+4. **Work sandbox (Developer):** the proposed files are applied to a copy of `main` and built and tested there, with no secrets and no write token.
+5. **Write stage:** a separate job with a narrowly scoped GitHub App token posts comments or opens the pull request. It never sees raw ticket text or the model's raw output.
+6. **Pull-request checks:** a contract check (size cap, declared and cited acceptance criteria), a code diff check that needs the human's sign-off on risky changes such as edited tests or removed access checks, a citation scan and a requirements ready gate, plus the product's unit and integration tests.
+7. **The human** reviews, merges and approves the deploy. A review asking for changes, or a failed test job, sends the pull request back to the agent for another round.
 
 ## Current stage
 
-Five agents run on the product [Diet-Companion/diet-companion](https://github.com/Diet-Companion/diet-companion). Each run is a GitHub Actions workflow started by a label or a comment.
-
 | Agent | Plugin | Stage |
 |---|---|---|
-| Analyst (requirements from intake tickets) | staff-product | 1, advisory |
-| Architect (ADRs, interfaces, components) | staff-engineering | 1, advisory |
-| Developer (code and unit tests, one PR per ticket) | staff-engineering | **2, proposing** |
-| Test engineer, `test-gen-api` | staff-qa | 1, advisory |
-| Reviewer (one agent, a checklist per artifact: requirements, architecture, code, pipeline, tests) | staff-review | advisory at every stage |
+| Analyst (requirements from intake tickets) | staff-product | 1, comments only |
+| Architect (decision records, interfaces, components) | staff-engineering | 1, comments only |
+| Developer (code and unit tests, one pull request per ticket) | staff-engineering | **2, opens pull requests** |
+| Test engineer (API tests) | staff-qa | 1, comments only |
+| Reviewer (one agent, a checklist per artifact: requirements, architecture, code, pipeline, tests) | staff-review | comments only, at every stage |
 
-- **Advisory** agents post drafts as comments; the human commits what they accept.
-- **Proposing** agents open PRs that a human reviews and merges. Nothing merges on its own.
-- Every output is schema-validated by the harness before anything is posted.
-- PRs pass scripted checks (contract, code diff, citation scan, ready gate) as required statuses.
-
-Promotion between stages is gated on evals: see [EVALS.md](EVALS.md) for the method and results.
+This repo holds no product facts. Requirements, rules, code and architecture live in the product repo, at the paths in [`governance/product-contract.md`](governance/product-contract.md).
 
 ## Observability
 
-Every agent run leaves two kinds of trace, joined by its run ID:
-- **A run record** (S-GEN-029): agent, model, plugin versions, status, refusal codes, tokens, cost and duration. It holds IDs and fixed codes only, never model text, and goes to a private ledger repo. The experience report rolls these up per agent.
-- **An OpenTelemetry trace** of the run, from Claude Code's tracing (beta), exported to [Langfuse](https://langfuse.com): a span per model call (model, tokens, cost, latency) and per tool call (tool, input, output, duration), with the prompts and answers. Live runs on the product only, behind the `AGENT_TRACING` switch; eval, seeding and judge runs are never exported, so hidden tasks don't leave the eval stores. Full content is a logged operator decision: the product repo and its tickets are public and the agents see synthetic data only. [`governance/guardrails.md`](governance/guardrails.md) lists the guardrails and how each is enforced.
+Every agent run leaves two traces, joined by its run ID:
+- **A run record:** agent, model, plugin versions, status, refusal codes, tokens, cost and duration. It holds IDs and fixed codes only, never model text, and goes to a private ledger repo. A daily and weekly report rolls these up per agent.
+- **An OpenTelemetry trace** from Claude Code's tracing (beta), exported to [Langfuse](https://langfuse.com): a span per model call (model, tokens, cost, latency) and per tool call. Only live product runs are traced. Eval, seeding and judge runs never are, so hidden tasks don't leave the eval stores. The product repo is public and the agents see synthetic data only, so full content is traced.
+
+[`governance/guardrails.md`](governance/guardrails.md) lists the guardrails and how each is enforced.
 
 ## Layout
 
 ```
 staff/
-  .claude-plugin/marketplace.json      # plugin marketplace: staff-core, staff-product, staff-review
+  .claude-plugin/marketplace.json   # this repo is a Claude Code plugin marketplace
   plugins/
-    staff-core/
-      .claude-plugin/plugin.json
-      skills/strategy-shared/SKILL.md  # shared rules and guardrails G1-G12, loaded by every agent
-    staff-product/                     # business analyst
-      .claude-plugin/plugin.json
-      agents/analyst.md                # Analyst read stage (stage 1)
-      agents/analyst-interview.md      # tool-less live kickoff interviewer, human-launched (S-BA-055)
-      skills/requirements/SKILL.md     # requirement, AC and rule model, IDs, paths
-      skills/elicitation/SKILL.md      # question batches, stage-1 output
-      skills/analyst-interview/SKILL.md  # interviewer rules, INT-n format (S-BA-055 to S-BA-057)
-      templates/INT-n.md               # interview transcript template (S-BA-056)
-      schemas/analyst-output.schema.json
-    staff-review/                      # shared reviewer, advisory (S-GEN-013, S-GEN-014)
-      .claude-plugin/plugin.json
-      agents/reviewer.md               # reviewer read stage; one artifact type per run
-      skills/review-<type>/SKILL.md    # one checklist per type; only requirements is wired
-      schemas/review-output.schema.json
-  harness/                             # read/write-stage harness for headless runs (Python 3.12)
-    build_input.py                     # issue + operator comments -> untrusted input file (analyst, architect, developer)
-    dev_bundle.py                      # Developer fetch step: readiness (S-DEV-007) and the area's code-map entry
-    build_review_input.py              # PR + changed files + comments -> reviewer input file
-    prepare_agent.py                   # agent + preloaded skills -> system prompt; CLI schema
-    validate_output.py                 # envelope, cost, schema and harness checks (analyst, reviewer, architect, developer)
-    redact_check.py                    # fail-closed secret and email scan (S-SEC-004)
-    render_comment.py                  # deterministic Markdown comments (Analyst)
-    render_review.py                   # one review comment, labels, machine-readable block
-    render_architect.py                # Architect: main comment, one comment per draft, defect items
-    render_developer.py                # Developer: one comment per draft change, with the sandbox result
-    work_sandbox.py                    # Developer work sandbox: apply the proposed files, then build and test (S-DEV-042)
-    code_map.py                        # .staff/code.yml loader and path scope (S-DEV-004, -005)
-    dev_diff_check.py                  # Developer code diff check: flags, blocks, operator sign-offs (S-DEV-018, -028), no model
-    dev_contract_check.py              # Developer PR contract check: block, ticket, size, declared and cited ACs (S-DEV-010), no model
-    ready_gate.py                      # ready-gate (S-BA-017) and lifecycle (S-BA-009) check, no model
-    run_record.py                      # run record (S-GEN-029); `seal` hands it to the record job
-    handoff.py                         # encrypted record hand-off: seal, open, keygen (S-DEVOPS-060)
-    keys/handoff-public.txt            # hand-off public key (placeholder until the human runs keygen)
-    record.py                          # record level: open a hand-off, check, route, append (S-DEVOPS-060)
-    experience_harvest.py              # nightly experience harvest: window, sources, codes, counts (S-GEN-074, S-DEVOPS-061)
-    review-reasons.json                # the review-reason list operators use on changes-requested reviews (S-GEN-074), human-only
-    append_run_log.py                  # outcome store in the ledger repo: append and export entries (S-DEVOPS-059)
-    log_review.py                      # /review comments -> verdict and review-minutes entries (S-GEN-032, S-GEN-071)
-    report.py                          # daily and weekly summary: runs, cost, review minutes, verdicts
-    schemas/run-log-entry.schema.json  # outcome-store entry schema
-    contract.py                        # operators.yml, identities.yml, areas.yml, product.yml readers
-    check_transcript.py                # INT-n transcript lint, run by the human before commit
-    tests/                             # unittest; run by .github/workflows/harness-tests.yml
-  governance/
-    guardrails.md                      # G1-G12 and how each is enforced
-    product-contract.md                # what a product repo must contain
-    operators.yml                      # the human's accounts (login and account ID), for actor checks
-    identities.yml                     # S-GEN-026 identity -> bot account IDs, for author checks (S-DEVOPS-021)
-  templates/record-job.yml             # record-level job each producing workflow pastes (S-DEVOPS-060)
-  docs/interview-kickoff.md            # operator how-to: run a kickoff interview, commit INT-n
-  docs/measurement.md                  # what is recorded, the outcome store, /review, the report, workflow snippets
-  docs/strategy/                       # copy of the approved strategy and decisions log
-  CODEOWNERS                           # the human owns every path
+    staff-core/          # shared rules and guardrails, loaded by every agent
+    staff-product/       # Analyst, and the live kickoff interviewer
+    staff-engineering/   # Architect, Developer, DevOps and upkeep agents
+    staff-qa/            # Test engineer (API tests)
+    staff-review/        # Reviewer, one checklist per artifact type
+    staff-meta/          # eval task seeders and the code-quality judge
+    # each plugin: agents/*.md, skills/*/SKILL.md, schemas/*.json
+  harness/               # Python 3.12: builds agent input, validates output, renders comments,
+                         # runs the work sandbox, the pull-request checks, run records and the eval scorer
+  evals/                 # eval task format and runner; the tasks themselves are private
+  governance/            # guardrails, the product contract, operator and bot identities
+  docs/                  # how-tos, measurement, and a copy of the strategy in docs/strategy/
+  templates/             # workflow snippets products paste in
+  CODEOWNERS             # the human owns every path
 ```
 
-The full target layout (more plugins, `evals/`, `metrics/`, `ops/`, `experiments/`) is in S-GEN-013. It is added as the matching parts are built.
+The design decisions behind each rule are numbered in [`docs/strategy/`](docs/strategy/), for example `S-DEV-010` for the pull-request size cap. Code comments cite them. That folder is a copy; the strategy is designed in a separate repo.
 
 ## Installing in a product repo
 
-1. Add the contract files the lean slice needs: `.staff/product.yml`, `.staff/areas.yml`, `requirements/` and `knowledge/` (see [`governance/product-contract.md`](governance/product-contract.md)).
+1. Add the minimum contract files: `.staff/product.yml`, `.staff/areas.yml`, `requirements/` and `knowledge/` (see [`governance/product-contract.md`](governance/product-contract.md)).
 
-2. Register this marketplace and enable the plugins in the product repo's `.claude/settings.json`. Pin a release tag, never a branch (S-GEN-016):
+2. Register this marketplace and enable the plugins in the product repo's `.claude/settings.json`. Pin a release tag, never a branch:
 
    ```json
    {
@@ -127,7 +104,7 @@ The full target layout (more plugins, `evals/`, `metrics/`, `ops/`, `experiments
 
    Interactively, the same steps are `/plugin marketplace add Diet-Companion/staff@v0.1.0` and `/plugin install staff-product@staff`.
 
-4. Run the Analyst through the harness in [`harness/`](harness/), from a human-authored product workflow (for example `diet-companion`'s `.github/workflows/staff-analyst.yml`). The harness builds the input file, the system prompt and the CLI schema, then validates, redaction-checks, renders and records:
+4. Run the Analyst through the harness in [`harness/`](harness/), from a product workflow that the human writes (for example `diet-companion`'s `.github/workflows/staff-analyst.yml`). The harness builds the input file, the system prompt and the CLI schema, then validates, redaction-checks, renders and records:
 
    ```sh
    python harness/prepare_agent.py --agent plugins/staff-product/agents/analyst.md \
@@ -139,7 +116,7 @@ The full target layout (more plugins, `evals/`, `metrics/`, `ops/`, `experiments
      "Work the intake in the JSON file <input dir>/input.json. ..."
    ```
 
-   `claude --agent staff-product:analyst` is not used headlessly. In Claude Code 2.1.329 a main-session agent gets no `skills:` preload, and its `tools:` list also removes the tool that `--json-schema` needs. See `harness/prepare_agent.py`. Feed the validated JSON, never the raw ticket, to a separate comment-only step (S-SEC-002).
+   `claude --agent staff-product:analyst` is not used headlessly. In Claude Code 2.1.329 a main-session agent gets no `skills:` preload, and its `tools:` list also removes the tool that `--json-schema` needs. See `harness/prepare_agent.py`. Feed the validated JSON, never the raw ticket, to a separate comment-only step.
 
 5. Run the shared reviewer the same way, for a PR that touches `requirements/**` (for example `diet-companion`'s `.github/workflows/staff-review.yml`). Check the PR head out into its own directory, build the input from the PR, and preload the checklist for the type:
 
@@ -160,4 +137,4 @@ The full target layout (more plugins, `evals/`, `metrics/`, `ops/`, `experiments
 
 ## Changing this repo
 
-The human is the code owner of every path (S-GEN-025) and the only one who merges (G1). Strategy changes are made at the source and copied into `docs/strategy/`. Skill, agent, schema and governance changes come through reviewed PRs.
+The human owns every path and is the only one who merges. Strategy changes are made at the source and copied into `docs/strategy/`. Skill, agent, schema and governance changes come through reviewed pull requests.
