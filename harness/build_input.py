@@ -43,7 +43,9 @@ REVIEW_COMMAND = "/review"  # the human's review log (log_review.py), never inta
 DEFAULT_MAX_BYTES = 100_000
 # The Architect's own draft comments carry whole interface specs and component files, so one
 # design round alone can pass 100 KB.
-MAX_BYTES_BY_AGENT = {"architect": 300_000}
+# The Analyst re-posts every draft in each question batch (about 33 KB a batch for a 5-requirement
+# area), so a third batch passed 100 KB (diet-companion#21, run 48264964104: 120,445 bytes).
+MAX_BYTES_BY_AGENT = {"architect": 300_000, "analyst": 250_000}
 
 
 def fetch_comments(repo, number):
