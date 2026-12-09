@@ -69,6 +69,11 @@ class BuildInputTest(unittest.TestCase):
         self.assertGreater(MAX_BYTES_BY_AGENT["architect"], DEFAULT_MAX_BYTES)
         self.assertNotIn("developer", MAX_BYTES_BY_AGENT)
 
+    def test_analyst_has_room_for_several_batches(self):
+        from build_input import DEFAULT_MAX_BYTES, MAX_BYTES_BY_AGENT
+        self.assertGreaterEqual(MAX_BYTES_BY_AGENT["analyst"], 250_000)
+        self.assertGreater(MAX_BYTES_BY_AGENT["analyst"], DEFAULT_MAX_BYTES)
+
 
 if __name__ == "__main__":
     unittest.main()
