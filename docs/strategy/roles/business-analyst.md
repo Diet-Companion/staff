@@ -360,7 +360,7 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   | Analyst | Product core, requirement schema, own learnings | Intake ticket and attachments, related requirements and rules, reviewer comments, domain glossary, code and specs for the area |
   | Knowledge drafting | Product core, rule schema and lifecycle, own learnings | Code, specs, tests, the implementing PR and its requirement, stale flags, discovered notes |
   | reviewer/requirements | Checklist, product core, domain summary | Related rules (S-BA-031 step 2), linked requirements, CI results, specs |
-  | `analyst-interview` | Only the interviewer pack (S-BA-052): shared/, S-BA-007, S-BA-055, S-BA-056, plus the guide, product core and redacted intake from the session bundle | None. The sandbox has no repo or tracker route (S-GEN-004), and no trace route, so sessions are never traced (S-GEN-066, S-SEC-012) |
+  | `analyst-interview` | Only the interviewer pack (S-BA-052): shared/, S-BA-007, S-BA-055, S-BA-056, plus the guide, product core and redacted intake from the session bundle | None. The sandbox has no repo or tracker route (S-GEN-004), and no route to the agent trace store, so sessions are never traced (S-GEN-066, S-SEC-012) |
 
   *Depends on:* S-GEN-004, S-GEN-009, S-GEN-048, S-GEN-066, S-SEC-012, S-BA-031, S-BA-052.
 - **S-BA-038** Per-run caps (closes OD-GEN-4 for BA):
