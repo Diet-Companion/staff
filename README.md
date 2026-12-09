@@ -138,3 +138,7 @@ The design decisions behind each rule are numbered in [`docs/strategy/`](docs/st
 ## Changing this repo
 
 The human owns every path and is the only one who merges. Strategy changes are made at the source and copied into `docs/strategy/`. Skill, agent, schema and governance changes come through reviewed pull requests.
+
+## About
+
+Built and run by **Heorhii Kurtanidze** ([LinkedIn](https://www.linkedin.com/in/georgekurtanidze/)): the delivery strategy, the agent team and its evaluation method, and every product decision and merge.
