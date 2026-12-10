@@ -131,6 +131,8 @@ def record_key(entry):
     if kind == "ops_event":
         return f"ops_event|{entry['event']}|{entry['run_id']}"
     src = entry["source"].get("ref") or f"{entry['run_id']}|{entry['verdict_by']}|{entry['verdict_at']}"
+    if entry["source"].get("item") is not None:
+        src += f"|{entry['source']['item']}"       # a verdict line: (comment, item) (S-GEN-071 Keys)
     return f"verdict_update|{src}"
 
 

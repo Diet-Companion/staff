@@ -124,6 +124,15 @@
           "description": "The verdict label applied or removed, on label and unlabel records (S-GEN-071: a removal names its label).",
           "enum": ["verdict:confirmed", "verdict:rejected", "verdict:duplicate", "verdict:unclear"]
         },
+        "item_ref": {
+          "description": "On a verdict_line: (PR or ticket, item ID), the item reference the report joins on (S-GEN-071 Resolution, S-GEN-074).",
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "prefixItems": [{ "$ref": "#/$defs/issue_ref" }, { "$ref": "#/$defs/key_part" }]
+        },
+        "resolved_ref": {
+          "description": "On a verdict_line: the URL of the staff post the line resolves to, whose block names the judged run.",
+          "$ref": "#/$defs/url"
+        },
         "withdraws": {
           "description": "On a label_removed record: the source.ref of the label application it withdraws, the latest earlier application of that label on the same PR or ticket (S-GEN-071).",
           "$ref": "#/$defs/url"
@@ -151,10 +160,14 @@
           "required": ["type", "ref"],
           "properties": {
             "type": {
-              "description": "comment, cli: log_review.py. label, unlabel, merge, close, reopen: verdict_record.py, whose ref is the event's own URL and the record's key. digest_tick: the router's digest path (S-DEVOPS-060), not built yet.",
-              "enum": ["comment", "cli", "label", "unlabel", "merge", "close", "reopen", "digest_tick"]
+              "description": "comment, cli: log_review.py. label, unlabel, merge, close, reopen: verdict_record.py, whose ref is the event's own URL and the record's key. verdict_line: verdict_record.py, whose ref is the comment's URL and whose key is (ref, item) (S-GEN-071 Keys). digest_tick: the router's digest path (S-DEVOPS-060), not built yet.",
+              "enum": ["comment", "cli", "label", "unlabel", "merge", "close", "reopen", "verdict_line", "digest_tick"]
             },
-            "ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/url" }] }
+            "ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/url" }] },
+            "item": {
+              "description": "On a verdict_line: the item ID the line names, or `review` for a `verdict review` line. Part of the key.",
+              "$ref": "#/$defs/key_part"
+            }
           }
         }
       }
@@ -241,7 +254,9 @@
             "label": { "$ref": "#/$defs/source_counts" },
             "merge": { "$ref": "#/$defs/source_counts" },
             "close": { "$ref": "#/$defs/source_counts" },
-            "reopen": { "$ref": "#/$defs/source_counts" }
+            "reopen": { "$ref": "#/$defs/source_counts" },
+            "verdict_line": { "$ref": "#/$defs/source_counts" },
+            "qa_gate_sample": { "$ref": "#/$defs/source_counts" }
           }
         }
       }
