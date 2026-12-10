@@ -13,8 +13,13 @@ CLI:
   render_comment.py render  --in validated.json --out-dir D <footer args>
   render_comment.py failure --reason CODE --out-dir D <footer args>
 Each writes NN-*.md files to D, in posting order.
+
+The main comment ends with a `staff-items:v1` block, an HTML comment GitHub doesn't
+display, for the experience harvest (S-GEN-074): the write stage's `agent` and
+`area`, the run, and each question in S-BA-014's common form.
 """
 import argparse
+import json
 import os
 import re
 
@@ -39,6 +44,10 @@ FOOTER_FORMATS = {
     "run_url": re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/actions/runs/[0-9]+(/attempts/[0-9]+)?"),
 }
 ANSWER_HINT = "Answer in a comment as `Q-001: b` (or free text); then comment `/analyst` to continue."
+ITEMS_TAG = "staff-items:v1"
+AGENT = "analyst"
+_AGENT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})?")
+_AREA_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def esc(text):
@@ -96,6 +105,48 @@ def render_questions(questions, hint=ANSWER_HINT):
     return out
 
 
+def hidden_block(tag, block):
+    """A machine-readable block as an HTML comment, which GitHub doesn't display. Its JSON can't
+    close the comment: inside a JSON string these escapes decode to the same text, and outside
+    one they never occur."""
+    text = json.dumps(block, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    text = text.replace("<", "\\u003c").replace(">", "\\u003e").replace("--", "-\\u002d")
+    return f"<!-- {tag}\n{text}\n-->"
+
+
+def attribution(agent, area):
+    """The block's `agent` and `area` (S-GEN-074), set by the write stage, never the model. The
+    agent is the write stage's own name; an area that isn't an area key is left out (null)."""
+    if not isinstance(agent, str) or not _AGENT_RE.fullmatch(agent):
+        raise HarnessError("render_failed", "the block's agent is not an agent name")
+    return {"agent": agent, "area": area if isinstance(area, str) and _AREA_RE.fullmatch(area) else None}
+
+
+def question_entries(questions, kind=None, code=None):
+    """Questions in S-BA-014's common form: {id, kind, options[] {label, code?}, recommended}.
+    Labels are the option IDs as the comment shows them, so an answer line matches what the human
+    read. kind(q) and code(q, option) come from the posting role's list (S-GEN-074); without them
+    the kind is null and options have no code. Option text stays in the visible comment only."""
+    out = []
+    for q in questions:
+        options = []
+        for o in q["options"]:
+            option = {"label": o["id"]}
+            value = code(q, o) if code else None
+            if value is not None:
+                option["code"] = value
+            options.append(option)
+        out.append({"id": q["id"], "kind": kind(q) if kind else None, "options": options,
+                    "recommended": q["recommended"]})
+    return out
+
+
+def items_block(agent, area, questions, args):
+    """The working agent's `staff-items:v1` block: attribution, run and questions."""
+    return hidden_block(ITEMS_TAG, {"schema": ITEMS_TAG, **attribution(agent, area), "questions": questions,
+                                    "run_id": args.run_id, "staff_sha": args.staff_sha})
+
+
 def render_main(data, args):
     intake = data["intake"]
     out = [
@@ -138,7 +189,8 @@ def render_main(data, args):
         for a in data["answers_applied"]:
             out.append(f"- {esc(a['target'])} `{esc(a['field'])}` from {esc(a['comment_ref'])}")
         out.append("")
-    out.append(footer(args))
+    # A BA kind is the S-BA-006 field the answer settles; the Analyst's output doesn't name it yet.
+    out += [footer(args), "", items_block(AGENT, intake["area"], question_entries(data["questions"]), args)]
     return "\n".join(out) + "\n"
 
 

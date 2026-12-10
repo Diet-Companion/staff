@@ -8,6 +8,9 @@ Deterministic: the same inputs and arguments give the same bytes. Stage-1 output
 - one comment per requirement-defect item, on the requirement's own ticket when --req-tickets
   names it (S-QA-011), else on this ticket.
 Private reports are never rendered (S-SEC-011): the comment says only that some were withheld.
+The main comment ends with a `staff-items:v1` block for the experience harvest (S-GEN-074): the
+test-gen agent, the ticket's area, the run, and the questions in S-BA-014's common form. Their
+kind is null: S-QA-055's kinds name what the answer settles, which the output doesn't say yet.
 
 Model text outside code blocks is escaped as in render_comment.py (S-SEC-002).
 
@@ -23,7 +26,8 @@ import os
 
 from common import REASONS, HarnessError, load_json, run_main, write_json
 from render_architect import fenced
-from render_comment import FOOTER_FORMATS, MAX_COMMENT_CHARS, esc, footer, ids, quote, render_questions
+from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, esc, footer, ids, items_block, question_entries,
+                            quote, render_questions)
 from work_sandbox import check_result, sandbox_of
 
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text); then comment `/qa` to continue. "
@@ -111,7 +115,8 @@ def render_main(data, meta, applied, sandbox, args):
                 + ", ".join(f"{esc(w['id'])} ({esc(w['kind'])})" for w in withheld) + ".", ""]
     if pr:
         out += [STAGE_NOTE, ""]
-    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args)]
+    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "",
+            items_block(data["agent"], meta["area"], question_entries(data["questions"]), args)]
     return "\n".join(out) + "\n"
 
 

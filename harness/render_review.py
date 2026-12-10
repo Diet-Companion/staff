@@ -9,20 +9,23 @@ render_comment.py (S-SEC-002).
 The comment ends with a machine-readable block, an HTML comment that GitHub
 doesn't display: the reviewed commit, the verdict, and each finding's ID,
 severity and classification. The ready-gate check reads only this block, and
-only from comments by the reviewer App (S-BA-017 item 5).
+only from comments by the reviewer App (S-BA-017 item 5). For the experience
+harvest (S-GEN-074) the block also carries the write stage's `agent`
+(`reviewer/<type>`) and `area` (--area, else null), and each question in
+S-BA-014's common form plus its `blocking` flag.
 
 CLI:
-  render_review.py render  --in validated.json --out-dir D <footer args>
+  render_review.py render  --in validated.json --out-dir D [--area KEY] <footer args>
   render_review.py failure --reason CODE --out-dir D <footer args>
 Each writes 00-review.md (or 00-failure.md) to D, and render also writes
 labels.json: {"add": [...], "remove": [...]}.
 """
 import argparse
-import json
 import os
 
 from common import REASONS, HarnessError, load_json, run_main, write_json
-from render_comment import FOOTER_FORMATS, MAX_COMMENT_CHARS, esc, footer, ids, quote, render_questions
+from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, attribution, esc, footer, hidden_block, ids,
+                            question_entries, quote, render_questions)
 
 BLOCK_TAG = "staff-review:v1"
 VERDICT_TITLES = {"ready": "ready", "ready_with_questions": "ready with questions", "not_ready": "not ready"}
@@ -30,14 +33,23 @@ VERDICT_TITLES = {"ready": "ready", "ready_with_questions": "ready with question
 LABELS = {"not_ready": "ba:not-ready", "questions": "ba:questions"}
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text). After you push changes, comment "
                "`/review` for a re-review: finding IDs stay the same for issues that still hold.")
+# Question kinds and option codes per checklist, from the staff-review code list (S-ARCH-055,
+# S-DEV-046). A type missing here posts kind null: its kinds name what the answer settles
+# (S-BA-058, S-QA-055), which the reviewer's output doesn't say yet.
+QUESTION_KINDS = {"architecture": "clarification", "code": "clarification"}
+OPTION_CODES = {"architecture": lambda q, o: "recommended" if o["id"] == q["recommended"] else "alternative"}
 UNQUALIFIED = ("> **Not yet qualified.** This checklist hasn't met its stage 1→2 threshold yet "
                "(S-BA-032). The verdict is advice; you decide (S-BA-018).")
 
 
 def machine_block(data, args):
-    """The hidden block the gate check parses. JSON that can't close the HTML comment."""
+    """The hidden block the gate check and the experience harvest parse."""
+    kind = QUESTION_KINDS.get(data["artifact_type"])
+    questions = question_entries(data["questions"], (lambda q: kind) if kind else None,
+                                 OPTION_CODES.get(data["artifact_type"]))
     block = {
         "schema": BLOCK_TAG,
+        **attribution(f"reviewer/{data['artifact_type']}", getattr(args, "area", None)),
         "artifact_type": data["artifact_type"],
         "target": data["target"]["ref"],
         "reviewed_sha": data["reviewed_sha"],
@@ -45,14 +57,11 @@ def machine_block(data, args):
         "findings": [{"id": f["finding_id"], "checklist_id": f["checklist_id"],
                       "severity": f["severity"], "classification": f["classification"]}
                      for f in data["findings"]],
-        "questions": [{"id": q["id"], "blocking": q["blocking"]} for q in data["questions"]],
+        "questions": [{**e, "blocking": q["blocking"]} for e, q in zip(questions, data["questions"])],
         "run_id": args.run_id,
         "staff_sha": args.staff_sha,
     }
-    text = json.dumps(block, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-    # Inside a JSON string these escapes decode to the same text; outside one they never occur.
-    text = text.replace("<", "\\u003c").replace(">", "\\u003e").replace("--", "-\\u002d")
-    return f"<!-- {BLOCK_TAG}\n{text}\n-->"
+    return hidden_block(BLOCK_TAG, block)
 
 
 def counts(findings):
@@ -155,6 +164,7 @@ def main():
     ap.add_argument("--stage", type=int, default=1)
     ap.add_argument("--model", required=True)
     ap.add_argument("--staff-sha", required=True)
+    ap.add_argument("--area", default=None, help="area key of the reviewed artifact, for the block (S-GEN-074)")
     args = ap.parse_args()
     for name, rx in FOOTER_FORMATS.items():
         if getattr(args, name) and not rx.fullmatch(getattr(args, name)):

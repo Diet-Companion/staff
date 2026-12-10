@@ -38,3 +38,7 @@ Answer in a comment as `Q-001: b` (or free text); then comment `/analyst` to con
 Staff-Run-Id: 100-1  
 Stage: 1 (advisory: comments only) · Model: claude-sonnet-5-5 · Staff commit: 0123456789abcdef0123456789abcdef01234567  
 Run: https://github.com/example/shop/actions/runs/100/attempts/1
+
+<!-- staff-items:v1
+{"agent":"analyst","area":"orders","questions":[{"id":"Q-001","kind":null,"options":[{"label":"a"},{"label":"b"},{"label":"c"}],"recommended":"a"},{"id":"Q-002","kind":null,"options":[{"label":"a"},{"label":"b"}],"recommended":"b"}],"run_id":"100-1","schema":"staff-items:v1","staff_sha":"0123456789abcdef0123456789abcdef01234567"}
+-->
