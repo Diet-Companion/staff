@@ -84,6 +84,20 @@ def commit(account, at, run_id=None, sha=None, parents=()):
             "author": user(account) if account else None, "commit": {"message": msg, "committer": {"date": at}}}
 
 
+def issue(account, at, run_id=None, block_run=None, text="Ticket text."):
+    """An issue (or a PR's issue view): its author, time and body with an optional footer and block."""
+    body = text
+    if block_run:
+        body += "\n\n<!-- staff-items:v1\n" + json.dumps({"schema": "staff-items:v1", "run_id": block_run}) + "\n-->"
+    if run_id:
+        body += f"\n\n---\nStaff-Run-Id: {run_id}  \nStage: 1 (advisory)"
+    return {"user": user(account), "created_at": at, "body": body}
+
+
+def run_of(sha, at, repo=R):
+    return {"head_sha": sha, "created_at": at, "head_repository": {"full_name": repo}, "event": "pull_request"}
+
+
 def pull(number, ref, author=ENG, merged_at=None, repo=R):
     return {"number": number, "head": {"ref": ref, "repo": {"full_name": repo}}, "base": {"ref": "main"},
             "user": user(author), "merged_at": merged_at}
@@ -118,6 +132,11 @@ def fixture():
             comment(PRODUCT, "2026-12-01T06:00:00Z", "101-1"),          # after the label
         ],
         f"repos/{R}/issues/11/comments": [comment(PRODUCT, "2026-12-01T04:00:00Z", "110-1")],
+        **{f"repos/{R}/issues/{n}": issue(OP, "2026-11-30T09:00:00Z") for n in (10, 11, 12)},
+        # pull_request runs date the pushes of PR 20: 200-1 arrived at 11:05, 201-1 at 13:05.
+        f"repos/{R}/actions/runs": {"workflow_runs": [run_of(SHA[11], "2026-12-01T11:05:00Z"),
+                                                      run_of(SHA[12], "2026-12-01T13:05:00Z"),
+                                                      run_of(SHA[12], "2026-12-01T13:30:00Z")]},
         # The item's own events, oldest first: the removal (event 4) withdraws event 1, the latest
         # earlier application of verdict:confirmed; event 98 is another label.
         f"repos/{R}/issues/10/events": [
@@ -130,8 +149,8 @@ def fixture():
         ],
         f"repos/{R}/issues/12/comments": [comment(OP, "2026-12-01T04:00:00Z")],
         f"repos/{R}/pulls/20": pull(20, "agent/developer/19", merged_at="2026-12-01T14:00:00Z"),
-        f"repos/{R}/pulls/20/commits": [commit(ENG, "2026-12-01T11:00:00Z", "200-1"),
-                                        commit(ENG, "2026-12-01T13:00:00Z", "201-1")],
+        f"repos/{R}/pulls/20/commits": [commit(ENG, "2026-12-01T11:00:00Z", "200-1", sha=SHA[11]),
+                                        commit(ENG, "2026-12-01T13:00:00Z", "201-1", sha=SHA[12])],
         f"repos/{R}/pulls/21": pull(21, "agent/developer/20", merged_at="2026-12-01T09:30:00Z"),
         f"repos/{R}/pulls/21/commits": [commit(ENG, "2026-12-01T08:00:00Z", "210-1"),
                                         commit(OP, "2026-12-01T09:00:00Z")],
@@ -291,7 +310,8 @@ class WithdrawalAndEditTest(unittest.TestCase):
                                                           "skipped": {}})
 
     def removal(self, own_events, removed_by=OP):
-        extra = {f"repos/{R}/issues/50/comments": [comment(PRODUCT, "2026-11-27T01:00:00Z", "499-1"),
+        extra = {f"repos/{R}/issues/50": issue(OP, "2026-11-20T00:00:00Z"),
+                 f"repos/{R}/issues/50/comments": [comment(PRODUCT, "2026-11-27T01:00:00Z", "499-1"),
                                                    comment(PRODUCT, "2026-12-01T01:00:00Z", "500-1"),
                                                    comment(PRODUCT, "2026-12-01T03:30:00Z", "501-1")],
                  f"repos/{R}/issues/50/events": own_events}
@@ -333,6 +353,97 @@ class WithdrawalAndEditTest(unittest.TestCase):
         rec, got = self.removal(own, removed_by=2005)       # e.g. the label strip
         self.assertEqual(got, {})
         self.assertEqual(rec.counts.as_dict()["label"]["dropped"], {"actor_not_operator": 1})
+
+
+class RunJudgedTest(unittest.TestCase):
+    """S-GEN-071 Run judged: commits by arrival, never by their own date (DEVOPS Assumptions item 41);
+    elsewhere the latest working-agent post, the item's own body included."""
+
+    def labels_on(self, number, extra, at="2026-12-01T10:00:00Z", pr=True):
+        fx = {f"repos/{R}/issues/events": [event(1, "labeled", number, at, label="verdict:rejected", pr=pr)], **extra}
+        rec = recorder(fx)
+        records = rec.run(DAY, DAY)
+        return rec, (records[0]["run_id"] if records else None)
+
+    def agent_pr(self, commits, runs):
+        return {f"repos/{R}/pulls/70": pull(70, "agent/developer/69"), f"repos/{R}/pulls/70/commits": commits,
+                f"repos/{R}/actions/runs": {"workflow_runs": runs}}
+
+    def test_arrival_not_commit_date(self):
+        # B's committer date (07:00) says it came first; its push run (11:00) says it came after the label.
+        commits = [commit(ENG, "2026-12-01T08:00:00Z", "701-1", sha=SHA[1]),
+                   commit(ENG, "2026-12-01T07:00:00Z", "702-1", sha=SHA[2])]
+        rec, run_id = self.labels_on(70, self.agent_pr(commits, [run_of(SHA[1], "2026-12-01T08:01:00Z"),
+                                                                 run_of(SHA[2], "2026-12-01T11:00:00Z")]))
+        self.assertEqual(run_id, "701-1")
+
+    def test_one_push_dates_every_commit_it_carries(self):
+        commits = [commit(ENG, "2026-12-01T08:00:00Z", "701-1", sha=SHA[1]),
+                   commit(ENG, "2026-12-01T08:10:00Z", "702-1", sha=SHA[2]),
+                   commit(ENG, "2026-12-01T12:00:00Z", "703-1", sha=SHA[3])]
+        runs = [run_of(SHA[2], "2026-12-01T09:00:00Z"), run_of(SHA[3], "2026-12-01T12:05:00Z"),
+                run_of(SHA[3], "2026-12-01T12:00:00Z", repo="fork/shop")]       # a fork's run never dates
+        _, run_id = self.labels_on(70, self.agent_pr(commits, runs))
+        self.assertEqual(run_id, "702-1")
+
+    def test_one_run_needs_no_arrival_data(self):
+        commits = [commit(ENG, "2026-12-01T08:00:00Z", "701-1"), commit(ENG, "2026-12-01T09:00:00Z", "701-1")]
+        fx = self.agent_pr(commits, [])
+        del fx[f"repos/{R}/actions/runs"]           # never read: a read would fail closed
+        rec, run_id = self.labels_on(70, fx)
+        self.assertEqual(run_id, "701-1")
+
+    def test_differing_runs_without_arrival_are_skipped(self):
+        commits = [commit(ENG, "2026-12-01T08:00:00Z", "701-1", sha=SHA[1]),
+                   commit(ENG, "2026-12-01T09:00:00Z", "702-1", sha=SHA[2])]
+        rec, run_id = self.labels_on(70, self.agent_pr(commits, [run_of(SHA[1], "2026-12-01T08:01:00Z")]))
+        self.assertIsNone(run_id)
+        self.assertEqual(rec.counts.as_dict()["label"]["skipped"], {"arrival_unknown": 1})
+
+    def test_agent_pr_label_never_falls_back_to_comments(self):
+        fx = {**self.agent_pr([commit(OP, "2026-12-01T08:00:00Z")], []),
+              f"repos/{R}/issues/70": issue(ENG, "2026-12-01T07:00:00Z", "700-9"),
+              f"repos/{R}/issues/70/comments": [comment(ENG, "2026-12-01T09:00:00Z", "709-1")]}
+        rec, run_id = self.labels_on(70, fx)
+        self.assertIsNone(run_id)
+        self.assertEqual(rec.counts.as_dict()["label"]["skipped"], {"no_subject_run": 1})
+
+    def ticket(self, body, comments=()):
+        return {f"repos/{R}/issues/60": body, f"repos/{R}/issues/60/comments": list(comments)}
+
+    def test_agent_opened_ticket_body_names_the_run(self):
+        _, run_id = self.labels_on(60, self.ticket(issue(PRODUCT, "2026-12-01T02:00:00Z", block_run="600-1")), pr=False)
+        self.assertEqual(run_id, "600-1")
+
+    def test_a_later_working_agent_comment_wins_and_reviewer_posts_never_count(self):
+        fx = self.ticket(issue(PRODUCT, "2026-12-01T02:00:00Z", "600-1", block_run="600-1"),
+                         [comment(2003, "2026-12-01T03:00:00Z", "601-1"),
+                          comment(REVIEW, "2026-12-01T04:00:00Z", "602-1"),
+                          comment(PRODUCT, "2026-12-01T11:00:00Z", "603-1")])     # after the label
+        _, run_id = self.labels_on(60, fx, pr=False)
+        self.assertEqual(run_id, "601-1")
+
+    def test_latest_post_without_a_run_is_not_skipped_over(self):
+        fx = self.ticket(issue(PRODUCT, "2026-12-01T02:00:00Z", block_run="600-1"),
+                         [comment(PRODUCT, "2026-12-01T03:00:00Z")])
+        rec, run_id = self.labels_on(60, fx, pr=False)
+        self.assertIsNone(run_id)
+        self.assertEqual(rec.counts.as_dict()["label"]["skipped"], {"latest_post_without_run": 1})
+
+    def test_human_ticket_without_agent_posts(self):
+        rec, run_id = self.labels_on(60, self.ticket(issue(OP, "2026-12-01T02:00:00Z", "999-1")), pr=False)
+        self.assertIsNone(run_id)
+        self.assertEqual(rec.counts.as_dict()["label"]["skipped"], {"no_subject_run": 1})
+
+    def test_post_run_id(self):
+        block = lambda run: "<!-- staff-items:v1\n" + json.dumps({"run_id": run}) + "\n-->"
+        footer = lambda run: f"\n---\nStaff-Run-Id: {run}  \n"
+        self.assertEqual(vr.post_run_id("x\n" + block("5-1")), "5-1")
+        self.assertEqual(vr.post_run_id("x" + footer("5-1")), "5-1")
+        self.assertEqual(vr.post_run_id(block("5-1") + footer("5-1")), "5-1")
+        for body in (block("5-1") + footer("6-1"), block("5-1") + block("6-1"), block("bad id"),
+                     "<!-- staff-items:v1\n{not json}\n-->", "", None):
+            self.assertIsNone(vr.post_run_id(body), body)
 
 
 class ActorTest(unittest.TestCase):
