@@ -17,16 +17,18 @@ covered day only moves forward.
 
 Sources (S-GEN-074). Each is harvested only when SOURCE_STATUS marks it ready; otherwise it is
 skipped and counted as `source_not_ready` with a fixed reason, so the digest can say why:
-  reviewer_finding   staff-review:v1 block; kept only from the staff-review account and only on
-                     an agent PR (a block on a ticket or any other PR is dropped, `not_agent_pr`,
-                     or `pr_author_unexpected` under a spoofed agent/* branch); `agent` must be a
-                     reviewer/<type>; subject run = Staff-Run-Id trailer of the commit at
-                     `reviewed_sha`; source run = the block's run_id
+  reviewer_finding   staff-review:v1 block; kept only from the staff-review account and on any PR,
+                     agent PR or not (a block on a ticket is dropped, `not_pr`, and one under a
+                     spoofed agent/* branch, `pr_author_unexpected`); `agent` must be a
+                     reviewer/<type>; source run = the block's run_id. Subject run: on an agent
+                     PR, the Staff-Run-Id trailer of the commit at `reviewed_sha`; on any other PR
+                     (the human's own acceptance or design PR), the block's own run_id, so the
+                     finding counts only in that reviewer's verdict counts (S-GEN-074, S-GEN-075)
   defect_item,       staff-items:v1 block of a working-agent write stage; kept only from the
   design_request     posting plugin's account; agent cross-checks; subject run = block run_id
   question           the common question block (S-BA-014) in either block: `questions[]` of
                      {id, kind, options[] {label, code?}, recommended}; the block's attribution
-                     rules apply (so a staff-review block's questions also need an agent PR);
+                     rules apply (so a staff-review block's questions need a PR);
                      answer lines per S-BA-014 from operator accounts; first in-window line final,
                      7-day window. Outcome `recommended` when the chosen label is the block's
                      `recommended` (S-BA-014 makes that `a`), else `alternative`
@@ -76,7 +78,8 @@ OPERATORS_PATH = os.path.join(STAFF_ROOT, "governance", "operators.yml")
 IDENTITIES_PATH = os.path.join(STAFF_ROOT, "governance", "identities.yml")
 
 CHECK_NAME = "experience-harvest"
-CHECK_VERSION = "3"     # 3: reviewer_finding and question harvested; staff-review blocks only on agent PRs
+CHECK_VERSION = "4"     # 4: staff-review blocks on any PR; on a non-agent PR the subject run is the block's
+                        # 3: reviewer_finding and question harvested; staff-review blocks only on agent PRs
                         # 2: review_round.<code> classes, event_at, harvest_counts (was round_N)
 REASONS_PATH = os.path.join(HERE, "review-reasons.json")
 WORKFLOW_FILE = "staff-experience-harvest.yml"
@@ -636,12 +639,11 @@ class Harvest:
         if reviewer:
             if not agent.startswith("reviewer/") or agent not in self.code_lists.agents(REVIEW_IDENTITY):
                 return "agent_not_reviewer"
-            # Staff-review blocks count only on an agent PR (S-DEVOPS-061), never on a ticket.
-            owner = self.prefix_owner(self.reader.pull(c["issue"])) if self.reader.is_pr(c["issue"]) else None
-            if owner == "spoofed":
+            # Staff-review blocks count on any PR, agent PR or not (S-GEN-074, S-DEVOPS-061), never on a ticket.
+            if not self.reader.is_pr(c["issue"]):
+                return "not_pr"
+            if self.prefix_owner(self.reader.pull(c["issue"])) == "spoofed":
                 return "pr_author_unexpected"
-            if owner is None:
-                return "not_agent_pr"
             return REVIEW_IDENTITY, agent, area
         if agent not in self.code_lists.agents(identity):
             return "agent_not_in_plugin"
@@ -695,7 +697,10 @@ class Harvest:
             if not isinstance(source_run, str) or not RUN_ID.match(source_run):
                 self.counts.drop(src, "block_invalid", len(findings))
                 continue
-            drafting = self.reader.subject_run(block.get("reviewed_sha"), c["issue"])   # an agent PR
+            if self.prefix_owner(self.reader.pull(c["issue"])) is None:
+                drafting = source_run       # a non-agent PR: no run drafted it, the reviewer's own run is the subject
+            else:
+                drafting = self.reader.subject_run(block.get("reviewed_sha"), c["issue"])
             if drafting is None:
                 self.counts.skip(src, "no_subject_run", len(findings))
                 continue

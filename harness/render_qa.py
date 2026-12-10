@@ -25,9 +25,10 @@ import argparse
 import os
 
 from common import REASONS, HarnessError, load_json, run_main, write_json
+from item_ids import Numbering
 from render_architect import fenced
-from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, esc, footer, ids, items_block, question_entries,
-                            quote, render_questions)
+from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, VERDICT_HINT, defect_block, esc, footer, ids, items_block,
+                            question_entries, quote, render_questions)
 from work_sandbox import check_result, sandbox_of
 
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text); then comment `/qa` to continue. "
@@ -76,7 +77,9 @@ def render_sandbox(result, sandbox):
     return out + ["", "The tests ran on the sandbox runner, so treat this result as advisory.", ""]
 
 
-def render_main(data, meta, applied, sandbox, args):
+def render_main(data, meta, applied, sandbox, args, items=None):
+    """items: {"drafts": [P-n], "suspected_issues": [SI-n]} from render(); none numbered when absent."""
+    items = items or {"drafts": [], "suspected_issues": []}
     r = meta["readiness"]
     title = "draft tests" if data["pr"] else "no tests proposed"
     out = [f"### Test engineer, {esc(data['agent'])} (stage 1): {title}", "",
@@ -87,8 +90,11 @@ def render_main(data, meta, applied, sandbox, args):
     if data["suspected_issues"]:
         out += ["#### Suspected issues (S-QA-009)", "",
                 "Each is a test whose cited expectation the code doesn't meet. You decide whether it's a bug.", ""]
-        out += [f"- **{esc(s['id'])}** `{esc(s['test_id'])}` (cites {ids(s['cites'])}): {esc(s['text'])}"
-                for s in data["suspected_issues"]] + [""]
+        sis = items["suspected_issues"] or [None] * len(data["suspected_issues"])
+        out += [f"- **{si or esc(s['id'])}**" + (f" ({esc(s['id'])})" if si else "")
+                + f" `{esc(s['test_id'])}` (cites {ids(s['cites'])}): {esc(s['text'])}"
+                for si, s in zip(sis, data["suspected_issues"])]
+        out += ["", VERDICT_HINT.format(id=sis[0]), ""] if sis[0] else [""]
     pr = data["pr"]
     if pr:
         out += ["#### Draft tests", "", f"- **Kind:** {esc(pr['kind'])} · **Base:** {esc(pr['base'])}",
@@ -115,24 +121,38 @@ def render_main(data, meta, applied, sandbox, args):
                 + ", ".join(f"{esc(w['id'])} ({esc(w['kind'])})" for w in withheld) + ".", ""]
     if pr:
         out += [STAGE_NOTE, ""]
-    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "",
-            items_block(data["agent"], meta["area"], question_entries(data["questions"]), args)]
+    if items["drafts"]:
+        out += [f"Draft item: **{items['drafts'][0]}** (the draft tests). " + VERDICT_HINT.format(id=items["drafts"][0]), ""]
+    block = items_block(data["agent"], meta["area"], question_entries(data["questions"]), args,
+                        drafts=[{"id": pid, "ref": "tests"} for pid in items["drafts"]],
+                        suspected_issues=[{"id": si, "ref": s["id"], "test_id": s["test_id"], "cites": s["cites"]}
+                                          for si, s in zip(items["suspected_issues"], data["suspected_issues"])])
+    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", block]
     return "\n".join(out) + "\n"
 
 
-def render_defect(d, args):
-    out = [f"### Requirement-defect item: {esc(d['target'])} ({esc(d['kind'])})", "",
+def render_defect(d, args, did, agent, area=None):
+    out = [f"### Requirement-defect item {did}: {esc(d['target'])} ({esc(d['kind'])})", "",
            "From a test engineer run (S-QA-011).", "", quote(d["text"]), "", f"Evidence: {ids(d['evidence_refs'])}", "",
-           "The test engineer never edits requirements. Fix it through the Analyst or your own commit.", "", footer(args)]
+           "The test engineer never edits requirements. Fix it through the Analyst or your own commit. "
+           + VERDICT_HINT.format(id=did), "", footer(args), "", defect_block(agent, area, did, d, args)]
     return "\n".join(out) + "\n"
 
 
-def render(data, meta, applied, sandbox, args, req_tickets):
-    files, routing = [("00-main.md", render_main(data, meta, applied, sandbox, args))], {"00-main.md": None}
+def render(data, meta, applied, sandbox, args, req_tickets, numbering=None):
+    """Files and their routing. Item IDs (S-QA-055): the draft tests (`P-n`) and suspected issues
+    (`SI-n`, the model's own ID kept as `ref`) on the run's ticket, each defect item (`D-n`) on the
+    ticket it is posted to, from `numbering` (item_ids.Numbering)."""
+    numbering = numbering or Numbering()
+    issue = getattr(args, "issue", None)
+    items = {"drafts": [numbering.next(issue, "P")] if data["pr"] else [],
+             "suspected_issues": [numbering.next(issue, "SI") for _ in data["suspected_issues"]]}
+    files, routing = [("00-main.md", render_main(data, meta, applied, sandbox, args, items))], {"00-main.md": None}
     for n, d in enumerate(data["defect_items"], start=1):
         name = f"{n:02d}-defect-{d['target'].replace('/', '-')}.md"
-        files.append((name, render_defect(d, args)))
         routing[name] = req_tickets.get(d["target"].split("/")[0])
+        did = numbering.next(routing[name] if routing[name] is not None else issue, "D")
+        files.append((name, render_defect(d, args, did, data["agent"], meta["area"])))
     return files, routing
 
 
@@ -162,6 +182,8 @@ def main():
     ap.add_argument("--stage", type=int, default=1)
     ap.add_argument("--model", required=True)
     ap.add_argument("--staff-sha", required=True)
+    ap.add_argument("--issue", type=int, help="the qa:tests ticket's number, for item IDs")
+    ap.add_argument("--item-ids", help="item_ids.py scan output: the highest item IDs on each ticket")
     args = ap.parse_args()
     for name, rx in FOOTER_FORMATS.items():
         if getattr(args, name) and not rx.fullmatch(getattr(args, name)):
@@ -174,7 +196,8 @@ def main():
         tickets = load_json(args.req_tickets, "render_failed") if args.req_tickets else {}
         if not all(isinstance(v, int) for v in tickets.values()):
             raise HarnessError("render_failed", "--req-tickets values must be issue numbers")
-        files, routing = render(data, meta, load_optional(args.applied), load_optional(args.sandbox), args, tickets)
+        files, routing = render(data, meta, load_optional(args.applied), load_optional(args.sandbox), args, tickets,
+                                Numbering.load(args.item_ids))
     else:
         files, routing = render_failure(args.reason or "", args), {"00-failure.md": None}
     for name, text in files:

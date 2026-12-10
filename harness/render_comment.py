@@ -16,7 +16,9 @@ Each writes NN-*.md files to D, in posting order.
 
 The main comment ends with a `staff-items:v1` block, an HTML comment GitHub doesn't
 display, for the experience harvest (S-GEN-074): the write stage's `agent` and
-`area`, the run, and each question in S-BA-014's common form.
+`area`, the run, and each question in S-BA-014's common form. It also lists each draft as an item
+`P-n` (S-BA-042), numbered by the write stage after the highest `P-n` on the intake ticket
+(item_ids.py; --issue and --item-ids), so a verdict line can judge one draft (S-GEN-071).
 """
 import argparse
 import json
@@ -24,6 +26,7 @@ import os
 import re
 
 from common import REASONS, HarnessError, load_json, run_main
+from item_ids import Numbering
 
 MAX_COMMENT_CHARS = 60_000  # GitHub's limit is 65,536
 WJ = "\u2060"  # word joiner: breaks @mentions and #refs without visible change
@@ -158,13 +161,30 @@ def question_entries(questions, kind=None, code=None):
     return out
 
 
-def items_block(agent, area, questions, args):
-    """The working agent's `staff-items:v1` block: attribution, run and questions."""
+ITEM_LISTS = ("drafts", "defect_items", "design_requests", "suspected_issues")
+VERDICT_HINT = ("To judge one item, comment a line `verdict {id}: confirmed` (or `rejected`, `duplicate`, "
+                "`unclear`) (S-GEN-071).")
+
+
+def items_block(agent, area, questions, args, **lists):
+    """The working agent's `staff-items:v1` block: attribution, run, questions, and the items the write
+    stage numbered (S-GEN-071 Item IDs): `drafts` (P-n), `defect_items` (D-n), `design_requests` (DR-n),
+    `suspected_issues` (SI-n), each entry with its `id`. Empty lists are left out."""
+    unknown = set(lists) - set(ITEM_LISTS)
+    if unknown:
+        raise HarnessError("render_failed", f"unknown item list {sorted(unknown)}")
     return hidden_block(ITEMS_TAG, {"schema": ITEMS_TAG, **attribution(agent, area), "questions": questions,
-                                    "run_id": args.run_id, "staff_sha": args.staff_sha})
+                                    "run_id": args.run_id, "staff_sha": args.staff_sha,
+                                    **{k: v for k, v in lists.items() if v}})
 
 
-def render_main(data, args):
+def defect_block(agent, area, item_id, d, args):
+    """The block of a requirement-defect comment, posted on the requirement's ticket: one `D-n` item
+    {id, target, kind} (S-BA-048), so a label or verdict line there finds the posting run."""
+    return items_block(agent, area, [], args, defect_items=[{"id": item_id, "target": d["target"], "kind": d["kind"]}])
+
+
+def render_main(data, args, drafts=()):
     intake = data["intake"]
     out = [
         f"### Analyst: {OUTCOME_TITLES[data['outcome']]}",
@@ -191,10 +211,10 @@ def render_main(data, args):
         out += render_questions(data["questions"]) + [""]
     if data["requirements"]:
         out += ["#### Drafts", ""]
-        for r in data["requirements"]:
+        for pid, r in drafts:
             parent = f", parent {esc(r['parent'])}" if r.get("parent") else ""
-            out.append(f"- **{esc(r['id'])}** ({esc(r['type'])}{parent}): {esc(r['title'])}")
-        out += ["", "Each draft follows in its own comment.", ""]
+            out.append(f"- **{pid}** · **{esc(r['id'])}** ({esc(r['type'])}{parent}): {esc(r['title'])}")
+        out += ["", "Each draft follows in its own comment. " + VERDICT_HINT.format(id=drafts[0][0]), ""]
     if data["assumptions"]:
         out += ["#### Open assumptions", ""]
         for a in data["assumptions"]:
@@ -207,7 +227,8 @@ def render_main(data, args):
             out.append(f"- {esc(a['target'])} `{esc(a['field'])}` from {esc(a['comment_ref'])}")
         out.append("")
     # A BA kind is the S-BA-006 field the answer settles; the Analyst's output doesn't name it yet.
-    out += [footer(args), "", items_block(AGENT, intake["area"], question_entries(data["questions"]), args)]
+    out += [footer(args), "", items_block(AGENT, intake["area"], question_entries(data["questions"]), args,
+                                          drafts=[{"id": pid, "ref": r["id"]} for pid, r in drafts])]
     return "\n".join(out) + "\n"
 
 
@@ -219,10 +240,10 @@ def none_or(value, render):
     return [f"none: {esc(value['none'])}"] if isinstance(value, dict) else render(value)
 
 
-def render_requirement(r, args):
+def render_requirement(r, args, pid=None):
     i = r["intent"]
     out = [
-        f"### Draft {esc(r['id'])} ({esc(r['type'])}): {esc(r['title'])}",
+        f"### Draft {pid + ', ' if pid else ''}{esc(r['id'])} ({esc(r['type'])}): {esc(r['title'])}",
         "",
         f"Status: {esc(r['status'])} · area {esc(r['area'])} · parent {esc(r.get('parent') or 'none')}"
         f" · priority {esc(r['priority'] or 'not set')}",
@@ -279,11 +300,14 @@ def render_requirement(r, args):
     return "\n".join(out) + "\n"
 
 
-def render(data, args):
-    """[(filename, markdown)] in posting order."""
-    files = [("00-main.md", render_main(data, args))]
-    for n, r in enumerate(data["requirements"], start=1):
-        files.append((f"{n:02d}-{r['id']}.md", render_requirement(r, args)))
+def render(data, args, numbering=None):
+    """[(filename, markdown)] in posting order. Each draft is one item `P-n` on the intake ticket
+    (S-BA-042), numbered from `numbering` (item_ids.Numbering; none: no earlier items there)."""
+    numbering = numbering or Numbering()
+    drafts = [(numbering.next(getattr(args, "issue", None), "P"), r) for r in data["requirements"]]
+    files = [("00-main.md", render_main(data, args, drafts))]
+    for n, (pid, r) in enumerate(drafts, start=1):
+        files.append((f"{n:02d}-{r['id']}.md", render_requirement(r, args, pid)))
     return files
 
 
@@ -305,13 +329,15 @@ def main():
     ap.add_argument("--stage", type=int, default=1)
     ap.add_argument("--model", required=True)
     ap.add_argument("--staff-sha", required=True)
+    ap.add_argument("--issue", type=int, help="the intake ticket's number, for item IDs")
+    ap.add_argument("--item-ids", help="item_ids.py scan output: the highest item IDs on each ticket")
     args = ap.parse_args()
     # Footer values come from the harness, not the model; they must match these shapes.
     for name, rx in FOOTER_FORMATS.items():
         if getattr(args, name) and not rx.fullmatch(getattr(args, name)):
             raise HarnessError("render_failed", f"--{name.replace('_', '-')} has an unexpected format")
     if args.mode == "render":
-        files = render(load_json(args.path, "artifact_missing"), args)
+        files = render(load_json(args.path, "artifact_missing"), args, Numbering.load(args.item_ids))
     else:
         files = render_failure(args.reason or "", args)
     os.makedirs(args.out_dir, exist_ok=True)

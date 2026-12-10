@@ -224,8 +224,22 @@
       "then": { "not": { "required": ["reason_list_version"] } }
     },
     "ops_event": {
-      "description": "The ops_event kinds defined so far: the experience harvest's counts and the verdict recorder's counts.",
-      "oneOf": [{ "$ref": "#/$defs/harvest_counts" }, { "$ref": "#/$defs/verdict_counts" }]
+      "description": "The ops_event kinds defined so far: the experience harvest's counts, the verdict recorder's counts and the copied-helpers parity test's count.",
+      "oneOf": [{ "$ref": "#/$defs/harvest_counts" }, { "$ref": "#/$defs/verdict_counts" }, { "$ref": "#/$defs/parity_counts" }]
+    },
+    "parity_counts": {
+      "description": "The copied-helpers parity test's result for one run on a push to staff main (S-GEN-022 Copied helpers, S-DEVOPS-060 Producers): its run's run_id and one count, the number of copied helpers whose results differ from their originals in the harvest's files, zero included, so the digest shows the latest result. No names, no fixture content.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["log_version", "logged_at", "record_kind", "event", "run_id", "differing"],
+      "properties": {
+        "log_version": { "const": 1 },
+        "logged_at": { "$ref": "#/$defs/timestamp" },
+        "record_kind": { "const": "ops_event" },
+        "event": { "const": "parity_counts" },
+        "run_id": { "description": "The parity-test job's own run.", "$ref": "#/$defs/run_id" },
+        "differing": { "description": "Copies whose results differ from their originals'.", "type": "integer", "minimum": 0, "maximum": 1000 }
+      }
     },
     "verdict_counts": {
       "description": "The verdict recorder's counts for one run (S-GEN-071, S-GEN-063): per source, the dropped events (actor not an operator, unknown label, spoofed agent PR) and skipped events (no subject run, a removal that withdraws nothing recorded) by reason code, plus the record step's duplicate-key skips. Counts and fixed codes only, no item reference. Alerts for the digest; a window covered twice counts again.",

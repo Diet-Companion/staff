@@ -155,6 +155,17 @@ class JudgedPrecisionTest(unittest.TestCase):
         stage, _ = self.condition(extra)
         self.assertIn("| analyst | 2/20 (short) | 100% | 0% | 0% | short |", stage)
 
+    def test_defect_and_design_request_lines_are_no_outputs(self):
+        # D-n and DR-n are judged by their own line, else the label on the posting run (docs/decisions.md,
+        # 2026-12-10), in the experience report. Here they are no stage-1 output and leave the run's label alone.
+        extra = [verdict("label", "accepted", "203-1", 9, "2026-11-20T09:00:00Z", 1),
+                 verdict("verdict_line", "rejected", "203-1", 9, "2026-11-20T09:30:00Z", 50, item="D-1",
+                         item_ref=["example/shop#9", "D-1"]),
+                 verdict("verdict_line", "rejected", "203-1", 9, "2026-11-20T09:31:00Z", 51, item="DR-2",
+                         item_ref=["example/shop#9", "DR-2"])]
+        stage, _ = self.condition(extra)
+        self.assertIn("| analyst | 1/20 (short) | 100% | 0% | 0% | short |", stage)
+
     def test_merges_and_closes_are_pr_verdicts_only(self):
         extra = [verdict("merge", "edited", "203-1", 30, "2026-11-20T09:00:00Z", 1),
                  verdict("merge", "accepted", "206-1", 31, "2026-11-20T09:00:00Z", 2),

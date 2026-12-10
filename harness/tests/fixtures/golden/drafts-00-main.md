@@ -23,11 +23,11 @@ Answer in a comment as `Q-001: b` (or free text); then comment `/analyst` to con
 
 #### Drafts
 
-- **REQ-001** (epic): Order cancellation
-- **REQ-002** (story, parent REQ-001): Cancel an unshipped order
-- **REQ-003** (story, parent REQ-001): Refund a cancelled order
+- **P-1** · **REQ-001** (epic): Order cancellation
+- **P-2** · **REQ-002** (story, parent REQ-001): Cancel an unshipped order
+- **P-3** · **REQ-003** (story, parent REQ-001): Refund a cancelled order
 
-Each draft follows in its own comment.
+Each draft follows in its own comment. To judge one item, comment a line `verdict P-1: confirmed` (or `rejected`, `duplicate`, `unclear`) (S-GEN-071).
 
 #### Open assumptions
 
@@ -43,5 +43,5 @@ Stage: 1 (advisory: comments only) · Model: claude-sonnet-5-5 · Staff commit: 
 Run: https://github.com/example/shop/actions/runs/100/attempts/1
 
 <!-- staff-items:v1
-{"agent":"analyst","area":"orders","questions":[{"id":"Q-001","kind":"rules","options":[{"label":"a","text":"Original payment method."},{"label":"b","text":"Store credit."}],"recommended":"a"}],"run_id":"100-1","schema":"staff-items:v1","staff_sha":"0123456789abcdef0123456789abcdef01234567"}
+{"agent":"analyst","area":"orders","drafts":[{"id":"P-1","ref":"REQ-001"},{"id":"P-2","ref":"REQ-002"},{"id":"P-3","ref":"REQ-003"}],"questions":[{"id":"Q-001","kind":"rules","options":[{"label":"a","text":"Original payment method."},{"label":"b","text":"Store credit."}],"recommended":"a"}],"run_id":"100-1","schema":"staff-items:v1","staff_sha":"0123456789abcdef0123456789abcdef01234567"}
 -->
