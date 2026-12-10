@@ -17,13 +17,19 @@ covered day only moves forward.
 
 Sources (S-GEN-074). Each is harvested only when SOURCE_STATUS marks it ready; otherwise it is
 skipped and counted as `source_not_ready` with a fixed reason, so the digest can say why:
-  reviewer_finding   staff-review:v1 block; kept only from the staff-review account, `agent`
-                     must be a reviewer/<type>; subject run = Staff-Run-Id trailer of the commit
-                     at `reviewed_sha`; source run = the block's run_id
+  reviewer_finding   staff-review:v1 block; kept only from the staff-review account and only on
+                     an agent PR (a block on a ticket or any other PR is dropped, `not_agent_pr`,
+                     or `pr_author_unexpected` under a spoofed agent/* branch); `agent` must be a
+                     reviewer/<type>; subject run = Staff-Run-Id trailer of the commit at
+                     `reviewed_sha`; source run = the block's run_id
   defect_item,       staff-items:v1 block of a working-agent write stage; kept only from the
   design_request     posting plugin's account; agent cross-checks; subject run = block run_id
-  question           the common question block (S-BA-014) in either block; answer lines per
-                     S-BA-014 from operator accounts; first in-window line final, 7-day window
+  question           the common question block (S-BA-014) in either block: `questions[]` of
+                     {id, kind, options[] {label, code?}, recommended}; the block's attribution
+                     rules apply (so a staff-review block's questions also need an agent PR);
+                     answer lines per S-BA-014 from operator accounts; first in-window line final,
+                     7-day window. Outcome `recommended` when the chosen label is the block's
+                     `recommended` (S-BA-014 makes that `a`), else `alternative`
   changes_requested  an operator's "changes requested" review on an agent PR; subject run =
                      the reviewed commit's trailer. Class `review_round.<code>`, one item per
                      distinct code on the review body's `reason <code>` / `reason: <code>` lines
@@ -70,7 +76,8 @@ OPERATORS_PATH = os.path.join(STAFF_ROOT, "governance", "operators.yml")
 IDENTITIES_PATH = os.path.join(STAFF_ROOT, "governance", "identities.yml")
 
 CHECK_NAME = "experience-harvest"
-CHECK_VERSION = "2"     # 2: review_round.<code> classes, event_at, harvest_counts (was round_N)
+CHECK_VERSION = "3"     # 3: reviewer_finding and question harvested; staff-review blocks only on agent PRs
+                        # 2: review_round.<code> classes, event_at, harvest_counts (was round_N)
 REASONS_PATH = os.path.join(HERE, "review-reasons.json")
 WORKFLOW_FILE = "staff-experience-harvest.yml"
 WORKFLOW_PATH = f".github/workflows/{WORKFLOW_FILE}"
@@ -86,12 +93,12 @@ SOURCES = ("reviewer_finding", "failed_check", "changes_requested", "defect_item
 # Diet-Companion product repo). The human flips an entry when the write stage or report job emits
 # the fields the source needs.
 SOURCE_STATUS = {
-    "reviewer_finding": "block_lacks_agent_area",   # staff-review:v1 has no `agent`/`area` yet
+    "reviewer_finding": None,
     "failed_check": "no_check_registry",            # no S-DEVOPS-020 registry, no stamped report check runs
     "changes_requested": None,
     "defect_item": "no_items_block",                # posted as Markdown only, no staff-items block
     "design_request": "no_items_block",
-    "question": "no_question_block",                # no S-BA-014 common block {id, kind, options, recommended}
+    "question": None,
 }
 
 # Branch prefixes (S-DEVOPS-019): (pattern, identity, agent or None for the captured group).
@@ -629,6 +636,12 @@ class Harvest:
         if reviewer:
             if not agent.startswith("reviewer/") or agent not in self.code_lists.agents(REVIEW_IDENTITY):
                 return "agent_not_reviewer"
+            # Staff-review blocks count only on an agent PR (S-DEVOPS-061), never on a ticket.
+            owner = self.prefix_owner(self.reader.pull(c["issue"])) if self.reader.is_pr(c["issue"]) else None
+            if owner == "spoofed":
+                return "pr_author_unexpected"
+            if owner is None:
+                return "not_agent_pr"
             return REVIEW_IDENTITY, agent, area
         if agent not in self.code_lists.agents(identity):
             return "agent_not_in_plugin"
@@ -682,8 +695,7 @@ class Harvest:
             if not isinstance(source_run, str) or not RUN_ID.match(source_run):
                 self.counts.drop(src, "block_invalid", len(findings))
                 continue
-            drafting = self.reader.subject_run(block.get("reviewed_sha"),
-                                               c["issue"] if self.reader.is_pr(c["issue"]) else None)
+            drafting = self.reader.subject_run(block.get("reviewed_sha"), c["issue"])   # an agent PR
             if drafting is None:
                 self.counts.skip(src, "no_subject_run", len(findings))
                 continue
@@ -791,7 +803,7 @@ class Harvest:
             plugin, agent, area = q["who"]
             if final:
                 label = final[1]
-                outcome = "recommended" if label == "a" else "alternative"
+                outcome = "recommended" if label == q["recommended"] else "alternative"
                 ref = self.comment_ref(final[0])
                 option_code = q["codes"].get(label)
             else:
@@ -802,6 +814,7 @@ class Harvest:
     def _question(self, c, block, q, who):
         """A question as the resolver needs it; `error` holds why it can't be emitted."""
         out = {"comment": c, "at": c["created_at"], "id": None, "labels": set(), "codes": {}, "kind": None,
+               "recommended": None,
                "run_id": block.get("run_id") if isinstance(block, dict) else None, "who": who,
                "error": who if isinstance(who, str) else None, "lines": []}
         if not isinstance(q, dict) or not isinstance(q.get("id"), str) or not QUESTION_ID.match(q["id"]) \
@@ -815,7 +828,9 @@ class Harvest:
                 out["labels"].add(label)
                 if o.get("code") is not None:
                     out["codes"][label] = o.get("code")
-        if not out["labels"]:
+        rec = q.get("recommended")
+        out["recommended"] = rec if isinstance(rec, str) else None
+        if not out["labels"] or out["recommended"] not in out["labels"]:
             out["error"] = out["error"] or "block_invalid"
         elif out["error"] is None and (not isinstance(out["run_id"], str) or not RUN_ID.match(out["run_id"])):
             out["error"] = "no_subject_run"

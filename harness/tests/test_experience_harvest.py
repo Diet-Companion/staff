@@ -137,8 +137,11 @@ class SourcesTest(unittest.TestCase):
             (("acme/shop#20 comment 101", "CC-2|y"), ("other", "other", "major"), "400-1", "500-1", "reviewer/code", "catalog"),
         })
         c = self.counts["reviewer_finding"]
-        self.assertEqual(c["dropped"], {"agent_not_reviewer": 1, "author_unexpected": 1})
-        self.assertEqual(c["skipped"], {"no_subject_run": 1})   # human PR commit without a trailer
+        # Staff-review blocks count only on an agent PR (S-DEVOPS-061): the human PR #22 and the ticket
+        # #10 are dropped, and so is #23, whose agent/* branch isn't the prefix owner's.
+        self.assertEqual(c["dropped"], {"agent_not_reviewer": 1, "author_unexpected": 1, "not_agent_pr": 2,
+                                        "pr_author_unexpected": 1})
+        self.assertEqual(c["skipped"], {})
 
     def test_defect_items_and_attribution(self):
         got = {(tuple(r["item_ref"]), tuple(r["class_code"]), r["agent"]) for r in by_source(self.records, "defect_item")}
@@ -169,10 +172,20 @@ class SourcesTest(unittest.TestCase):
             # Option codes; an unlisted one becomes `other`.
             (("acme/shop#12 comment 402", "Q-30"), ("drift", "alternative", "other"), "800-1"),
             (("acme/shop#12 comment 402", "Q-31"), ("adr", "recommended", "recommended"), "800-1"),
+            # The outcome follows the block's `recommended`, here b.
+            (("acme/shop#12 comment 404", "Q-32"), ("clarification", "recommended", "recommended"), "801-1"),
+            # A staff-review block's question on an agent PR; the reviewer's run asked it.
+            (("acme/shop#20 comment 107", "Q-5"), ("clarification", "alternative"), "505-1"),
         })
         c = self.counts["question"]
         self.assertEqual(c["skipped"], {"ignored_answer": 3})   # repeat in the same comment, later repeat, late line
-        self.assertEqual(c["dropped"], {"answer_author_unexpected": 1})
+        # Q-6 sits in a staff-review block on a ticket; Q-33's `recommended` is no option label.
+        self.assertEqual(c["dropped"], {"answer_author_unexpected": 1, "block_invalid": 1, "not_agent_pr": 1})
+
+    def test_question_attribution(self):
+        got = {r["item_ref"][1]: (r["agent"], r["area"]) for r in by_source(self.records, "question")}
+        self.assertEqual(got["Q-5"], ("reviewer/code", "catalog"))
+        self.assertEqual(got["Q-32"], ("architect", "catalog"))
 
     def test_free_outcome_belongs_to_question_day_plus_seven(self):
         h = harvest(ready={"question"})
@@ -238,8 +251,33 @@ class SourcesTest(unittest.TestCase):
         self.assertFalse(any("comments" in p for p in h.reader.api.run.paths))   # no comment reads at all
 
     def test_default_readiness(self):
-        self.assertEqual({s for s, r in eh.SOURCE_STATUS.items() if r is None}, {"changes_requested"})
+        self.assertEqual({s for s, r in eh.SOURCE_STATUS.items() if r is None},
+                         {"changes_requested", "reviewer_finding", "question"})
         self.assertEqual(set(eh.SOURCE_STATUS), set(eh.SOURCES))
+
+    def test_default_run_harvests_the_ready_sources(self):
+        fx = load("harvest/github.json")
+        h = eh.Harvest(eh.Reader(eh.GhApi(run=FakeGh(fx["responses"]), sleep=lambda s: None), fx["repo"]),
+                       load_operator_ids(os.path.join(HARVEST, "operators.yml")),
+                       load_identities(os.path.join(HARVEST, "identities.yml")), eh.CodeLists(), "900-1")
+        recs = h.run(self.DAY, self.DAY)
+        self.assertEqual({r["source"] for r in recs}, {"changes_requested", "reviewer_finding", "question"})
+        key = lambda r: json.dumps([r["source"], r["item_ref"], r["class_code"]])
+        self.assertEqual({key(r) for r in recs},
+                         {key(r) for r in self.records if r["source"] in ("changes_requested", "reviewer_finding", "question")})
+        counts = h.counts.as_dict()
+        for source in ("failed_check", "defect_item", "design_request"):
+            self.assertEqual(counts[source]["status"], "source_not_ready")
+        self.assertEqual(h.counts_record()["check"], {"name": "experience-harvest", "version": "3"})
+
+    def test_overlapping_windows_give_the_same_keys(self):
+        key = lambda r: json.dumps([r["source"], r["item_ref"], r["class_code"]])
+        one = {key(r) for r in self.records if r["source"] in ("reviewer_finding", "question")}
+        wide = {key(r) for r in harvest(run_id="902-1").run(D(2026, 11, 30), D(2026, 12, 2))
+                if r["source"] in ("reviewer_finding", "question")}
+        self.assertTrue(one < wide)   # the wider window adds other days' items, never a second key for day 1's
+        self.assertIn(key({"source": "reviewer_finding", "item_ref": ["acme/shop#20 comment 105", "CC-1|late"],
+                           "class_code": ["CC-1", "unrequested", "minor"]}), wide)
 
 
 class ReviewReasonTest(unittest.TestCase):
@@ -343,6 +381,29 @@ class ParsingTest(unittest.TestCase):
         self.assertEqual(cl.defect_kind("staff-product", "analyst", "untestable"), ["untestable"])   # the "*" group
         self.assertEqual(cl.design_need("staff-engineering", "devops", "interface"), ["other"])     # not a devops need
 
+    def test_escaped_block_parses(self):
+        # The write stages escape <, > and -- inside the JSON (render_review.py), so a block can't close early.
+        body = 'Text\n<!-- staff-items:v1\n{"agent":"analyst","x":"\\u003c!-\\u002d \\u003e"}\n-->\nmore'
+        self.assertEqual(eh._json_block(eh.ITEMS_BLOCK, body), {"agent": "analyst", "x": "<!-- >"})
+        self.assertIsNone(eh._json_block(eh.REVIEW_BLOCK, body))
+
+    def test_question_entries(self):
+        h = harvest(ready={"question"})
+        c = {"created_at": dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)}
+        who = ("staff-engineering", "architect", "catalog")
+        q = {"id": "Q-7", "kind": "adr", "recommended": "a", "blocking": True,
+             "options": [{"label": "a", "code": "recommended"}, {"label": "b"}, {"label": "z"}, "x"]}
+        got = h._question(c, {"run_id": "1-1"}, q, who)
+        self.assertEqual((got["id"], got["kind"], got["labels"], got["codes"], got["recommended"], got["error"]),
+                         ("Q-7", "adr", {"a", "b"}, {"a": "recommended"}, "a", None))
+        for name, change in (("no recommended", {"recommended": None}), ("list", {"recommended": ["a"]}),
+                             ("not a label", {"recommended": "c"}), ("options", {"options": {"a": 1}}),
+                             ("id", {"id": "Q-x"}), ("no labels", {"options": [{"label": "A"}]})):
+            with self.subTest(name):
+                self.assertEqual(h._question(c, {"run_id": "1-1"}, {**q, **change}, who)["error"], "block_invalid")
+        self.assertEqual(h._question(c, {}, q, who)["error"], "no_subject_run")
+        self.assertEqual(h._question(c, {"run_id": "1-1"}, q, "not_agent_pr")["error"], "not_agent_pr")
+
     def test_invalid_blocks_are_dropped(self):
         fx = load("harvest/github.json")
         comments = fx["responses"]["repos/acme/shop/issues/comments"]
@@ -354,7 +415,7 @@ class ParsingTest(unittest.TestCase):
         counts = h.counts.as_dict()
         self.assertEqual(counts["defect_item"]["dropped"].get("block_invalid"), 1)
         self.assertEqual(counts["reviewer_finding"]["dropped"].get("block_invalid"), 1)
-        self.assertEqual(counts["question"]["dropped"].get("block_invalid"), 1)
+        self.assertEqual(counts["question"]["dropped"].get("block_invalid"), 2)   # and the fixture's Q-33
 
 
 def artifact_zip(text, name=eh.ARTIFACT_FILE):
@@ -447,10 +508,12 @@ class CliTest(unittest.TestCase):
                 summary = fh.read()
         self.assertEqual(counts["window"], {"first_day": "2026-12-01", "last_day": "2026-12-01"})
         self.assertEqual([r.get("source", r["record_kind"]) for r in records],
-                         ["changes_requested"] * 5 + ["ops_event"])   # the counts record goes last
-        self.assertEqual((counts["records"], counts["handoff"]), (5, 6))
+                         ["changes_requested"] * 5 + ["question"] * 8 + ["reviewer_finding"] * 2
+                         + ["ops_event"])   # sorted by key; the counts record goes last
+        self.assertEqual((counts["records"], counts["handoff"]), (15, 16))
         self.assertNotIn("acme/shop", summary)   # no refs, no content: counts only
-        self.assertIn("source_not_ready (no_question_block)", summary)
+        self.assertIn("source_not_ready (no_check_registry)", summary)
+        self.assertIn("| question | harvested | 8 |", summary)
 
 
 class EmptyWindowTest(unittest.TestCase):
