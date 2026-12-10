@@ -26,6 +26,21 @@ the account ID and the time are the event's own:
          bot, are neither (S-GEN-071).
   close  a `closed` event of an agent PR that the close didn't merge: `rejected`.
   reopen a `reopened` event of an agent PR: `reopened`, which withdraws the close (S-GEN-071).
+  verdict_line  a line holding only `verdict <item_id>: <value>` or `verdict review: <value>` in an
+         operator comment created in the window (S-GEN-071 Verdict lines); value confirmed (stored
+         as `accepted`), rejected, duplicate or unclear; a line with another value is dropped and
+         counted (`value_unknown`). One record per (comment, item) key, or (comment, `review`),
+         with the comment's last line for it. It resolves to the latest staff post on the same
+         issue or PR, created before the comment, whose block lists the ID: a staff-review:v1
+         block's `findings[].id` (staff-review account), or a staff-items:v1 block's
+         `defect_items`, `design_requests`, `drafts` or `suspected_issues` `[].id` (working-agent
+         accounts; the item's own body counts as a post). `review` resolves to the latest
+         staff-review block. The judged run is that block's `run_id`; the record carries
+         `item_ref` [issue ref, item ID] and `resolved_ref`, the resolved post's URL. Lines in a
+         comment edited by the time they are read (GraphQL `lastEditedAt`) are dropped and counted
+         (`comment_edited`); the operator posts a new line instead. An `M-n` line names a mutant in
+         a CI-app gate comment, which resolves to no staff comment (S-QA-053): skipped and counted
+         under its own source, `qa_gate_sample`.
 
 Subject run (`run_id`, the run the verdict is on, S-GEN-029, S-GEN-071 Run judged):
   - agent PR: the Staff-Run-Id trailer of its last commit that carries one and is the owning
@@ -89,20 +104,30 @@ STAFF_ROOT = os.path.dirname(HERE)
 OPERATORS_PATH = os.path.join(STAFF_ROOT, "governance", "operators.yml")
 IDENTITIES_PATH = os.path.join(STAFF_ROOT, "governance", "identities.yml")
 CHECK_NAME = "verdict-record"
-CHECK_VERSION = "3"     # 3: arrival order, ticket bodies, block run_id
+CHECK_VERSION = "4"     # 4: verdict lines
+                        # 3: arrival order, ticket bodies, block run_id
                         # 2: label removals and reopens recorded; edited = an operator commit (S-GEN-071)
 WORKFLOW_FILE = "staff-verdict-record.yml"
 ARTIFACT_NAME = "verdict-last-covered-day"
 JOB_NAMES = ("verdicts", "record")      # a run is fully successful only when both succeeded
 EVAL_REPO = "staff-evals-private"
 
-SOURCES = ("label", "merge", "close", "reopen")
+SOURCES = ("label", "merge", "close", "reopen", "verdict_line", "qa_gate_sample")
 LABEL_PREFIX = "verdict:"
 # S-GEN-071 label values as the ledger stores them. confirmed = accepted (docs/measurement.md, S-BA-042).
 LABEL_VERDICTS = {"confirmed": "accepted", "rejected": "rejected", "duplicate": "duplicate",
                   "unclear": "unclear"}
 FOOTER = re.compile(r"^Staff-Run-Id:[ \t]*([A-Za-z0-9][A-Za-z0-9._-]{0,63})[ \t]*$", re.M)
 ITEMS_BLOCK = re.compile(r"<!-- staff-items:v1\n(\{.*?\})\n-->", re.S)       # render_comment.items_block
+REVIEW_BLOCK = re.compile(r"<!-- staff-review:v1\n(\{.*?\})\n-->", re.S)     # render_review.machine_block
+# Verdict lines (S-GEN-071): `verdict <item_id>: <value>`; the value is the last `: ` token.
+VERDICT_LINE = re.compile(r"^verdict (\S.*): (\S+)$")
+ITEM_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.:/#?=&%+@()~,|-]{0,199}$")    # the ledger's key_part
+MUTANT_ID = re.compile(r"^M-[0-9]{1,6}$")
+REVIEW_ITEM = "review"
+ITEM_LISTS = ("defect_items", "design_requests", "drafts", "suspected_issues")   # staff-items:v1 lists by `id`
+NODE_ID = re.compile(r"^[A-Za-z0-9_=-]{1,100}$")
+IDENTITY_REVIEW = "staff-review"
 ARRIVAL_UNKNOWN = "arrival_unknown"     # candidates name different runs and a commit's arrival can't be read
 NO_RUN_IN_POST = "latest_post_without_run"
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
@@ -239,6 +264,22 @@ class GhApi:
             args += ["-f", f"{key}={value}"]
         return self._call(args, f"GET {path.split('?')[0]}")
 
+    def graphql(self, query, strings=None, ints=None):
+        """A read-only GraphQL query (`gh api graphql`, a POST that changes nothing). Fails closed
+        on any error in the response."""
+        args = ["api", "graphql", "-f", f"query={query}"]
+        for key, value in (strings or {}).items():
+            args += ["-f", f"{key}={value}"]
+        for key, value in (ints or {}).items():
+            args += ["-F", f"{key}={int(value)}"]
+        try:
+            data = json.loads(self._call(args, "GraphQL query"))
+        except ValueError:
+            raise HarnessError("input_fetch_failed", "GraphQL query returned no JSON") from None
+        if not isinstance(data, dict) or data.get("errors") or not isinstance(data.get("data"), dict):
+            raise HarnessError("input_fetch_failed", "GraphQL query returned errors")
+        return data["data"]
+
     def get(self, path, params=None):
         try:
             return json.loads(self.raw(path, params))
@@ -357,6 +398,48 @@ def footer_run_id(body):
     return found.pop() if len(found) == 1 else None
 
 
+def _blocks(rx, body):
+    """Every block of a kind as a dict; a block that doesn't parse as an object is None."""
+    out = []
+    for m in rx.finditer(body or ""):
+        try:
+            data = json.loads(m.group(1))
+        except ValueError:
+            data = None
+        out.append(data if isinstance(data, dict) else None)
+    return out
+
+
+def block_items(body, rx, lists):
+    """(run_id, item IDs) of a post's blocks of one kind, or None when it has none, a block doesn't
+    parse, or its blocks name no run or different runs."""
+    blocks = _blocks(rx, body)
+    if not blocks or None in blocks:
+        return None
+    runs = {b.get("run_id") for b in blocks}
+    run_id = runs.pop() if len(runs) == 1 else None
+    if not isinstance(run_id, str) or not RUN_ID.match(run_id):
+        return None
+    ids = set()
+    for b in blocks:
+        for field in lists:
+            for entry in (b.get(field) if isinstance(b.get(field), list) else []):
+                if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                    ids.add(entry["id"])
+    return run_id, ids
+
+
+def verdict_lines(body):
+    """[(item ID, value)] for lines holding only `verdict <item_id>: <value>`, in line order. Nothing
+    else is kept."""
+    out = []
+    for line in (body or "").splitlines():
+        m = VERDICT_LINE.match(line.strip())
+        if m:
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
 def post_run_id(body):
     """The run the write stage names in a post (S-DEV-039): its staff-items:v1 block's `run_id`,
     else its footer. None when neither names one or the two disagree."""
@@ -387,7 +470,7 @@ class Reader:
             raise HarnessError("input_invalid", "labelled items are never recorded here (S-GEN-068, S-GEN-071)")
         self.api, self.repo = api, repo
         self._pulls, self._commits, self._comments, self._issue_events, self._on_base = {}, {}, {}, {}, {}
-        self._pushes = {}
+        self._pushes, self._urls = {}, {}
 
     def events_since(self, since):
         """Issue and PR events created at or after `since`, from the repo's event list (newest
@@ -463,13 +546,63 @@ class Reader:
         author, time and the run its write stage names (or None)."""
         if number not in self._comments:
             issue = self.api.get(f"repos/{self.repo}/issues/{number}")
-            out = [{"author": _account(issue.get("user")), "created_at": parse_ts(issue.get("created_at")),
-                    "run_id": post_run_id(issue.get("body"))}] if isinstance(issue, dict) else []
+            kind = "pull" if isinstance(issue, dict) and issue.get("pull_request") is not None else "issues"
+            self._urls[number] = url = f"https://github.com/{self.repo}/{kind}/{number}"
+            out = [self._post(issue, url)] if isinstance(issue, dict) else []
             for c in self.api.pages(f"repos/{self.repo}/issues/{number}/comments"):
-                out.append({"author": _account(c.get("user")), "created_at": parse_ts(c.get("created_at")),
-                            "run_id": post_run_id(c.get("body"))})
+                if isinstance(c.get("id"), int):
+                    out.append(self._post(c, f"{url}#issuecomment-{c['id']}"))
             self._comments[number] = out
         return self._comments[number]
+
+    def comment_url(self, number, comment_id):
+        self.posts(number)
+        return f"{self._urls[number]}#issuecomment-{comment_id}"
+
+    @staticmethod
+    def _post(c, url):
+        body = c.get("body")
+        return {"author": _account(c.get("user")), "created_at": parse_ts(c.get("created_at")), "url": url,
+                "run_id": post_run_id(body), "review": block_items(body, REVIEW_BLOCK, ("findings",)),
+                "items": block_items(body, ITEMS_BLOCK, ITEM_LISTS)}
+
+    def line_comments(self, first, last):
+        """Comments created in the window that hold verdict lines, oldest first: id, node ID, item
+        number, author, time and the parsed lines only."""
+        out = []
+        for c in self.api.pages(f"repos/{self.repo}/issues/comments",
+                                {"since": iso(day_start(first)), "sort": "created", "direction": "asc"}):
+            number = str(c.get("issue_url") or "").rsplit("/", 1)[-1]
+            created = parse_ts(c.get("created_at"))
+            if not isinstance(c.get("id"), int) or not number.isdigit() or not in_window(created, first, last):
+                continue
+            lines = verdict_lines(c.get("body"))
+            if lines:
+                out.append({"id": c["id"], "node_id": c.get("node_id"), "number": int(number),
+                            "author": _account(c.get("user")),
+                            "login": (c.get("user") or {}).get("login"), "created_at": created, "lines": lines})
+        return sorted(out, key=lambda c: (c["created_at"], c["id"]))
+
+    def edited(self, comments):
+        """{comment id: True when edited after creation}, from GraphQL `lastEditedAt` (null = never
+        edited). A failed or incomplete read fails the run closed."""
+        out = {}
+        for i in range(0, len(comments), 50):
+            batch = comments[i:i + 50]
+            if any(not isinstance(c["node_id"], str) or not NODE_ID.match(c["node_id"]) for c in batch):
+                raise HarnessError("input_fetch_failed", "a comment has no usable node ID")
+            ids = ",".join(json.dumps(c["node_id"]) for c in batch)
+            data = self.api.graphql(f"query{{nodes(ids:[{ids}]){{... on IssueComment{{databaseId lastEditedAt}}}}}}")
+            nodes = {n.get("databaseId"): n for n in data.get("nodes") or [] if isinstance(n, dict)}
+            for c in batch:
+                node = nodes.get(c["id"])
+                if node is None:
+                    raise HarnessError("input_fetch_failed", "GraphQL comment edit markers incomplete")
+                at = node.get("lastEditedAt")
+                if at is not None and parse_ts(at) is None:
+                    raise HarnessError("input_fetch_failed", "GraphQL comment edit marker unreadable")
+                out[c["id"]] = at is not None and parse_ts(at) > c["created_at"]
+        return out
 
     def push_times(self, number):
         """{head SHA: earliest creation time} of the PR branch's `pull_request` workflow runs, which
@@ -495,13 +628,13 @@ class Counts:
     def __init__(self):
         self.sources = {s: {"records": 0, "dropped": {}, "skipped": {}} for s in SOURCES}
 
-    def drop(self, source, reason):
+    def drop(self, source, reason, n=1):
         d = self.sources[source]["dropped"]
-        d[reason] = d.get(reason, 0) + 1
+        d[reason] = d.get(reason, 0) + n
 
-    def skip(self, source, reason):
+    def skip(self, source, reason, n=1):
         d = self.sources[source]["skipped"]
-        d[reason] = d.get(reason, 0) + 1
+        d[reason] = d.get(reason, 0) + n
 
     def as_dict(self):
         return {s: {"records": v["records"], "dropped": dict(sorted(v["dropped"].items())),
@@ -526,15 +659,16 @@ class Recorder:
         kind = "pull" if e["is_pr"] else "issues"
         return f"https://github.com/{self.reader.repo}/{kind}/{e['number']}#event-{e['id']}"
 
-    def emit(self, source, e, verdict, run_id, source_type=None, **extra):
+    def emit(self, source, e, verdict, run_id, source_type=None, ref=None, item=None, **extra):
         record = {"record_kind": "verdict_update", "run_id": run_id,
                   "target_ref": f"{self.reader.repo}#{e['number']}", "human_verdict": verdict, "items": {},
                   "verdict_by": e["login"], "verdict_by_id": e["actor"], "verdict_at": iso(e["created_at"]),
-                  "source": {"type": source_type or source, "ref": self.event_url(e)}, **extra}
+                  "source": {"type": source_type or source, "ref": ref or self.event_url(e),
+                             **({"item": item} if item is not None else {})}, **extra}
         if scan(record):
             self.counts.drop(source, "redaction_hit")
             return
-        key = record["source"]["ref"]
+        key = record["source"]["ref"] + ("|" + item if item is not None else "")
         if key not in self.records:
             self.records[key] = record
             self.counts.sources[source]["records"] += 1
@@ -633,6 +767,7 @@ class Recorder:
                 self.close(e)
             elif e["event"] == "reopened" and e["is_pr"]:
                 self.reopen(e)
+        self.verdict_lines(first, last)
         return self.output()
 
     def label_run(self, number, is_pr, at):
@@ -722,6 +857,63 @@ class Recorder:
         if not self.judged(src, run_id):
             return
         self.emit(src, e, "reopened", run_id)
+
+    def verdict_lines(self, first, last):
+        """S-GEN-071 Verdict lines: one record per (comment, item) key, resolved to a staff block."""
+        src = "verdict_line"
+        comments = self.reader.line_comments(first, last)
+        operators = [c for c in comments if c["author"] in self.operators]
+        for c in comments:
+            if c["author"] not in self.operators:
+                self.counts.drop(src, "actor_not_operator", len(c["lines"]))
+        edited = self.reader.edited(operators) if operators else {}
+        for c in operators:
+            e = {"number": c["number"], "actor": c["author"], "login": c["login"], "created_at": c["created_at"]}
+            if not isinstance(c["login"], str) or not LOGIN.match(c["login"]):
+                self.counts.drop(src, "actor_invalid", len(c["lines"]))
+                continue
+            if edited[c["id"]]:
+                self.counts.drop(src, "comment_edited", len(c["lines"]))
+                continue
+            last_value = {}
+            for item, value in c["lines"]:
+                if value not in LABEL_VERDICTS:
+                    self.counts.drop(src, "value_unknown")
+                elif not ITEM_ID.match(item):
+                    self.counts.drop(src, "item_id_invalid")
+                else:
+                    last_value.pop(item, None)
+                    last_value[item] = value          # the comment's last line for the item
+            for item, value in last_value.items():
+                if MUTANT_ID.match(item):
+                    self.counts.skip("qa_gate_sample", "gate_mutant_line")
+                    continue
+                post = self.resolve(c, item)
+                if post is None:
+                    self.counts.skip(src, "item_unresolved")
+                    continue
+                run_id, url = post
+                self.emit(src, e, LABEL_VERDICTS[value], run_id, ref=self.reader.comment_url(c["number"], c["id"]), item=item,
+                          item_ref=[f"{self.reader.repo}#{c['number']}", item], resolved_ref=url)
+
+    def resolve(self, c, item):
+        """(run, post URL) of the latest staff post before the comment whose block lists the item; for
+        `review`, the latest staff-review block. None when there is none."""
+        review = self.identities.get(IDENTITY_REVIEW, set())
+        found = None
+        for p in self.reader.posts(c["number"]):
+            if p["created_at"] is None or p["created_at"] >= c["created_at"]:
+                continue
+            blocks = []
+            if p["author"] in review and p["review"]:
+                blocks.append(p["review"])
+            if p["author"] in self.working and p["items"] and item != REVIEW_ITEM:
+                blocks.append(p["items"])
+            for run_id, ids in blocks:
+                if item == REVIEW_ITEM or item in ids:
+                    if found is None or p["created_at"] >= found[0]:
+                        found = (p["created_at"], run_id, p["url"])
+        return found[1:] if found else None
 
 
 # --- CLI --------------------------------------------------------------------------------------

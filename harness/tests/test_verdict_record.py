@@ -31,10 +31,19 @@ NOW = "2026-12-10T04:00:00Z"
 class FakeGh:
     """Serves fixture responses to GhApi as `gh api` would, page by page (as in the harvest tests)."""
 
-    def __init__(self, responses, raw=None):
-        self.responses, self.raw = responses, raw or {}
+    def __init__(self, responses, raw=None, edited=None):
+        self.responses, self.raw, self.edited = responses, raw or {}, edited or {}
+        self.queries = []
 
     def __call__(self, args):
+        if args[1] == "graphql":
+            # Comment edit markers: every node asked for, edited when listed in `edited`.
+            query = args[3][len("query="):]
+            self.queries.append(query)
+            ids = json.loads("[" + query.split("ids:[", 1)[1].split("]", 1)[0] + "]")
+            nodes = [{"databaseId": int(i.rsplit("-", 1)[1]), "lastEditedAt": self.edited.get(int(i.rsplit("-", 1)[1]))}
+                     for i in ids]
+            return 0, json.dumps({"data": {"nodes": nodes}}).encode(), ""
         path = args[3]
         params = dict(a.split("=", 1) for a in args[args.index(path) + 1:] if "=" in a and not a.startswith("Accept"))
         if path in self.raw:
@@ -72,9 +81,16 @@ def event(eid, kind, number, at, actor=OP, label=None, pr=False):
     return out
 
 
-def comment(account, at, run_id=None, text="Draft text."):
+_COMMENT_IDS = iter(range(5000, 10 ** 6))
+
+
+def comment(account, at, run_id=None, text="Draft text.", cid=None, issue=None):
     body = text + (f"\n\n---\nStaff-Run-Id: {run_id}  \nStage: 1 (advisory)  \nRun: n/a" if run_id else "")
-    return {"user": user(account), "created_at": at, "body": body}
+    cid = cid if cid is not None else next(_COMMENT_IDS)
+    out = {"id": cid, "node_id": f"IC_node-{cid}", "user": user(account), "created_at": at, "body": body}
+    if issue is not None:
+        out["issue_url"] = f"https://api.github.com/repos/{R}/issues/{issue}"
+    return out
 
 
 def commit(account, at, run_id=None, sha=None, parents=()):
@@ -125,6 +141,7 @@ def fixture():
     ]
     return {
         f"repos/{R}/issues/events": events,
+        f"repos/{R}/issues/comments": [],
         f"repos/{R}/issues/10/comments": [
             comment(PRODUCT, "2026-12-01T04:00:00Z", "100-1"),
             comment(REVIEW, "2026-12-01T04:30:00Z", "300-1"),           # reviewer: not a subject run
@@ -163,8 +180,10 @@ def fixture():
     }
 
 
-def recorder(responses=None, run_id="700-1"):
-    api = vr.GhApi(run=FakeGh(responses or fixture()), sleep=lambda s: None)
+def recorder(responses=None, run_id="700-1", edited=None):
+    responses = responses or fixture()
+    responses.setdefault(f"repos/{R}/issues/comments", [])
+    api = vr.GhApi(run=FakeGh(responses, edited=edited), sleep=lambda s: None)
     return vr.Recorder(vr.Reader(api, R), load_operator_ids(OPERATORS), load_identities(IDENTITIES),
                        vr.plugin_agents(), run_id)
 
@@ -446,6 +465,115 @@ class RunJudgedTest(unittest.TestCase):
             self.assertIsNone(vr.post_run_id(body), body)
 
 
+def items_body(run_id, **lists):
+    return "Drafts.\n\n<!-- staff-items:v1\n" + json.dumps({"schema": "staff-items:v1", "run_id": run_id, **{
+        k: [{"id": i} for i in v] for k, v in lists.items()}}) + "\n-->"
+
+
+def review_body(run_id, finding_ids):
+    return "Review.\n\n<!-- staff-review:v1\n" + json.dumps({"schema": "staff-review:v1", "run_id": run_id,
+                                                              "findings": [{"id": f} for f in finding_ids]}) + "\n-->"
+
+
+F1, F2 = "RC-1|AC-001 amount: grams|REQ-001", "RC-2|AC-002|REQ-002"
+
+
+def lines_fixture():
+    def post(account, at, body, cid, number):
+        return {**comment(account, at, cid=cid, issue=number), "body": body}
+    on_80 = [post(OP, "2026-12-01T05:00:00Z", "Looks right.\nverdict P-2: confirmed\n", 31, 80),
+             post(2005, "2026-12-01T05:10:00Z", "verdict P-1: rejected", 32, 80),          # not an operator
+             post(OP, "2026-12-01T05:20:00Z", "verdict P-1: rejected", 33, 80),            # edited later
+             post(PRODUCT, "2026-12-01T06:00:00Z", items_body("801-1", drafts=["P-2"]), 34, 80)]
+    on_81 = [post(REVIEW, "2026-12-01T01:00:00Z", review_body("810-1", [F1, F2]), 41, 81),
+             post(REVIEW, "2026-12-01T03:00:00Z", review_body("811-1", [F1]), 42, 81),
+             post(OP, "2026-12-01T04:00:00Z", "\n".join([
+                 f"verdict {F1}: rejected", f"verdict {F1}: confirmed", f"verdict {F2}: maybe",
+                 f"verdict {F2}: duplicate", "verdict review: unclear", "verdict M-3: confirmed",
+                 "verdict D-9: confirmed", "  verdict Q-1: rejected  ", "a verdict P-1: rejected"]), 43, 81)]
+    old = post(OP, "2026-11-29T05:00:00Z", "verdict P-1: rejected", 30, 80)                # before the window
+    return {
+        f"repos/{R}/issues/events": [],
+        f"repos/{R}/issues/comments": [old] + on_81 + on_80,
+        f"repos/{R}/issues/80": {**issue(PRODUCT, "2026-11-30T09:00:00Z"),
+                                 "body": items_body("800-1", drafts=["P-1", "P-2"], defect_items=["D-1"])},
+        f"repos/{R}/issues/80/comments": on_80,
+        f"repos/{R}/issues/81": {**issue(OP, "2026-11-30T09:00:00Z"), "pull_request": {"url": "x"}},
+        f"repos/{R}/issues/81/comments": on_81,
+    }
+
+
+class VerdictLineTest(unittest.TestCase):
+    """S-GEN-071 Verdict lines: one record per (comment, item), the comment's last line, resolved to
+    the latest staff block before it that lists the ID."""
+
+    def setUp(self):
+        self.rec = recorder(lines_fixture(), edited={33: "2026-12-01T06:00:00Z"})
+        self.records = self.rec.run(DAY, DAY)
+        self.got = {r["source"]["item"]: r for r in self.records}
+
+    def test_records_per_comment_and_item(self):
+        self.assertEqual(sorted(self.got), sorted([F1, F2, "review", "P-2"]))
+
+    def test_last_line_of_the_comment_wins_and_resolves_to_the_latest_listing_block(self):
+        r = self.got[F1]
+        self.assertEqual((r["human_verdict"], r["run_id"]), ("accepted", "811-1"))
+        self.assertEqual(r["source"], {"type": "verdict_line", "ref": "https://github.com/acme/shop/pull/81#issuecomment-43",
+                                       "item": F1})
+        self.assertEqual(r["item_ref"], ["acme/shop#81", F1])
+        self.assertEqual(r["resolved_ref"], "https://github.com/acme/shop/pull/81#issuecomment-42")
+        self.assertEqual((r["verdict_by_id"], r["verdict_at"], r["target_ref"]), (OP, "2026-12-01T04:00:00Z", "acme/shop#81"))
+
+    def test_a_numbered_item_resolves_to_the_block_that_lists_it(self):
+        r = self.got[F2]
+        self.assertEqual((r["human_verdict"], r["run_id"]), ("duplicate", "810-1"))
+        self.assertEqual(r["resolved_ref"], "https://github.com/acme/shop/pull/81#issuecomment-41")
+
+    def test_review_line_judges_the_latest_staff_review_comment(self):
+        r = self.got["review"]
+        self.assertEqual((r["human_verdict"], r["run_id"], r["resolved_ref"]),
+                         ("unclear", "811-1", "https://github.com/acme/shop/pull/81#issuecomment-42"))
+
+    def test_draft_on_an_agent_opened_ticket_resolves_to_its_body(self):
+        r = self.got["P-2"]
+        self.assertEqual((r["human_verdict"], r["run_id"], r["resolved_ref"]),
+                         ("accepted", "800-1", "https://github.com/acme/shop/issues/80"))
+        self.assertEqual(r["source"]["ref"], "https://github.com/acme/shop/issues/80#issuecomment-31")
+
+    def test_drops_and_skips(self):
+        c = self.rec.counts.as_dict()
+        self.assertEqual(c["verdict_line"], {"records": 4, "dropped": {"actor_not_operator": 1, "comment_edited": 1,
+                                                                       "value_unknown": 1},
+                                             "skipped": {"item_unresolved": 2}})
+        self.assertEqual(c["qa_gate_sample"], {"records": 0, "dropped": {}, "skipped": {"gate_mutant_line": 1}})
+
+    def test_records_are_ledger_entries_with_their_own_keys(self):
+        keys = set()
+        for r in self.records:
+            entry = arl.entry_from_record(r, NOW)
+            self.assertIsNone(arl.schema_error(entry), r)
+            keys.add(arl.record_key(entry))
+        self.assertEqual(len(keys), 4)
+        self.assertIn(f"verdict_update|https://github.com/acme/shop/pull/81#issuecomment-43|{F1}", keys)
+
+    def test_record_step_skips_a_line_key_already_appended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = record.JsonlTarget(os.path.join(tmp, "log.jsonl"))
+            for expected in ((4, 0), (0, 4)):
+                counts = record.Counts(len(self.records))
+                record.process(self.records, "router", R, {"test-operator"}, target, counts, logged_at=NOW,
+                               operator_ids={OP})
+                self.assertEqual((counts.appended, counts.skipped), expected)
+
+    def test_unedited_comments_are_checked_in_one_query(self):
+        self.assertEqual(len(self.rec.reader.api.run.queries), 1)
+
+    def test_verdict_lines_parse(self):
+        self.assertEqual(vr.verdict_lines("verdict P-1: confirmed\nverdict review: unclear\nverdict  x\nverdict P-2:rejected"),
+                         [("P-1", "confirmed"), ("review", "unclear")])
+        self.assertEqual(vr.verdict_lines(f"verdict {F1}: rejected"), [(F1, "rejected")])
+
+
 class ActorTest(unittest.TestCase):
     def test_actor_is_checked_by_id_not_login(self):
         fx = fixture()
@@ -517,7 +645,7 @@ class RecordStepTest(unittest.TestCase):
         last = [e for e in entries if e["record_kind"] == "ops_event"][-1]
         self.assertEqual(last["event"], "verdict_counts")
         self.assertEqual({s: v["duplicate_key_skips"] for s, v in last["sources"].items()},
-                         {"label": 3, "merge": 2, "close": 1, "reopen": 0})
+                         {"label": 3, "merge": 2, "close": 1, "reopen": 0, "verdict_line": 0, "qa_gate_sample": 0})
 
     def test_account_id_not_an_operator_is_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:
