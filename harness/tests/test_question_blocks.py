@@ -160,7 +160,8 @@ class QaTest(unittest.TestCase):
 
 
 class Reader:
-    """The harvest's reader over rendered comments: issue 30 is a ticket, PR 40 a Developer PR."""
+    """The harvest's reader over rendered comments: issue 30 is a ticket, PR 40 a Developer PR, PR 41 the
+    human's own PR."""
     repo = "acme/shop"
 
     def __init__(self, comments):
@@ -172,9 +173,11 @@ class Reader:
                  "answers": eh.answer_lines(body)} for cid, issue, author, at, body in self.comments]
 
     def is_pr(self, number):
-        return number == 40
+        return number in (40, 41)
 
     def pull(self, number):
+        if number == 41:
+            return {"number": 41, "head_ref": "requirements/x", "head_repo": self.repo, "author": 1001, "updated_at": None}
         return {"number": 40, "head_ref": "agent/developer/39", "head_repo": self.repo, "author": 2002, "updated_at": None}
 
     def subject_run(self, sha, pr=None):
@@ -220,16 +223,31 @@ class RoundTripTest(unittest.TestCase):
                          {("reviewer/code", "400-1", "123-1")})
         self.assertEqual(h.counts.as_dict()["question"]["dropped"], {})
 
-    def test_review_off_an_agent_pr_is_dropped(self):
-        # A requirements review on a ticket or a human PR: its findings and its answered question drop.
+    def test_review_on_a_ticket_is_dropped(self):
+        # Staff-review blocks count on PRs only (S-GEN-074): on a ticket its findings and question drop.
         doc = load(os.path.join("review", "valid-requirements-not-ready.json"))
         text = render_review.render_review(doc, Args)
         t = lambda hour: dt.datetime(2026, 12, 1, hour, tzinfo=UTC)
         h, recs = self.harvest([(1, 30, 2004, t(1), text), (2, 30, 1001, t(2), "Q-001: a")])
         self.assertEqual(recs, [])
         counts = h.counts.as_dict()
-        self.assertEqual(counts["reviewer_finding"]["dropped"], {"not_agent_pr": len(doc["findings"])})
-        self.assertEqual(counts["question"]["dropped"], {"not_agent_pr": 1})
+        self.assertEqual(counts["reviewer_finding"]["dropped"], {"not_pr": len(doc["findings"])})
+        self.assertEqual(counts["question"]["dropped"], {"not_pr": 1})
+
+    def test_review_on_the_humans_own_pr_is_the_reviewers_own(self):
+        # S-GEN-074 Reviewer findings on human PRs: the subject run is the block's own run.
+        doc = load(os.path.join("review", "valid-requirements-not-ready.json"))
+        text = render_review.render_review(doc, Args)
+        t = lambda hour: dt.datetime(2026, 12, 1, hour, tzinfo=UTC)
+        h, recs = self.harvest([(1, 41, 2004, t(1), text), (2, 41, 1001, t(2), "Q-001: a")])
+        findings = by_source(recs, "reviewer_finding")
+        self.assertEqual(len(findings), len(doc["findings"]))
+        self.assertEqual({(r["agent"], r["drafting_run_id"], r["source_run_id"]) for r in findings},
+                         {("reviewer/requirements", Args.run_id, Args.run_id)})
+        self.assertEqual([(r["drafting_run_id"], r["item_ref"][1]) for r in by_source(recs, "question")],
+                         [(Args.run_id, "Q-001")])
+        counts = h.counts.as_dict()
+        self.assertEqual((counts["reviewer_finding"]["dropped"], counts["question"]["dropped"]), ({}, {}))
 
     def review_on_agent_pr(self):
         doc = copy.deepcopy(load(os.path.join("review", "valid-code-not-ready.json")))
