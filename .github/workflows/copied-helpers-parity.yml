@@ -1,0 +1,149 @@
+# Copied-helpers parity (S-GEN-022 Copied helpers, S-DEVOPS-060 Producers). Human-authored (S-GEN-025).
+#
+# The verdict recorder copies helpers from the experience harvest instead of importing them. This runs
+# each copy and its original on the same fixtures (ci/copied_helpers_parity.py) on every PR and every push
+# to main that touches either, and fails while any copy differs. It never blocks a harvest-only patch from
+# merging unless the human makes it a required check; the release gate ends the lag at a normal release.
+#
+#   parity   `facts` level: this repo's own code at the event's commit, read-only token, no secrets.
+#            On a push to main only, it writes the counts-only `parity_counts` ops_event (its run's
+#            run_id and one count, the copies that differ, zero included) and seals it to the hand-off
+#            public key. Its PR runs send nothing.
+#   record   The record level, inline as in templates/record-job.yml, producer `parity`, only on a push
+#            to main and only when vars.RECORD_ENABLED is 'true'. It needs this repo's `record`
+#            environment (main only) with the ledger writer app and the hand-off private key.
+#
+# Logs and the step summary hold counts and copy names only.
+name: copied-helpers-parity
+
+on:
+  pull_request:
+    paths:
+      - harness/verdict_record.py
+      - harness/experience_harvest.py
+      - ci/copied_helpers_parity.py
+      - harness/tests/test_copied_helpers_parity.py
+      - .github/workflows/copied-helpers-parity.yml
+  push:
+    branches: [main]
+    paths:
+      - harness/verdict_record.py
+      - harness/experience_harvest.py
+      - ci/copied_helpers_parity.py
+      - harness/tests/test_copied_helpers_parity.py
+      - .github/workflows/copied-helpers-parity.yml
+
+permissions:
+  contents: read
+
+env:
+  RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+  ON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+jobs:
+  parity:
+    name: parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      # The sealed record for the record job. Ciphertext only, safe to print.
+      ciphertext: ${{ steps.seal.outputs.ciphertext }}
+      count: ${{ steps.seal.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned harness dependencies (S-SEC-009)
+        run: python3 -m pip install --no-deps --only-binary ':all:' -q -r harness/requirements.txt
+
+      # Exit 1 = a copy differs; the record is written first, so a failing main run still reports it.
+      - name: Compare each copy with its original
+        id: compare
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/parity"
+          if [ "$ON_MAIN" = "true" ]; then
+            python3 ci/copied_helpers_parity.py --summary "$GITHUB_STEP_SUMMARY" \
+              --run-id "$RUN_ID" --out-records "$RUNNER_TEMP/parity/records.json"
+          else
+            python3 ci/copied_helpers_parity.py --summary "$GITHUB_STEP_SUMMARY"
+          fi
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [ "$code" -le 1 ] || exit "$code"
+
+      - name: Seal the record for the record job (S-DEVOPS-060)
+        id: seal
+        if: env.ON_MAIN == 'true' && vars.RECORD_ENABLED == 'true'
+        run: |
+          set -euo pipefail
+          sealed="$RUNNER_TEMP/parity-seal-output"
+          python3 harness/handoff.py seal --in "$RUNNER_TEMP/parity/records.json" --github-output "$sealed"
+          grep -Eq '^count=1$' "$sealed" || { echo "::error::sealed count is not 1"; exit 1; }
+          cat "$sealed" >> "$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/parity/records.json"
+
+      - name: Fail while a copy differs from its original
+        if: steps.compare.outputs.code != '0'
+        run: |
+          echo "::error::a copied helper differs from its original in experience_harvest.py (S-GEN-022); see the summary"
+          exit 1
+
+  # The record level (S-DEVOPS-060), inline as in templates/record-job.yml. It runs even when `parity`
+  # failed on drift, so the digest sees the count. Base code only (this push's main commit), no
+  # GITHUB_TOKEN permission. Producer `parity` may send only the parity_counts ops_event (record.py).
+  record:
+    name: record
+    needs: [parity]
+    if: >-
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      vars.RECORD_ENABLED == 'true' && needs.parity.outputs.count != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60   # starting value (S-DEVOPS-060, Assumptions item 32)
+    environment: record
+    permissions: {}
+    steps:
+      - name: Fetch the staff harness at this main commit
+        env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git init -q staff
+          git -C staff fetch -q --depth 1 "https://github.com/${REPO}.git" "$SHA"
+          git -C staff checkout -q FETCH_HEAD
+          [ "$(git -C staff rev-parse HEAD)" = "$SHA" ]
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned harness dependencies (S-SEC-009)
+        run: python3 -m pip install --no-deps --only-binary ':all:' -q -r staff/harness/requirements.txt
+
+      # The writer token: issues write on the ledger repo only (S-DEVOPS-059), revoked when the job ends.
+      - name: Mint the ledger writer token (issues write, ledger repo only)
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.LEDGER_WRITER_APP_ID }}
+          private-key: ${{ secrets.LEDGER_WRITER_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: staff-ledger
+          permission-issues: write
+
+      # The hand-off comes in through env only, never argv. Counts only in the log.
+      - name: Record (decrypt, validate, redact, route, append; counts only)
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          STAFF_LEDGER_WRITER: ${{ steps.app-token.outputs.app-slug }}[bot]
+          STAFF_HANDOFF_CIPHERTEXT: ${{ needs.parity.outputs.ciphertext }}
+          STAFF_HANDOFF_COUNT: ${{ needs.parity.outputs.count }}
+          STAFF_HANDOFF_PRIVATE_KEY: ${{ secrets.HANDOFF_PRIVATE_KEY }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          python3 staff/harness/record.py --producer parity --ledger "$OWNER/staff-ledger" \
+            --operators staff/governance/operators.yml
