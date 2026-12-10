@@ -259,7 +259,7 @@ jobs:
 
 ## Not covered yet
 
-- **Digest checkboxes** (S-GEN-071). Verdict labels, merges and closes are recorded by `verdict_record.py` (nightly, a day behind), `/review` comments by `log_review.py`. The label-strip job doesn't exist yet, and a removed verdict label isn't recorded as a retraction (it is counted as `label_removed`).
+- **Digest checkboxes** (S-GEN-071). Verdict labels and their removals, merges, closes and reopens are recorded by `verdict_record.py` (nightly, a day behind), `/review` comments by `log_review.py`. An operator's label removal is a `label_removed` record that names the application it withdraws, and a reopen is `reopened`. The label-strip job doesn't exist yet.
 - **Timing records** for labelling batches and interview turns (S-GEN-031).
 - **Other `ops_event` kinds and `check_outcome` records.** These come with the ops jobs and the BA checks (S-BA-054).
 - **`skipped_by_switch` records.** A gate denial posts nothing and writes no record.

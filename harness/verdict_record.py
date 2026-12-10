@@ -13,12 +13,19 @@ Sources, each read from the repo's issue events (`GET /repos/{repo}/issues/event
 the account ID and the time are the event's own:
   label  a `labeled` event of a `verdict:*` label on an issue or PR. verdict:confirmed is recorded
          as `accepted` (S-BA-042: taken as is), verdict:rejected as `rejected`, verdict:duplicate
-         and verdict:unclear as themselves. Any other `verdict:*` value is dropped. An `unlabeled`
-         event is skipped and counted (`label_removed`): the ledger has no retraction yet.
+         and verdict:unclear as themselves. Any other `verdict:*` value is dropped. An operator's
+         `unlabeled` event is a `label_removed` record (source type `unlabel`, counted under
+         `label`) naming the label: it withdraws the latest earlier application of that label on
+         the same issue or PR (S-GEN-071), named in `withdraws` by that application's own event
+         URL, and carries the run that application judged. A removal whose application was never
+         recorded (none found, or not an operator's) is skipped and counted.
   merge  a `merged` event of an agent PR (the harvest's PREFIXES, author = the identity that
-         owns the prefix): `accepted` when every PR commit is the owning identity's and carries a
-         Staff-Run-Id trailer, else `edited` (the human changed it before merging).
+         owns the prefix): `edited` when the PR holds a human commit, one authored by an account
+         in operators.yml other than a merge commit that only brings in the base branch (an
+         "Update branch" merge); otherwise `accepted`. Commits by any other account, agent or
+         bot, are neither (S-GEN-071).
   close  a `closed` event of an agent PR that the close didn't merge: `rejected`.
+  reopen a `reopened` event of an agent PR: `reopened`, which withdraws the close (S-GEN-071).
 
 Subject run (`run_id`, the run the verdict is on, S-GEN-029):
   - agent PR: the Staff-Run-Id trailer of its last commit that carries one and is the owning
@@ -76,13 +83,13 @@ STAFF_ROOT = os.path.dirname(HERE)
 OPERATORS_PATH = os.path.join(STAFF_ROOT, "governance", "operators.yml")
 IDENTITIES_PATH = os.path.join(STAFF_ROOT, "governance", "identities.yml")
 CHECK_NAME = "verdict-record"
-CHECK_VERSION = "1"
+CHECK_VERSION = "2"     # 2: label removals and reopens recorded; edited = an operator commit (S-GEN-071)
 WORKFLOW_FILE = "staff-verdict-record.yml"
 ARTIFACT_NAME = "verdict-last-covered-day"
 JOB_NAMES = ("verdicts", "record")      # a run is fully successful only when both succeeded
 EVAL_REPO = "staff-evals-private"
 
-SOURCES = ("label", "merge", "close")
+SOURCES = ("label", "merge", "close", "reopen")
 LABEL_PREFIX = "verdict:"
 # S-GEN-071 label values as the ledger stores them. confirmed = accepted (docs/measurement.md, S-BA-042).
 LABEL_VERDICTS = {"confirmed": "accepted", "rejected": "rejected", "duplicate": "duplicate",
@@ -350,7 +357,7 @@ class Reader:
         if repo.split("/", 1)[1] == EVAL_REPO:
             raise HarnessError("input_invalid", "labelled items are never recorded here (S-GEN-068, S-GEN-071)")
         self.api, self.repo = api, repo
-        self._pulls, self._commits, self._comments = {}, {}, {}
+        self._pulls, self._commits, self._comments, self._issue_events, self._on_base = {}, {}, {}, {}, {}
 
     def events_since(self, since):
         """Issue and PR events created at or after `since`, from the repo's event list (newest
@@ -380,19 +387,46 @@ class Reader:
             head = p.get("head") or {}
             self._pulls[number] = {
                 "number": p.get("number"), "head_ref": head.get("ref") or "",
+                "base_ref": ((p.get("base") or {}).get("ref")) or "",
                 "head_repo": ((head.get("repo") or {}).get("full_name")) or "",
                 "author": _account(p.get("user")), "merged_at": parse_ts(p.get("merged_at"))}
         return self._pulls[number]
 
     def pr_commits(self, number):
-        """[{author, committed_at, run_id}] in the PR's commit order."""
+        """[{sha, parents, author, committed_at, run_id}] in the PR's commit order."""
         if number not in self._commits:
             self._commits[number] = [
-                {"author": _account(c.get("author")),
+                {"sha": c.get("sha"), "parents": [p.get("sha") for p in c.get("parents") or [] if isinstance(p, dict)],
+                 "author": _account(c.get("author")),
                  "committed_at": parse_ts(((c.get("commit") or {}).get("committer") or {}).get("date")),
                  "run_id": trailer_run_id((c.get("commit") or {}).get("message"))}
                 for c in self.api.pages(f"repos/{self.repo}/pulls/{number}/commits")]
         return self._commits[number]
+
+    def issue_events(self, number):
+        """The item's own events, oldest first, as events_since gives them (for withdrawals)."""
+        if number not in self._issue_events:
+            out = []
+            for e in self.api.pages(f"repos/{self.repo}/issues/{number}/events"):
+                actor = e.get("actor") or {}
+                if not isinstance(e.get("id"), int):
+                    continue
+                out.append({"id": e["id"], "event": e.get("event"), "actor": _account(actor),
+                            "created_at": parse_ts(e.get("created_at")),
+                            "label": (e.get("label") or {}).get("name") if isinstance(e.get("label"), dict) else None})
+            self._issue_events[number] = out
+        return self._issue_events[number]
+
+    def on_base(self, base_ref, sha):
+        """True when the commit is on the base branch (it is the branch head or behind it)."""
+        key = (base_ref, sha)
+        if key not in self._on_base:
+            if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha) or not base_ref:
+                self._on_base[key] = False
+            else:
+                data = self.api.get(f"repos/{self.repo}/compare/{base_ref}...{sha}")
+                self._on_base[key] = isinstance(data, dict) and data.get("status") in ("identical", "behind")
+        return self._on_base[key]
 
     def comment_runs(self, number):
         """[{author, created_at, run_id}] for the item's comments that carry a footer run."""
@@ -444,11 +478,11 @@ class Recorder:
         kind = "pull" if e["is_pr"] else "issues"
         return f"https://github.com/{self.reader.repo}/{kind}/{e['number']}#event-{e['id']}"
 
-    def emit(self, source, e, verdict, run_id):
+    def emit(self, source, e, verdict, run_id, source_type=None, **extra):
         record = {"record_kind": "verdict_update", "run_id": run_id,
                   "target_ref": f"{self.reader.repo}#{e['number']}", "human_verdict": verdict, "items": {},
                   "verdict_by": e["login"], "verdict_by_id": e["actor"], "verdict_at": iso(e["created_at"]),
-                  "source": {"type": source, "ref": self.event_url(e)}}
+                  "source": {"type": source_type or source, "ref": self.event_url(e)}, **extra}
         if scan(record):
             self.counts.drop(source, "redaction_hit")
             return
@@ -482,12 +516,24 @@ class Recorder:
         return agent_pr_owner(self.reader.pull(number), self.reader.repo, self.identities, self.agents)
 
     def commit_run(self, owner, number, until=None):
-        """(run of the PR's last owning-identity commit with a trailer, every commit is one)."""
+        """The run of the PR's last owning-identity commit with a trailer."""
         accounts = self.identities.get(owner[0], set())
         commits = [c for c in self.reader.pr_commits(number)
                    if until is None or (c["committed_at"] is not None and c["committed_at"] <= until)]
         own = [c for c in commits if c["author"] in accounts and c["run_id"]]
-        return (own[-1]["run_id"] if own else None), bool(commits) and len(own) == len(commits)
+        return own[-1]["run_id"] if own else None
+
+    def human_commit(self, number):
+        """True when the PR holds a commit authored by an operator account (S-GEN-071), other than a
+        merge commit whose other parents are all on the base branch (an "Update branch" merge)."""
+        base = self.reader.pull(number)["base_ref"]
+        for c in self.reader.pr_commits(number):
+            if c["author"] not in self.operators:
+                continue
+            if len(c["parents"]) > 1 and all(self.reader.on_base(base, p) for p in c["parents"][1:]):
+                continue
+            return True
+        return False
 
     def comment_run(self, number, until):
         runs = [c for c in self.reader.comment_runs(number)
@@ -508,30 +554,56 @@ class Recorder:
                 self.merge(e)
             elif e["event"] == "closed" and e["is_pr"]:
                 self.close(e)
+            elif e["event"] == "reopened" and e["is_pr"]:
+                self.reopen(e)
         return self.output()
+
+    def label_run(self, number, is_pr, at):
+        """The run a label applied at `at` judges (S-GEN-071 Run judged), or None."""
+        run_id = None
+        if is_pr:
+            owner = self.owner(number)
+            if isinstance(owner, tuple):
+                run_id = self.commit_run(owner, number, until=at)
+        return run_id if run_id is not None else self.comment_run(number, at)
 
     def label(self, e):
         src = "label"
-        if e["event"] == "unlabeled":
-            self.counts.skip(src, "label_removed")
-            return
         verdict = LABEL_VERDICTS.get(e["label"][len(LABEL_PREFIX):])
         if verdict is None:
             self.counts.drop(src, "label_unknown")
             return
         if not self.actor_ok(src, e):
             return
-        run_id = None
-        if e["is_pr"]:
-            owner = self.owner(e["number"])
-            if isinstance(owner, tuple):
-                run_id, _ = self.commit_run(owner, e["number"], until=e["created_at"])
-        if run_id is None:
-            run_id = self.comment_run(e["number"], e["created_at"])
+        if e["event"] == "unlabeled":
+            self.unlabel(e)
+            return
+        run_id = self.label_run(e["number"], e["is_pr"], e["created_at"])
         if run_id is None:
             self.counts.skip(src, "no_subject_run")
             return
-        self.emit(src, e, verdict, run_id)
+        self.emit(src, e, verdict, run_id, label=e["label"])
+
+    def unlabel(self, e):
+        """An operator's removal withdraws the latest earlier application of that label on the same
+        item (S-GEN-071). The record names that application and the run it judged."""
+        src = "label"
+        earlier = [a for a in self.reader.issue_events(e["number"])
+                   if a["event"] == "labeled" and a["label"] == e["label"] and a["created_at"] is not None
+                   and (a["created_at"], a["id"]) < (e["created_at"], e["id"])]
+        if not earlier:
+            self.counts.skip(src, "removal_without_application")
+            return
+        applied = max(earlier, key=lambda a: (a["created_at"], a["id"]))
+        if applied["actor"] not in self.operators:
+            self.counts.skip(src, "removal_of_dropped_label")    # the application was never recorded
+            return
+        run_id = self.label_run(e["number"], e["is_pr"], applied["created_at"])
+        if run_id is None:
+            self.counts.skip(src, "no_subject_run")
+            return
+        self.emit(src, e, "label_removed", run_id, source_type="unlabel", label=e["label"],
+                  withdraws=self.event_url({**e, "id": applied["id"]}))
 
     def _agent_pr(self, src, e):
         owner = self.owner(e["number"])
@@ -547,11 +619,11 @@ class Recorder:
         owner = self._agent_pr(src, e)
         if owner is None or not self.actor_ok(src, e):
             return
-        run_id, all_own = self.commit_run(owner, e["number"])
+        run_id = self.commit_run(owner, e["number"])
         if run_id is None:
             self.counts.skip(src, "no_subject_run")
             return
-        self.emit(src, e, "accepted" if all_own else "edited", run_id)
+        self.emit(src, e, "edited" if self.human_commit(e["number"]) else "accepted", run_id)
 
     def close(self, e):
         src = "close"
@@ -562,11 +634,23 @@ class Recorder:
         owner = self._agent_pr(src, e)
         if owner is None or not self.actor_ok(src, e):
             return
-        run_id, _ = self.commit_run(owner, e["number"])
+        run_id = self.commit_run(owner, e["number"])
         if run_id is None:
             self.counts.skip(src, "no_subject_run")
             return
         self.emit(src, e, "rejected", run_id)
+
+    def reopen(self, e):
+        """A reopen withdraws the close (S-GEN-071); it judges the same run a close would."""
+        src = "reopen"
+        owner = self._agent_pr(src, e)
+        if owner is None or not self.actor_ok(src, e):
+            return
+        run_id = self.commit_run(owner, e["number"])
+        if run_id is None:
+            self.counts.skip(src, "no_subject_run")
+            return
+        self.emit(src, e, "reopened", run_id)
 
 
 # --- CLI --------------------------------------------------------------------------------------

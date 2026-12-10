@@ -2,6 +2,7 @@
 run, the operator check by account ID, drops and skips, keys that make a window idempotent, the
 record step's checks for these records, and the run's own window plumbing. Text is synthetic."""
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -76,14 +77,16 @@ def comment(account, at, run_id=None, text="Draft text."):
     return {"user": user(account), "created_at": at, "body": body}
 
 
-def commit(account, at, run_id=None):
+def commit(account, at, run_id=None, sha=None, parents=()):
     msg = "Change\n\nBody." + (f"\n\nStaff-Run-Id: {run_id}" if run_id else "")
-    return {"author": user(account) if account else None, "commit": {"message": msg, "committer": {"date": at}}}
+    return {"sha": sha or hashlib.sha1(repr((account, at, run_id)).encode()).hexdigest(),
+            "parents": [{"sha": p} for p in parents],
+            "author": user(account) if account else None, "commit": {"message": msg, "committer": {"date": at}}}
 
 
 def pull(number, ref, author=ENG, merged_at=None, repo=R):
-    return {"number": number, "head": {"ref": ref, "repo": {"full_name": repo}}, "user": user(author),
-            "merged_at": merged_at}
+    return {"number": number, "head": {"ref": ref, "repo": {"full_name": repo}}, "base": {"ref": "main"},
+            "user": user(author), "merged_at": merged_at}
 
 
 def fixture():
@@ -115,6 +118,16 @@ def fixture():
             comment(PRODUCT, "2026-12-01T06:00:00Z", "101-1"),          # after the label
         ],
         f"repos/{R}/issues/11/comments": [comment(PRODUCT, "2026-12-01T04:00:00Z", "110-1")],
+        # The item's own events, oldest first: the removal (event 4) withdraws event 1, the latest
+        # earlier application of verdict:confirmed; event 98 is another label.
+        f"repos/{R}/issues/10/events": [
+            {k: v for k, v in event(1, "labeled", 10, "2026-12-01T05:00:00Z", label="verdict:confirmed").items()
+             if k != "issue"},
+            {k: v for k, v in event(98, "labeled", 10, "2026-12-01T05:30:00Z", label="verdict:rejected").items()
+             if k != "issue"},
+            {k: v for k, v in event(4, "unlabeled", 10, "2026-12-01T07:30:00Z", label="verdict:confirmed").items()
+             if k != "issue"},
+        ],
         f"repos/{R}/issues/12/comments": [comment(OP, "2026-12-01T04:00:00Z")],
         f"repos/{R}/pulls/20": pull(20, "agent/developer/19", merged_at="2026-12-01T14:00:00Z"),
         f"repos/{R}/pulls/20/commits": [commit(ENG, "2026-12-01T11:00:00Z", "200-1"),
@@ -172,6 +185,14 @@ class SourcesTest(unittest.TestCase):
         r = self.got[("merge", "acme/shop#21")]
         self.assertEqual((r["run_id"], r["human_verdict"]), ("210-1", "edited"))
 
+    def test_operator_removal_withdraws_the_latest_earlier_application(self):
+        r = self.got[("unlabel", "acme/shop#10")]
+        self.assertEqual((r["human_verdict"], r["label"], r["run_id"]), ("label_removed", "verdict:confirmed", "100-1"))
+        self.assertEqual(r["withdraws"], "https://github.com/acme/shop/issues/10#event-1")
+        self.assertEqual(r["withdraws"], self.got[("label", "acme/shop#10")]["source"]["ref"])
+        self.assertEqual(r["source"]["ref"], "https://github.com/acme/shop/issues/10#event-4")
+        self.assertEqual(self.got[("label", "acme/shop#10")]["label"], "verdict:confirmed")
+
     def test_close_unmerged_is_rejected_and_the_merge_close_is_not_a_second_verdict(self):
         r = self.got[("close", "acme/shop#22")]
         self.assertEqual((r["run_id"], r["human_verdict"]), ("220-1", "rejected"))
@@ -180,13 +201,13 @@ class SourcesTest(unittest.TestCase):
     def test_only_these_records(self):
         self.assertEqual(sorted(self.got), [("close", "acme/shop#22"), ("label", "acme/shop#10"),
                                             ("label", "acme/shop#20"), ("merge", "acme/shop#20"),
-                                            ("merge", "acme/shop#21")])
+                                            ("merge", "acme/shop#21"), ("unlabel", "acme/shop#10")])
         self.assertEqual([r["verdict_at"] for r in self.records], sorted(r["verdict_at"] for r in self.records))
 
     def test_drops_and_skips_are_counted_never_recorded(self):
         c = self.rec.counts.as_dict()
-        self.assertEqual(c["label"], {"records": 2, "dropped": {"actor_not_operator": 1, "label_unknown": 1},
-                                      "skipped": {"label_removed": 1, "no_subject_run": 1}})
+        self.assertEqual(c["label"], {"records": 3, "dropped": {"actor_not_operator": 1, "label_unknown": 1},
+                                      "skipped": {"no_subject_run": 1}})
         self.assertEqual(c["merge"], {"records": 2, "dropped": {"pr_author_unexpected": 1}, "skipped": {}})
         self.assertEqual(c["close"], {"records": 1, "dropped": {"actor_not_operator": 1}, "skipped": {}})
 
@@ -207,6 +228,111 @@ class SourcesTest(unittest.TestCase):
         rec = recorder({})
         self.assertEqual(rec.run(None, None), [])
         self.assertEqual(rec.reader.api.calls, 0)
+
+
+def item_event(*args, **kw):
+    """An event as the item's own event list gives it (no `issue` field)."""
+    return {k: v for k, v in event(*args, **kw).items() if k != "issue"}
+
+
+SHA = {n: format(n, "040x") for n in range(1, 20)}
+
+
+class WithdrawalAndEditTest(unittest.TestCase):
+    """S-GEN-071 Values: removals and reopens are records of their own; `edited` needs an operator
+    commit that isn't an update-branch merge."""
+
+    def run_events(self, events, extra):
+        fx = {f"repos/{R}/issues/events": events, **extra}
+        rec = recorder(fx)
+        got = {(r["source"]["type"], r["target_ref"]): r for r in rec.run(DAY, DAY)}
+        return rec, got
+
+    def merge_of(self, commits, compare=None):
+        extra = {f"repos/{R}/pulls/40": pull(40, "agent/developer/39", merged_at="2026-12-01T12:00:00Z"),
+                 f"repos/{R}/pulls/40/commits": commits, **(compare or {})}
+        rec, got = self.run_events([event(1, "merged", 40, "2026-12-01T12:00:00Z", pr=True)], extra)
+        return got[("merge", "acme/shop#40")]["human_verdict"]
+
+    def test_bot_and_other_agent_commits_are_not_edits(self):
+        self.assertEqual(self.merge_of([commit(ENG, "2026-12-01T08:00:00Z", "400-1"),
+                                        commit(4242, "2026-12-01T09:00:00Z"),          # a bot
+                                        commit(2003, "2026-12-01T10:00:00Z", "401-1"),   # staff-qa
+                                        commit(ENG, "2026-12-01T10:30:00Z")]), "accepted")   # no trailer
+
+    def test_update_branch_merge_is_not_an_edit(self):
+        compare = {f"repos/{R}/compare/main...{SHA[9]}": {"status": "behind"}}
+        commits = [commit(ENG, "2026-12-01T08:00:00Z", "400-1", sha=SHA[1]),
+                   commit(OP, "2026-12-01T09:00:00Z", sha=SHA[2], parents=(SHA[1], SHA[9]))]
+        self.assertEqual(self.merge_of(commits, compare), "accepted")
+
+    def test_merge_of_another_branch_or_a_plain_operator_commit_is_an_edit(self):
+        compare = {f"repos/{R}/compare/main...{SHA[9]}": {"status": "diverged"}}
+        merge = [commit(ENG, "2026-12-01T08:00:00Z", "400-1", sha=SHA[1]),
+                 commit(OP, "2026-12-01T09:00:00Z", sha=SHA[2], parents=(SHA[1], SHA[9]))]
+        self.assertEqual(self.merge_of(merge, compare), "edited")
+        self.assertEqual(self.merge_of([commit(ENG, "2026-12-01T08:00:00Z", "400-1"),
+                                        commit(OP, "2026-12-01T09:00:00Z", sha=SHA[3], parents=(SHA[1],))]),
+                         "edited")
+
+    def test_reopen_of_an_agent_pr_withdraws_the_close(self):
+        extra = {f"repos/{R}/pulls/41": pull(41, "agent/developer/40"),
+                 f"repos/{R}/pulls/41/commits": [commit(ENG, "2026-12-01T08:00:00Z", "410-1")],
+                 f"repos/{R}/pulls/42": pull(42, "feature/y", author=OP)}
+        rec, got = self.run_events([event(4, "reopened", 42, "2026-12-01T13:00:00Z", pr=True),
+                                    event(3, "reopened", 41, "2026-12-01T12:30:00Z", actor=ENG, pr=True),
+                                    event(2, "reopened", 41, "2026-12-01T12:00:00Z", pr=True),
+                                    event(1, "closed", 41, "2026-12-01T11:00:00Z", pr=True)], extra)
+        self.assertEqual(sorted(got), [("close", "acme/shop#41"), ("reopen", "acme/shop#41")])
+        r = got[("reopen", "acme/shop#41")]
+        self.assertEqual((r["human_verdict"], r["run_id"]), ("reopened", "410-1"))
+        self.assertEqual(r["source"]["ref"], "https://github.com/acme/shop/pull/41#event-2")
+        self.assertEqual(rec.counts.as_dict()["reopen"], {"records": 1, "dropped": {"actor_not_operator": 1},
+                                                          "skipped": {}})
+
+    def removal(self, own_events, removed_by=OP):
+        extra = {f"repos/{R}/issues/50/comments": [comment(PRODUCT, "2026-11-27T01:00:00Z", "499-1"),
+                                                   comment(PRODUCT, "2026-12-01T01:00:00Z", "500-1"),
+                                                   comment(PRODUCT, "2026-12-01T03:30:00Z", "501-1")],
+                 f"repos/{R}/issues/50/events": own_events}
+        return self.run_events([event(9, "unlabeled", 50, "2026-12-01T06:00:00Z", actor=removed_by,
+                                      label="verdict:rejected")], extra)
+
+    def test_removal_withdraws_the_latest_earlier_application_and_its_run(self):
+        own = [item_event(1, "labeled", 50, "2026-11-28T02:00:00Z", label="verdict:rejected"),
+               item_event(2, "labeled", 50, "2026-12-01T04:00:00Z", label="verdict:rejected"),
+               item_event(3, "labeled", 50, "2026-12-01T05:00:00Z", label="verdict:duplicate"),
+               item_event(9, "unlabeled", 50, "2026-12-01T06:00:00Z", label="verdict:rejected"),
+               item_event(10, "labeled", 50, "2026-12-01T07:00:00Z", label="verdict:rejected")]
+        rec, got = self.removal(own)
+        r = got[("unlabel", "acme/shop#50")]
+        self.assertEqual(r["withdraws"], "https://github.com/acme/shop/issues/50#event-2")
+        self.assertEqual(r["run_id"], "501-1")             # the run event 2 judged, at its own time
+        self.assertEqual(r["verdict_at"], "2026-12-01T06:00:00Z")
+
+    def test_removal_of_an_application_from_before_the_window(self):
+        own = [item_event(1, "labeled", 50, "2026-11-28T02:00:00Z", label="verdict:rejected"),
+               item_event(9, "unlabeled", 50, "2026-12-01T06:00:00Z", label="verdict:rejected")]
+        _, got = self.removal(own)
+        r = got[("unlabel", "acme/shop#50")]
+        self.assertEqual((r["withdraws"], r["run_id"]), ("https://github.com/acme/shop/issues/50#event-1", "499-1"))
+
+    def test_removals_that_withdraw_nothing_recorded_are_skipped(self):
+        for own, reason in (([], "removal_without_application"),
+                            ([item_event(1, "labeled", 50, "2026-12-01T05:00:00Z", actor=ENG, label="verdict:rejected")],
+                             "removal_of_dropped_label"),
+                            ([item_event(1, "labeled", 50, "2026-11-20T00:30:00Z", label="verdict:rejected")],
+                             "no_subject_run")):
+            with self.subTest(reason):
+                rec, got = self.removal(own)
+                self.assertEqual(got, {})
+                self.assertEqual(rec.counts.as_dict()["label"]["skipped"], {reason: 1})
+
+    def test_removal_by_another_actor_is_dropped(self):
+        own = [item_event(2, "labeled", 50, "2026-12-01T04:00:00Z", label="verdict:rejected")]
+        rec, got = self.removal(own, removed_by=2005)       # e.g. the label strip
+        self.assertEqual(got, {})
+        self.assertEqual(rec.counts.as_dict()["label"]["dropped"], {"actor_not_operator": 1})
 
 
 class ActorTest(unittest.TestCase):
@@ -270,17 +396,17 @@ class RecordStepTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = record.JsonlTarget(os.path.join(tmp, "log.jsonl"))
             first = self.process(self.handoff(), target)
-            self.assertEqual((first.appended, first.skipped, first.dropped), (6, 0, {}))
+            self.assertEqual((first.appended, first.skipped, first.dropped), (7, 0, {}))
             second = self.process(self.handoff(), target)
-            self.assertEqual((second.appended, second.skipped, second.dropped), (1, 5, {}))   # only the counts
+            self.assertEqual((second.appended, second.skipped, second.dropped), (1, 6, {}))   # only the counts
             entries = arl.read_jsonl(target.path)
         verdicts = [e for e in entries if e["record_kind"] == "verdict_update"]
-        self.assertEqual(len(verdicts), 5)
-        self.assertEqual(len({arl.record_key(e) for e in verdicts}), 5)
+        self.assertEqual(len(verdicts), 6)
+        self.assertEqual(len({arl.record_key(e) for e in verdicts}), 6)
         last = [e for e in entries if e["record_kind"] == "ops_event"][-1]
         self.assertEqual(last["event"], "verdict_counts")
         self.assertEqual({s: v["duplicate_key_skips"] for s, v in last["sources"].items()},
-                         {"label": 2, "merge": 2, "close": 1})
+                         {"label": 3, "merge": 2, "close": 1, "reopen": 0})
 
     def test_account_id_not_an_operator_is_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -328,6 +454,17 @@ class SchemaTest(unittest.TestCase):
         for value in ("duplicate", "unclear", "rejected", "accepted", "edited"):
             self.assertIsNone(arl.schema_error(self.entry(human_verdict=value)))
 
+    def test_withdrawals_accepted(self):
+        url = "https://github.com/acme/shop/issues/10#event-1"
+        for value, src in (("label_removed", "unlabel"), ("reopened", "reopen"), ("tick_removed", "digest_tick")):
+            with self.subTest(value):
+                self.assertIsNone(arl.schema_error(self.entry(human_verdict=value, withdraws=url,
+                                                              source={"type": src, "ref": url})))
+        for name, over in (("label outside the set", {"label": "bug"}), ("withdraws not a URL", {"withdraws": "x"}),
+                           ("withdrawal as an item verdict", {"items": {"REQ-001": "reopened"}})):
+            with self.subTest(name):
+                self.assertIsNotNone(arl.schema_error(self.entry(**over)))
+
     def test_verdict_counts_shape(self):
         counts = record.with_duplicate_key_skips(recorder().counts_record(), {})
         self.assertIsNone(arl.schema_error(arl.entry_from_record(counts, NOW)))
@@ -350,7 +487,7 @@ class CliTest(unittest.TestCase):
             api = vr.GhApi(run=FakeGh(fixture()), sleep=lambda s: None)
             counts = vr.cmd_run(self.args(tmp), api=api)
             self.assertEqual(counts["window"], {"first_day": "2026-12-01", "last_day": "2026-12-01"})
-            self.assertEqual((counts["records"], counts["handoff"]), (5, 6))
+            self.assertEqual((counts["records"], counts["handoff"]), (6, 7))
             with open(os.path.join(tmp, "records.json")) as fh:
                 handoff = json.load(fh)
             self.assertEqual(handoff[-1]["event"], "verdict_counts")

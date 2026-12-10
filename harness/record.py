@@ -24,7 +24,7 @@ Steps, for each record (S-DEVOPS-060):
   5. an experience record whose key (source, item_ref, class_code) is already in this
      month's ledger issues, or earlier in the same hand-off, is skipped and counted as a
      duplicate-key skip. So is a verdict_update from the verdict recorder (source type label,
-     merge or close) whose key, the event's own URL (append_run_log.record_key), is already
+     unlabel, merge, close or reopen) whose key, the event's own URL (append_run_log.record_key), is already
      there, so a verdict window covered twice appends nothing new;
   6. append it to the ledger through append_run_log.py's Ledger (paced, with backoff).
 
@@ -71,7 +71,9 @@ PRODUCERS = {
 }
 ACTOR_KINDS = {"verdict_update", "timing"}
 # verdict_update source types written by verdict_record.py: keyed by the event URL, skipped when known.
-RECORDER_VERDICTS = {"label", "merge", "close"}
+RECORDER_VERDICTS = {"label", "unlabel", "merge", "close", "reopen"}
+# The verdict_counts source a recorder type's duplicate-key skips go to: a removal counts with labels.
+COUNT_SOURCE = {"unlabel": "label"}
 # ops_event kinds and the producers that may send them. The harvest's counts come only from the
 # harvest, a check job (S-DEVOPS-060 Harvest counts).
 OPS_EVENTS = {"harvest_counts": {"check"}, "verdict_counts": {"router"}}
@@ -231,6 +233,7 @@ def process(records, producer, source_repo, operators, target, counts, logged_at
             if key in keys:
                 counts.skipped += 1
                 src = entry["source"] if kind == "experience" else entry["source"]["type"]
+                src = COUNT_SOURCE.get(src, src)
                 counts.skipped_by_source[src] = counts.skipped_by_source.get(src, 0) + 1
                 continue
             keys.add(key)
