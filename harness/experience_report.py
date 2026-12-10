@@ -30,10 +30,11 @@ Counting (S-GEN-075):
     or ticket after the finding was posted (its `event_at`; without one, only its own comment's).
     S-BA-006 per-finding dispositions don't reach the ledger, so they are not applied (stated in the
     report);
-  - defect item (`D-n`) and design request (`DR-n`) (docs/decisions.md, 2026-12-10): a verdict line
-    resolved to its comment naming its ID, then a `/review` item verdict on the posting run, then a
-    verdict label (not withdrawn) or `/review` run verdict on the posting run, on the same PR or
-    ticket for a label. Merges and closes judge PRs, never items (S-GEN-071 Readers);
+  - defect item (`D-n`) and design request (`DR-n`): only a verdict line naming its ID resolved to its
+    comment (docs/decisions.md, 2026-12-10, revisited; S-DEV Assumption 25). A label never judges an
+    item: it judges a whole run and would confirm every item in it at once. A `/review` comment
+    (log_review.py) is no verdict line, so neither its run verdict nor its item verdicts judge an
+    item. Merges and closes judge PRs, never items (S-GEN-071 Readers);
 - a finding on a human PR (subject run = the reviewer's own run, S-GEN-074) counts only in the
   reviewer's findings by verdict: never a class, so never recurring (S-GEN-075 Class key);
 - failed checks, review rounds and harness refusals count when they happen; questions are harvested
@@ -93,10 +94,8 @@ UNKNOWN_VERSION = "(run not in ledger)"
 OTHER = "other"
 PR_REF = re.compile(r"^([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[0-9]{1,10})(?![0-9])")
 TIMESTAMP = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
-# Verdict sources (S-GEN-071): precision readers take labels and verdict lines, never merges or closes.
-LABEL_SOURCES = {"label", "digest_tick"}
-REMOVAL_SOURCES = {"unlabel", "digest_tick"}
-LEGACY_SOURCES = {"comment", "cli"}       # log_review.py's /review
+# Verdict source (S-GEN-071): items and findings take verdict lines only; labels, `/review`
+# comments, merges and closes judge no item.
 LINE = "verdict_line"
 REVIEW_LINE = "review"
 # Item IDs the write stage numbers (S-GEN-071 Item IDs); any other ID is a content-derived finding_id.
@@ -200,14 +199,11 @@ class Report:
         """Index the verdict records the item verdicts read (S-GEN-071), each list oldest first:
         - lines[(comment ref, item ID)] and lines_on[(PR or ticket, item ID)]: (verdict_at, value) of
           verdict lines, by the comment they resolve to and by where they were posted;
-        - review_lines[comment ref]: `verdict review` lines on that staff-review comment;
-        - labels[(PR or ticket, run)]: verdict labels not withdrawn since, and runs[run]: `/review`
-          run verdicts; legacy_items[(run, item ID)]: `/review` item verdicts."""
+        - review_lines[comment ref]: `verdict review` lines on that staff-review comment.
+        Labels and `/review` comments judge no item, so they are not indexed."""
         self.lines, self.lines_on = defaultdict(list), defaultdict(list)
-        self.review_lines, self.labels = defaultdict(list), defaultdict(list)
-        self.legacy_runs, self.legacy_items = defaultdict(list), defaultdict(list)
+        self.review_lines = defaultdict(list)
         recs = sorted(self.verdict_records, key=lambda v: (v["verdict_at"], v["source"]["ref"] or "", v["logged_at"]))
-        withdrawn = {v["withdraws"] for v in recs if v["source"]["type"] in REMOVAL_SOURCES and v.get("withdraws")}
         for v in recs:
             kind, value, at = v["source"]["type"], v["human_verdict"], v["verdict_at"]
             if value not in VERDICT_STATE:
@@ -219,12 +215,6 @@ class Report:
                 elif item:
                     self.lines[(comment, item)].append((at, value))
                     self.lines_on[(v["item_ref"][0], item)].append((at, value))
-            elif kind in LABEL_SOURCES and v["run_id"] and v["source"]["ref"] not in withdrawn:
-                self.labels[(v["target_ref"], v["run_id"])].append((at, value))
-            elif kind in LEGACY_SOURCES and v["run_id"]:
-                self.legacy_runs[v["run_id"]].append((at, value))
-                for item, verdict in (v.get("items") or {}).items():
-                    self.legacy_items[(v["run_id"], item)].append((at, verdict))
 
     @staticmethod
     def comment_ref(url):
@@ -252,14 +242,10 @@ class Report:
             named += [f for f in self.lines_on.get((m.group(1), fid), []) if f[0] > e["event_at"]]
         return self.latest(named, self.review_lines.get(comment))
 
-    def item_verdict(self, e, run_id):
-        """Defect items and design requests (docs/decisions.md, 2026-12-10): their own line first, else
-        a verdict label on the posting run; `/review` verdicts rank as a line or a label would."""
-        comment, iid = e["item_ref"][0], e["item_ref"][-1]
-        m = PR_REF.match(comment)
-        labels = list(self.labels.get((m.group(1), run_id), [])) if m else []
-        return self.latest(self.lines.get((comment, iid)), self.legacy_items.get((run_id, iid)),
-                           labels + self.legacy_runs.get(run_id, []))
+    def item_verdict(self, e):
+        """Defect items and design requests (docs/decisions.md, 2026-12-10, revisited): only their own
+        verdict line, resolved to their comment. Never a label or a `/review` verdict."""
+        return self.latest(self.lines.get((e["item_ref"][0], e["item_ref"][-1])))
 
     @staticmethod
     def state_of(verdict):
@@ -314,7 +300,7 @@ class Report:
                 own = subject == e["source_run_id"]
             else:
                 agent, checklist = e["agent"], None
-                state = self.state_of(self.item_verdict(e, subject)) if source in GATED else None
+                state = self.state_of(self.item_verdict(e)) if source in GATED else None
             m = PR_REF.match(e["item_ref"][0])
             event_at = e.get("event_at")
             items.append({
@@ -459,8 +445,8 @@ def full(rep, fmt):
     if awaiting:
         table(doc, ["Agent", "Source", "No verdict yet"], [[a, s, n] for (a, s), n in sorted(awaiting.items())])
     doc.para("Reviewer findings take verdict lines only: a line naming the finding, else a `verdict review` "
-             "line on its comment; a label never judges a finding. Defect items and design requests: their own "
-             "line, else a verdict label on the posting run. Per-finding dispositions (S-BA-006 "
+             "line on its comment. Defect items and design requests: only their own line. A label or a "
+             "`/review` comment never judges a finding or an item. Per-finding dispositions (S-BA-006 "
              "`review_dispositions`) don't reach the ledger: not applied.")
 
     doc.heading("Undated items")

@@ -130,8 +130,9 @@ class KeysAndDates(Base):
 
     def test_as_of_date_ignores_later_entries(self):
         later = DAY + datetime.timedelta(days=1)
+        confirm = dict(line(3, 5, "DEF-001", "accepted", run_id="r1"), logged_at=ts(later, 12), verdict_at=ts(later, 11))
         entries = [run("r1"), review(1, 11), review(2, 12, day=later), run("r2", day=later),
-                   exp("defect_item", [comment(3, 5), "DEF-001"], ["kind_a"]), verdict("r1", "accepted", day=later)]
+                   exp("defect_item", [comment(3, 5), "DEF-001"], ["kind_a"]), confirm]
         before = self.report(entries)
         self.assertEqual(sorted(i["unit"] for i in before.items), [f"{REPO}#1", f"{REPO}#3"])
         self.assertEqual(set(before.runs), {"r1"})
@@ -296,37 +297,47 @@ class VerdictGating(Base):
         self.assertEqual({i["ref"][0]: i["state"] for i in rep.items},
                          {comment(2, 60): "no verdict yet", comment(2, 62): "confirmed"})
 
-    def test_defect_items_and_design_requests_own_line_else_label_on_the_posting_run(self):
-        # docs/decisions.md, 2026-12-10: judged like P-n drafts.
-        rep = self.report(self.entries() + [label(2, "r2", "accepted"), line(2, 60, "DEF-002", "rejected", run_id="r2"),
-                                            label(2, "r3", "rejected", n=2)])
+    def test_defect_items_and_design_requests_by_their_own_lines_only(self):
+        # docs/decisions.md, 2026-12-10, revisited: only an item's own verdict line judges it.
+        rep = self.report(self.entries() + [line(2, 60, "DEF-001", "accepted", run_id="r2"),
+                                            line(2, 60, "DEF-002", "rejected", run_id="r2", n=901),
+                                            line(2, 61, "DR-001", "accepted", run_id="r3", n=902)])
         state = {i["ref"][-1]: (i["state"], i["counting"]) for i in rep.items if i["source"] in er.GATED}
         self.assertEqual((state["DEF-001"], state["DEF-002"], state["DR-001"]),
-                         (("confirmed", True), ("rejected", False), ("rejected", False)))
-        # A label on another PR or ticket, or on another run, doesn't judge them.
-        rep = self.report(self.entries() + [label(3, "r2", "accepted"), label(2, "r1", "accepted")])
+                         (("confirmed", True), ("rejected", False), ("confirmed", True)))
+        # A line on a sibling item, or resolved to another comment, doesn't judge them.
+        rep = self.report(self.entries() + [line(2, 61, "DEF-001", "accepted", run_id="r3"),
+                                            line(2, 60, "DR-001", "accepted", run_id="r2", n=901)])
         self.assertFalse(any(i["counting"] for i in rep.items if i["source"] in ("defect_item", "design_request")))
 
-    def test_a_removed_label_is_withdrawn(self):
-        rep = self.report(self.entries() + [label(2, "r2", "accepted"), unlabel(2, "r2", 1)])
-        self.assertFalse(any(i["counting"] for i in rep.items if i["source"] == "defect_item"))
-        # The latest label not withdrawn stands.
-        rep = self.report(self.entries() + [label(2, "r2", "rejected", hour=11, n=2), label(2, "r2", "accepted"),
-                                            unlabel(2, "r2", 1)])
-        self.assertEqual({i["state"] for i in rep.items if i["source"] == "defect_item"}, {"rejected"})
+    def test_labels_never_judge_items(self):
+        # A label judges a whole run: on the posting run, another run or another PR, it judges no item.
+        for v in (label(2, "r2", "accepted"), label(2, "r3", "rejected", n=2), label(3, "r2", "accepted"),
+                  label(2, "r1", "accepted")):
+            rep = self.report(self.entries() + [v])
+            self.assertEqual({i["state"] for i in rep.items if i["source"] in ("defect_item", "design_request")},
+                             {"no verdict yet"})
+        # A removed label changes nothing either, and the item's own line stands beside any label.
+        rep = self.report(self.entries() + [label(2, "r2", "rejected"), unlabel(2, "r2", 1),
+                                            line(2, 60, "DEF-001", "accepted", run_id="r2")])
+        state = {i["ref"][-1]: i["state"] for i in rep.items if i["source"] == "defect_item"}
+        self.assertEqual(state, {"DEF-001": "confirmed", "DEF-002": "no verdict yet"})
 
     def test_merges_and_closes_judge_no_item(self):
         merge = recorded("merge", 2, "r2", "accepted", 13, f"https://github.com/{REPO}/pull/2#event-7")
         rep = self.report(self.entries() + [merge])
         self.assertFalse(any(i["counting"] for i in rep.items if i["source"] in er.GATED))
 
-    def test_review_command_verdicts_rank_as_a_label(self):
-        rep = self.report(self.entries() + [verdict("r2", "accepted", items={"DEF-002": "rejected"}),
-                                            verdict("r3", "edited")])
-        state = {i["ref"][-1]: (i["state"], i["counting"]) for i in rep.items if i["source"] in er.GATED}
-        self.assertEqual(state["DEF-001"], ("confirmed", True))
-        self.assertEqual(state["DEF-002"], ("rejected", False))
-        self.assertEqual(state["DR-001"], ("edited", False))
+    def test_review_command_verdicts_judge_no_item(self):
+        # A /review comment is no verdict line: neither its run verdict nor its per-item verdicts judge an item.
+        rep = self.report(self.entries() + [verdict("r2", "accepted", items={"DEF-001": "accepted", "DEF-002": "rejected"}),
+                                            verdict("r3", "accepted")])
+        self.assertEqual({i["state"] for i in rep.items if i["source"] in ("defect_item", "design_request")},
+                         {"no verdict yet"})
+        # Beside a line, the line decides.
+        rep = self.report(self.entries() + [verdict("r2", "accepted", items={"DEF-002": "accepted"}),
+                                            line(2, 60, "DEF-002", "rejected", run_id="r2")])
+        self.assertEqual(next(i["state"] for i in rep.items if i["ref"][-1] == "DEF-002"), "rejected")
 
     def test_subject_agent_and_checklist(self):
         rep = self.report(self.entries() + [line(1, 50, "review", "accepted")])

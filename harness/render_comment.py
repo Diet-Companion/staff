@@ -180,7 +180,7 @@ def items_block(agent, area, questions, args, **lists):
 
 def defect_block(agent, area, item_id, d, args):
     """The block of a requirement-defect comment, posted on the requirement's ticket: one `D-n` item
-    {id, target, kind} (S-BA-048), so a label or verdict line there finds the posting run."""
+    {id, target, kind} (S-BA-048), so a verdict line there resolves to this comment."""
     return items_block(agent, area, [], args, defect_items=[{"id": item_id, "target": d["target"], "kind": d["kind"]}])
 
 
