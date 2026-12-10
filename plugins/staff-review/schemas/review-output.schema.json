@@ -131,6 +131,7 @@
       "then": {
         "required": ["proposed_changes", "test_conditions"],
         "properties": {
+          "questions": { "items": { "required": ["kind"], "properties": { "kind": { "enum": ["intent", "scope", "acceptance_criteria", "rules", "changes", "terms", "quality", "permissions", "priority"] } } } },
           "findings": {
             "items": {
               "required": ["rewording"],
@@ -192,6 +193,7 @@
       "if": { "properties": { "artifact_type": { "const": "tests" } } },
       "then": {
         "properties": {
+          "questions": { "items": { "properties": { "kind": { "enum": ["oracle", "coverage", "environment", "charter"] } } } },
           "findings": {
             "items": {
               "required": ["suggestion"],
@@ -362,8 +364,8 @@
       "properties": {
         "id": { "type": "string", "maxLength": 12, "pattern": "^Q-[0-9]{3,}$" },
         "kind": {
-          "description": "requirements reviews only: the S-BA-006 field the answer settles (S-BA-014, S-BA-058; staff-review code list `questions.reviewer/requirements`). Optional in this shared schema, whose per-type branches the CLI copy drops; the requirements checklist always sets it. Other types leave it out: architecture and code questions are `clarification` by rule.",
-          "enum": ["intent", "scope", "acceptance_criteria", "rules", "changes", "terms", "quality", "permissions", "priority"]
+          "description": "What the answer settles, from the review type's code list (staff-review `questions`): for requirements, required, the S-BA-006 field (S-BA-014, S-BA-058); for tests, optional, the S-QA-055 kind. The type branches below narrow the enum, and prepare_agent.py lifts them into the CLI schema. Architecture and code questions leave it out: they are `clarification` by rule.",
+          "enum": ["intent", "scope", "acceptance_criteria", "rules", "changes", "terms", "quality", "permissions", "priority", "oracle", "coverage", "environment", "charter"]
         },
         "key": { "$ref": "#/$defs/key" },
         "blocks": {

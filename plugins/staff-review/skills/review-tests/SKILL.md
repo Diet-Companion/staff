@@ -64,7 +64,7 @@ For TR-1, open the cited source and compare the value key by key: the AC `then` 
 - **Finding ID:** `TR-n|<test ID>|<primary cited ID>`. The test ID is test ID v1. For a finding that isn't on one test, use the file path. The primary cited ID is the source the test cites. Without one, use the S-ID of the broken rule, for example `S-QA-006`.
 - **`classification`:** always `issue`.
 - **Secrets in tests (TR-8):** name only the location, and say "details withheld (S-SEC-011)".
-- **Questions:** S-BA-014 form. A suspected wrong source (two readings of a value, or an AC against a rule) is a question for the human. They may label it `qa:source-wrong` (S-QA-009, S-QA-011).
+- **Questions:** S-BA-014 form, with `kind`, what the answer settles: `oracle` (the expected result), `coverage` (what to test), `environment` (where or with what data it runs) or `charter` (S-QA-055). A suspected wrong source (two readings of a value, or an AC against a rule) is a question for the human. They may label it `qa:source-wrong` (S-QA-009, S-QA-011).
 
 ## Prerequisites and retrieval (S-QA-020, S-QA-044, S-QA-047)
 
