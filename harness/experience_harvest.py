@@ -549,22 +549,6 @@ class Counts:
                 for s, v in self.sources.items()}
 
 
-def agent_pr_owner(pull, repo, identities, code_lists):
-    """(identity, agent) when the PR is an agent PR (S-DEVOPS-061): its head branch is under an
-    agent/* prefix and its author is the identity owning that prefix. "spoofed" when the branch
-    is under a prefix but the author or head repo isn't; None for any other PR."""
-    for rx, identity, agent in PREFIXES:
-        m = rx.match(pull["head_ref"])
-        if not m:
-            continue
-        agent = agent or m.group(1)
-        if (pull["head_repo"] != repo or pull["author"] not in identities.get(identity, set())
-                or agent not in code_lists.agents(identity)):
-            return "spoofed"
-        return identity, agent
-    return None
-
-
 # --- harvest ----------------------------------------------------------------------------------
 
 class Harvest:
@@ -614,7 +598,19 @@ class Harvest:
     # agent PRs and attribution
 
     def prefix_owner(self, pull):
-        return agent_pr_owner(pull, self.reader.repo, self.identities, self.code_lists)
+        """(identity, agent) when the PR is an agent PR (S-DEVOPS-061): its head branch is under an
+        agent/* prefix and its author is the identity owning that prefix. "spoofed" when the branch
+        is under a prefix but the author or head repo isn't; None for any other PR."""
+        for rx, identity, agent in PREFIXES:
+            m = rx.match(pull["head_ref"])
+            if not m:
+                continue
+            agent = agent or m.group(1)
+            if (pull["head_repo"] != self.reader.repo or pull["author"] not in self.identities.get(identity, set())
+                    or agent not in self.code_lists.agents(identity)):
+                return "spoofed"
+            return identity, agent
+        return None
 
     def attribution(self, c, block, reviewer):
         """(plugin, agent, area) for a block whose author and agent fields pass the S-GEN-074
@@ -866,10 +862,8 @@ class Harvest:
 
 # --- last covered day -------------------------------------------------------------------------
 
-def last_covered(api, repo, workflow=WORKFLOW_FILE, branch="main", exclude_run=None, artifact=ARTIFACT_NAME,
-                 job_names=JOB_NAMES):
-    """The date in the artifact of the last fully successful run, "none", or "missing". The verdict
-    recorder (verdict_record.py) passes its own workflow, artifact and job names."""
+def last_covered(api, repo, workflow=WORKFLOW_FILE, branch="main", exclude_run=None):
+    """The date in the artifact of the last fully successful run, "none", or "missing"."""
     if not REPO_RE.match(repo or ""):
         raise HarnessError("input_invalid", "repo is not OWNER/NAME")
     runs = api.pages(f"repos/{repo}/actions/workflows/{workflow}/runs",
@@ -880,16 +874,16 @@ def last_covered(api, repo, workflow=WORKFLOW_FILE, branch="main", exclude_run=N
             continue
         jobs = api.pages(f"repos/{repo}/actions/runs/{run['id']}/jobs", key="jobs")
         conclusions = {j.get("name"): j.get("conclusion") for j in jobs}
-        if any(conclusions.get(name) != "success" for name in job_names):
+        if any(conclusions.get(name) != "success" for name in JOB_NAMES):
             continue
-        return _artifact_date(api, repo, run["id"], artifact)
+        return _artifact_date(api, repo, run["id"])
     return "none"
 
 
-def _artifact_date(api, repo, run_id, artifact=ARTIFACT_NAME):
+def _artifact_date(api, repo, run_id):
     try:
         arts = [a for a in api.pages(f"repos/{repo}/actions/runs/{run_id}/artifacts", key="artifacts")
-                if a.get("name") == artifact and not a.get("expired")]
+                if a.get("name") == ARTIFACT_NAME and not a.get("expired")]
         if len(arts) != 1 or not isinstance(arts[0].get("id"), int) or (arts[0].get("size_in_bytes") or 0) > 4096:
             return "missing"
         data = api.raw(f"repos/{repo}/actions/artifacts/{arts[0]['id']}/zip")

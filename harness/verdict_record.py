@@ -2,9 +2,10 @@
 
 Turns the human's verdict events in the product repo into `verdict_update` records (S-GEN-029,
 S-GEN-031) for the `record` job. Runs in the product repo's `staff-verdict-record` workflow,
-`verdicts` job, with a read-only token: it reads the repo only through `gh api` GETs (experience
-harvest's GhApi: paginated, backoff on rate limits and server errors, fail closed), never the
-ledger. Records hold only refs, IDs, logins, fixed values and times; no issue or comment text is
+`verdicts` job, with a read-only token: it reads the repo only through `gh api` GETs (a copy of the
+experience harvest's GhApi: paginated, backoff on rate limits and server errors, fail closed),
+never the ledger. It imports nothing from experience_harvest.py, so a harvest-only change stays an
+eval-free patch (S-GEN-022); the shared pieces are copied below and marked. Records hold only refs, IDs, logins, fixed values and times; no issue or comment text is
 ever kept (S-SEC-001). The records go to `record` only as a sealed hand-off (handoff.py seal,
 producer `router`: this job stands in for the router's verdict path, S-DEVOPS-060 Callers).
 
@@ -14,7 +15,7 @@ the account ID and the time are the event's own:
          as `accepted` (S-BA-042: taken as is), verdict:rejected as `rejected`, verdict:duplicate
          and verdict:unclear as themselves. Any other `verdict:*` value is dropped. An `unlabeled`
          event is skipped and counted (`label_removed`): the ledger has no retraction yet.
-  merge  a `merged` event of an agent PR (experience_harvest.PREFIXES, author = the identity that
+  merge  a `merged` event of an agent PR (the harvest's PREFIXES, author = the identity that
          owns the prefix): `accepted` when every PR commit is the owning identity's and carries a
          Staff-Run-Id trailer, else `edited` (the human changed it before merging).
   close  a `closed` event of an agent PR that the close didn't merge: `rejected`.
@@ -42,7 +43,7 @@ items (calibration items, labelled rules, assignment batches: S-GEN-068, -071), 
 values never come from the product repo and go only to the eval runner. This script refuses to
 run on `staff-evals-private`, and never emits a label value for an item there.
 
-Window: experience_harvest.compute_window (S-DEVOPS-061 rules): whole UTC days, oldest first, from
+Window: a copy of the harvest's compute_window (S-DEVOPS-061 rules): whole UTC days, oldest first, from
 the day after the last covered day, at most 7 days per run, never past yesterday; an operator
 dispatch sets the first and last day; the last covered day only moves forward. It is read from this
 workflow's own `verdict-last-covered-day` artifact.
@@ -58,15 +59,22 @@ CLI:
 """
 import argparse
 import datetime as dt
+import io
 import json
 import os
 import re
+import subprocess
+import time
+import zipfile
 
-import experience_harvest as eh
 from common import HarnessError, run_main
 from contract import load_identities, load_operator_ids
 from redact_check import scan
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+STAFF_ROOT = os.path.dirname(HERE)
+OPERATORS_PATH = os.path.join(STAFF_ROOT, "governance", "operators.yml")
+IDENTITIES_PATH = os.path.join(STAFF_ROOT, "governance", "identities.yml")
 CHECK_NAME = "verdict-record"
 CHECK_VERSION = "1"
 WORKFLOW_FILE = "staff-verdict-record.yml"
@@ -79,12 +87,251 @@ LABEL_PREFIX = "verdict:"
 # S-GEN-071 label values as the ledger stores them. confirmed = accepted (docs/measurement.md, S-BA-042).
 LABEL_VERDICTS = {"confirmed": "accepted", "rejected": "rejected", "duplicate": "duplicate",
                   "unclear": "unclear"}
-WORKING_IDENTITIES = eh.WORKING_IDENTITIES
 FOOTER = re.compile(r"^Staff-Run-Id:[ \t]*([A-Za-z0-9][A-Za-z0-9._-]{0,63})[ \t]*$", re.M)
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 # Events with the same second as the merge are the merge's own close.
 MERGE_CLOSE_SLACK = dt.timedelta(seconds=5)
 
+
+# --- copied from experience_harvest.py --------------------------------------------------------
+# Copied, not imported: S-GEN-022 keeps a harvest-only change an eval-free patch only while no other
+# staff-core code imports the harvest check's files. Keep these in step with the harvest by hand: the
+# window rules (S-DEVOPS-061), the read-only client, the trailer rule (S-GEN-029), the agent branch
+# prefixes (S-DEVOPS-019) and the last-covered-day artifact. Only the workflow, artifact and job names
+# differ (above).
+
+MAX_DAYS = 7                           # starting value (docs/decisions.md, 2026-12-05), as the harvest
+DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+TRAILER = re.compile(r"^Staff-Run-Id:[ \t]*(\S+)[ \t]*$")
+ARTIFACT_FILE = "last-covered-day.txt"
+# Branch prefixes (S-DEVOPS-019): (pattern, identity, agent or None for the captured group).
+PREFIXES = [
+    (re.compile(r"^agent/analyst/."), "staff-product", "analyst"),
+    (re.compile(r"^agent/knowledge-drafting/."), "staff-product", "knowledge-drafting"),
+    (re.compile(r"^agent/architect/."), "staff-engineering", "architect"),
+    (re.compile(r"^agent/arch-upkeep/."), "staff-engineering", "arch-upkeep"),
+    (re.compile(r"^agent/developer/."), "staff-engineering", "developer"),
+    (re.compile(r"^agent/dev-upkeep/."), "staff-engineering", "dev-upkeep"),
+    (re.compile(r"^agent/devops/."), "staff-engineering", "devops"),
+    (re.compile(r"^agent/ci-upkeep/."), "staff-engineering", "ci-upkeep"),
+    (re.compile(r"^agent/(test-gen-[a-z]+)/."), "staff-qa", None),
+    (re.compile(r"^agent/ci-healer/."), "staff-qa", "ci-healer"),
+    (re.compile(r"^agent/exploratory/."), "staff-qa", "exploratory"),
+]
+WORKING_IDENTITIES = ("staff-product", "staff-engineering", "staff-qa")
+
+
+def parse_day(text, what="day"):
+    if not isinstance(text, str) or not DATE_RE.match(text):
+        raise HarnessError("window_invalid", f"{what} is not YYYY-MM-DD")
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        raise HarnessError("window_invalid", f"{what} is not a calendar date") from None
+
+
+def parse_ts(text):
+    """A code-host timestamp as an aware UTC datetime, or None."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return dt.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def day_start(day):
+    return dt.datetime(day.year, day.month, day.day, tzinfo=dt.timezone.utc)
+
+
+def iso(ts):
+    return ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def compute_window(mode, today, last_covered, first_day=None, last_day=None):
+    """(first, last, new_last_covered). first/last are None when there is nothing to cover.
+
+    last_covered: a date, "none" (no fully successful run yet) or "missing" (a fully successful
+    run exists but its artifact can't be read)."""
+    yesterday = today - dt.timedelta(days=1)
+    old = last_covered if isinstance(last_covered, dt.date) else None
+    if mode == "schedule":
+        if last_covered == "missing":
+            raise HarnessError("artifact_missing",
+                               "the last fully successful run has no readable last-covered-day artifact; "
+                               "an operator dispatch sets the range (S-DEVOPS-061)")
+        first = old + dt.timedelta(days=1) if old else yesterday
+        last = min(first + dt.timedelta(days=MAX_DAYS - 1), yesterday)
+        if first > last:
+            return None, None, old
+        return first, last, last
+    if mode != "dispatch":
+        raise HarnessError("window_invalid", "mode is schedule or dispatch")
+    if first_day is None or last_day is None:
+        raise HarnessError("window_invalid", "a dispatch sets first_day and last_day")
+    if first_day > last_day:
+        raise HarnessError("window_invalid", "first_day is after last_day")
+    if first_day > yesterday:
+        raise HarnessError("window_invalid", "the range starts after yesterday")
+    last = min(last_day, first_day + dt.timedelta(days=MAX_DAYS - 1), yesterday)
+    return first_day, last, max(old, last) if old else last
+
+
+def in_window(ts, first, last):
+    return ts is not None and first <= ts.date() <= last
+
+
+RETRYABLE = re.compile(r"(?i)rate limit|secondary rate|abuse|HTTP 5[0-9][0-9]|timed out|timeout|"
+                       r"connection reset|EOF")
+
+
+def _gh(args):
+    proc = subprocess.run(["gh", *args], capture_output=True, timeout=120)
+    return proc.returncode, proc.stdout, proc.stderr.decode("utf-8", "replace")
+
+
+class GhApi:
+    """Read-only `gh api` GETs with the token in GH_TOKEN. Paginates with page/per_page, backs
+    off on rate limits and server errors, and fails closed (input_fetch_failed) on anything else.
+    Error details never include response bodies."""
+
+    PER_PAGE = 100
+    MAX_PAGES = 100
+
+    def __init__(self, run=_gh, sleep=time.sleep, retries=5, base_delay=2.0):
+        self.run, self.sleep, self.retries, self.base_delay = run, sleep, retries, base_delay
+        self.calls = 0
+
+    def _call(self, args, what):
+        for attempt in range(self.retries + 1):
+            self.calls += 1
+            code, out, err = self.run(args)
+            if code == 0:
+                return out
+            if attempt < self.retries and RETRYABLE.search(err or ""):
+                self.sleep(min(60.0, self.base_delay * 2 ** attempt))
+                continue
+            break
+        raise HarnessError("input_fetch_failed", f"{what} failed")
+
+    def raw(self, path, params=None):
+        args = ["api", "-X", "GET", path, "-H", "Accept: application/vnd.github+json"]
+        for key, value in (params or {}).items():
+            args += ["-f", f"{key}={value}"]
+        return self._call(args, f"GET {path.split('?')[0]}")
+
+    def get(self, path, params=None):
+        try:
+            return json.loads(self.raw(path, params))
+        except ValueError:
+            raise HarnessError("input_fetch_failed", f"GET {path} returned no JSON") from None
+
+    def pages(self, path, params=None, key=None, stop=None):
+        """Every item over all pages. `key` names the list in an object response; `stop(item)`
+        ends the walk early (for lists sorted newest first)."""
+        out = []
+        for page in range(1, self.MAX_PAGES + 1):
+            data = self.get(path, {**(params or {}), "per_page": self.PER_PAGE, "page": page})
+            items = data.get(key) if key and isinstance(data, dict) else data
+            if not isinstance(items, list):
+                raise HarnessError("input_fetch_failed", f"GET {path} returned no list")
+            for item in items:
+                if stop and stop(item):
+                    return out
+                out.append(item)
+            if len(items) < self.PER_PAGE:
+                return out
+        raise HarnessError("input_fetch_failed", f"GET {path}: more than {self.MAX_PAGES} pages")
+
+
+def _account(user):
+    return user.get("id") if isinstance(user, dict) and isinstance(user.get("id"), int) else None
+
+
+def trailer_run_id(message):
+    """The Staff-Run-Id trailer of a commit message (S-GEN-029), or None. Only the last paragraph
+    holds trailers, and exactly one valid value must be there."""
+    paras = [p for p in re.split(r"\n[ \t]*\n", (message or "").strip()) if p.strip()]
+    if not paras:
+        return None
+    found = [m.group(1) for m in (TRAILER.match(l) for l in paras[-1].splitlines()) if m]
+    return found[0] if len(found) == 1 and RUN_ID.match(found[0]) else None
+
+
+def plugin_agents(staff_root=STAFF_ROOT):
+    """{identity: set of agents} from the working plugins' code lists in this staff checkout
+    (the harvest's CodeLists.agents)."""
+    out = {}
+    for plugin in WORKING_IDENTITIES:
+        path = os.path.join(staff_root, "plugins", plugin, "schemas", "code-lists.json")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as fh:
+                out[plugin] = set(json.load(fh).get("agents") or [])
+    return out
+
+
+def agent_pr_owner(pull, repo, identities, agents):
+    """(identity, agent) when the PR is an agent PR (S-DEVOPS-061): its head branch is under an
+    agent/* prefix and its author is the identity owning that prefix. "spoofed" when the branch
+    is under a prefix but the author or head repo isn't; None for any other PR. (The harvest's
+    Harvest.prefix_owner.)"""
+    for rx, identity, agent in PREFIXES:
+        m = rx.match(pull["head_ref"])
+        if not m:
+            continue
+        agent = agent or m.group(1)
+        if (pull["head_repo"] != repo or pull["author"] not in identities.get(identity, set())
+                or agent not in agents.get(identity, set())):
+            return "spoofed"
+        return identity, agent
+    return None
+
+
+def last_covered(api, repo, workflow=WORKFLOW_FILE, branch="main", exclude_run=None):
+    """The date in the artifact of the last fully successful run, "none", or "missing"."""
+    if not REPO_RE.match(repo or ""):
+        raise HarnessError("input_invalid", "repo is not OWNER/NAME")
+    runs = api.pages(f"repos/{repo}/actions/workflows/{workflow}/runs",
+                     {"branch": branch, "status": "success"}, key="workflow_runs")
+    for run in sorted(runs, key=lambda r: (r.get("created_at") or "", r.get("id") or 0), reverse=True):
+        if str(run.get("id")) == str(exclude_run) or run.get("path") != f".github/workflows/{workflow}" \
+                or run.get("event") not in ("schedule", "workflow_dispatch") or run.get("head_branch") != branch:
+            continue
+        jobs = api.pages(f"repos/{repo}/actions/runs/{run['id']}/jobs", key="jobs")
+        conclusions = {j.get("name"): j.get("conclusion") for j in jobs}
+        if any(conclusions.get(name) != "success" for name in JOB_NAMES):
+            continue
+        return _artifact_date(api, repo, run["id"])
+    return "none"
+
+
+def _artifact_date(api, repo, run_id):
+    try:
+        arts = [a for a in api.pages(f"repos/{repo}/actions/runs/{run_id}/artifacts", key="artifacts")
+                if a.get("name") == ARTIFACT_NAME and not a.get("expired")]
+        if len(arts) != 1 or not isinstance(arts[0].get("id"), int) or (arts[0].get("size_in_bytes") or 0) > 4096:
+            return "missing"
+        data = api.raw(f"repos/{repo}/actions/artifacts/{arts[0]['id']}/zip")
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            infos = zf.infolist()
+            if len(infos) != 1 or infos[0].filename != ARTIFACT_FILE or infos[0].file_size > 64:
+                return "missing"
+            text = zf.read(infos[0]).decode("ascii").strip()
+        parse_day(text)
+        return text
+    except (HarnessError, zipfile.BadZipFile, UnicodeDecodeError, OSError, ValueError):
+        return "missing"
+
+
+def write_text(path, text, mode=0o644):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+# --- reader ------------------------------------------------------------------------------------
 
 def footer_run_id(body):
     """The run in a staff comment's footer (render_comment.footer), or None. Every footer line in
@@ -98,7 +345,7 @@ class Reader:
     Comment bodies and commit messages are reduced on read to their run IDs."""
 
     def __init__(self, api, repo):
-        if not eh.REPO_RE.match(repo or ""):
+        if not REPO_RE.match(repo or ""):
             raise HarnessError("input_invalid", "repo is not OWNER/NAME")
         if repo.split("/", 1)[1] == EVAL_REPO:
             raise HarnessError("input_invalid", "labelled items are never recorded here (S-GEN-068, S-GEN-071)")
@@ -111,7 +358,7 @@ class Reader:
         stop_at = since - dt.timedelta(days=1)
 
         def older(e):
-            ts = eh.parse_ts(e.get("created_at"))
+            ts = parse_ts(e.get("created_at"))
             return ts is not None and ts < stop_at
         out = []
         for e in self.api.pages(f"repos/{self.repo}/issues/events", stop=older):
@@ -121,8 +368,8 @@ class Reader:
             out.append({
                 "id": e["id"], "event": e.get("event"), "number": issue["number"],
                 "is_pr": issue.get("pull_request") is not None,
-                "actor": eh._account(actor), "login": actor.get("login") if isinstance(actor.get("login"), str) else None,
-                "created_at": eh.parse_ts(e.get("created_at")),
+                "actor": _account(actor), "login": actor.get("login") if isinstance(actor.get("login"), str) else None,
+                "created_at": parse_ts(e.get("created_at")),
                 "label": (e.get("label") or {}).get("name") if isinstance(e.get("label"), dict) else None,
             })
         return out
@@ -134,16 +381,16 @@ class Reader:
             self._pulls[number] = {
                 "number": p.get("number"), "head_ref": head.get("ref") or "",
                 "head_repo": ((head.get("repo") or {}).get("full_name")) or "",
-                "author": eh._account(p.get("user")), "merged_at": eh.parse_ts(p.get("merged_at"))}
+                "author": _account(p.get("user")), "merged_at": parse_ts(p.get("merged_at"))}
         return self._pulls[number]
 
     def pr_commits(self, number):
         """[{author, committed_at, run_id}] in the PR's commit order."""
         if number not in self._commits:
             self._commits[number] = [
-                {"author": eh._account(c.get("author")),
-                 "committed_at": eh.parse_ts(((c.get("commit") or {}).get("committer") or {}).get("date")),
-                 "run_id": eh.trailer_run_id((c.get("commit") or {}).get("message"))}
+                {"author": _account(c.get("author")),
+                 "committed_at": parse_ts(((c.get("commit") or {}).get("committer") or {}).get("date")),
+                 "run_id": trailer_run_id((c.get("commit") or {}).get("message"))}
                 for c in self.api.pages(f"repos/{self.repo}/pulls/{number}/commits")]
         return self._commits[number]
 
@@ -154,7 +401,7 @@ class Reader:
             for c in self.api.pages(f"repos/{self.repo}/issues/{number}/comments"):
                 run_id = footer_run_id(c.get("body"))
                 if run_id is not None:
-                    out.append({"author": eh._account(c.get("user")), "created_at": eh.parse_ts(c.get("created_at")),
+                    out.append({"author": _account(c.get("user")), "created_at": parse_ts(c.get("created_at")),
                                 "run_id": run_id})
             self._comments[number] = out
         return self._comments[number]
@@ -180,12 +427,12 @@ class Counts:
 
 
 class Recorder:
-    def __init__(self, reader, operators, identities, code_lists, run_id):
-        if not eh.RUN_ID.match(run_id or ""):
+    def __init__(self, reader, operators, identities, agents, run_id):
+        if not RUN_ID.match(run_id or ""):
             raise HarnessError("input_invalid", "run ID is not a run ID")
         if not operators:
             raise HarnessError("contract_invalid", "no operator account IDs (S-GEN-071)")
-        self.reader, self.operators, self.identities, self.code_lists = reader, operators, identities, code_lists
+        self.reader, self.operators, self.identities, self.agents = reader, operators, identities, agents
         self.run_id = run_id
         self.working = set().union(*(identities.get(i, set()) for i in WORKING_IDENTITIES))
         self.counts = Counts()
@@ -200,7 +447,7 @@ class Recorder:
     def emit(self, source, e, verdict, run_id):
         record = {"record_kind": "verdict_update", "run_id": run_id,
                   "target_ref": f"{self.reader.repo}#{e['number']}", "human_verdict": verdict, "items": {},
-                  "verdict_by": e["login"], "verdict_by_id": e["actor"], "verdict_at": eh.iso(e["created_at"]),
+                  "verdict_by": e["login"], "verdict_by_id": e["actor"], "verdict_at": iso(e["created_at"]),
                   "source": {"type": source, "ref": self.event_url(e)}}
         if scan(record):
             self.counts.drop(source, "redaction_hit")
@@ -232,7 +479,7 @@ class Recorder:
         return True
 
     def owner(self, number):
-        return eh.agent_pr_owner(self.reader.pull(number), self.reader.repo, self.identities, self.code_lists)
+        return agent_pr_owner(self.reader.pull(number), self.reader.repo, self.identities, self.agents)
 
     def commit_run(self, owner, number, until=None):
         """(run of the PR's last owning-identity commit with a trailer, every commit is one)."""
@@ -252,8 +499,8 @@ class Recorder:
     def run(self, first, last):
         if first is None:
             return []
-        events = sorted((e for e in self.reader.events_since(eh.day_start(first))
-                         if eh.in_window(e["created_at"], first, last)), key=lambda e: (e["created_at"], e["id"]))
+        events = sorted((e for e in self.reader.events_since(day_start(first))
+                         if in_window(e["created_at"], first, last)), key=lambda e: (e["created_at"], e["id"]))
         for e in events:
             if e["event"] in ("labeled", "unlabeled") and (e["label"] or "").startswith(LABEL_PREFIX):
                 self.label(e)
@@ -338,25 +585,25 @@ def summary_markdown(counts):
 
 
 def cmd_run(args, api=None):
-    today = eh.parse_day(args.today, "today") if args.today else dt.datetime.now(dt.timezone.utc).date()
-    lc = args.last_covered if args.last_covered in ("none", "missing") else eh.parse_day(args.last_covered,
+    today = parse_day(args.today, "today") if args.today else dt.datetime.now(dt.timezone.utc).date()
+    lc = args.last_covered if args.last_covered in ("none", "missing") else parse_day(args.last_covered,
                                                                                           "last covered day")
-    first_day = eh.parse_day(args.first_day, "first_day") if args.first_day else None
-    last_day = eh.parse_day(args.last_day, "last_day") if args.last_day else None
-    first, last, new_last = eh.compute_window(args.mode, today, lc, first_day, last_day)
-    reader = Reader(api or eh.GhApi(), args.repo)
+    first_day = parse_day(args.first_day, "first_day") if args.first_day else None
+    last_day = parse_day(args.last_day, "last_day") if args.last_day else None
+    first, last, new_last = compute_window(args.mode, today, lc, first_day, last_day)
+    reader = Reader(api or GhApi(), args.repo)
     rec = Recorder(reader, load_operator_ids(args.operators), load_identities(args.identities),
-                   eh.CodeLists(args.staff_root), args.run_id)
+                   plugin_agents(args.staff_root), args.run_id)
     records = rec.run(first, last)
     handoff = records + ([rec.counts_record()] if first is not None else [])
     counts = {"window": {"first_day": first.isoformat() if first else None,
                          "last_day": last.isoformat() if last else None},
               "last_covered_day": new_last.isoformat() if new_last else None,
               "records": len(records), "handoff": len(handoff), "sources": rec.counts.as_dict()}
-    eh.write_text(args.out_records, json.dumps(handoff, sort_keys=True) + "\n", 0o600)
-    eh.write_text(args.out_counts, json.dumps(counts, sort_keys=True) + "\n")
+    write_text(args.out_records, json.dumps(handoff, sort_keys=True) + "\n", 0o600)
+    write_text(args.out_counts, json.dumps(counts, sort_keys=True) + "\n")
     if new_last:
-        eh.write_text(args.out_last_covered, new_last.isoformat() + "\n")
+        write_text(args.out_last_covered, new_last.isoformat() + "\n")
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as fh:
             fh.write(summary_markdown(counts))
@@ -385,13 +632,12 @@ def main():
     r.add_argument("--out-counts", required=True)
     r.add_argument("--out-last-covered", required=True)
     r.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY"))
-    r.add_argument("--operators", default=eh.OPERATORS_PATH)
-    r.add_argument("--identities", default=eh.IDENTITIES_PATH)
-    r.add_argument("--staff-root", default=eh.STAFF_ROOT)
+    r.add_argument("--operators", default=OPERATORS_PATH)
+    r.add_argument("--identities", default=IDENTITIES_PATH)
+    r.add_argument("--staff-root", default=STAFF_ROOT)
     args = ap.parse_args()
     if args.cmd == "last-covered":
-        print(eh.last_covered(eh.GhApi(), args.repo, args.workflow, args.branch, args.exclude_run,
-                              artifact=ARTIFACT_NAME, job_names=JOB_NAMES))
+        print(last_covered(GhApi(), args.repo, args.workflow, args.branch, args.exclude_run))
     else:
         cmd_run(args)
 

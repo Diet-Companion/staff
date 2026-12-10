@@ -2,29 +2,61 @@
 run, the operator check by account ID, drops and skips, keys that make a window idempotent, the
 record step's checks for these records, and the run's own window plumbing. Text is synthetic."""
 import datetime as dt
+import io
 import json
 import os
 import tempfile
 import unittest
+import zipfile
 from types import SimpleNamespace
 
 from helpers import FIXTURES
-from test_experience_harvest import FakeGh, artifact_zip
 
 import append_run_log as arl
-import experience_harvest as eh
 import record
 import verdict_record as vr
 from common import HarnessError
 from contract import load_identities, load_operator_ids
 
-HARVEST = os.path.join(FIXTURES, "harvest")
+HARVEST = os.path.join(FIXTURES, "harvest")   # the harvest's operator and identity fixtures, read only
 OPERATORS = os.path.join(HARVEST, "operators.yml")     # test-operator, id 1001
 IDENTITIES = os.path.join(HARVEST, "identities.yml")   # product 2001, engineering 2002, qa 2003, review 2004
 R = "acme/shop"
 OP, ENG, PRODUCT, REVIEW = 1001, 2002, 2001, 2004
 D = dt.date
 NOW = "2026-12-10T04:00:00Z"
+
+
+class FakeGh:
+    """Serves fixture responses to GhApi as `gh api` would, page by page (as in the harvest tests)."""
+
+    def __init__(self, responses, raw=None):
+        self.responses, self.raw = responses, raw or {}
+
+    def __call__(self, args):
+        path = args[3]
+        params = dict(a.split("=", 1) for a in args[args.index(path) + 1:] if "=" in a and not a.startswith("Accept"))
+        if path in self.raw:
+            return 0, self.raw[path], ""
+        if path not in self.responses:
+            return 1, b"", "gh: Not Found (HTTP 404)"
+        data = self.responses[path]
+        if "page" in params:
+            size, page = int(params["per_page"]), int(params["page"])
+            cut = lambda items: items[(page - 1) * size: page * size]
+            if isinstance(data, list):
+                data = cut(data)
+            else:
+                key = next(k for k, v in data.items() if isinstance(v, list))
+                data = {**data, key: cut(data[key])}
+        return 0, json.dumps(data).encode(), ""
+
+
+def artifact_zip(text, name=vr.ARTIFACT_FILE):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(name, text)
+    return buf.getvalue()
 
 
 def user(account, login=None):
@@ -100,9 +132,9 @@ def fixture():
 
 
 def recorder(responses=None, run_id="700-1"):
-    api = eh.GhApi(run=FakeGh(responses or fixture()), sleep=lambda s: None)
+    api = vr.GhApi(run=FakeGh(responses or fixture()), sleep=lambda s: None)
     return vr.Recorder(vr.Reader(api, R), load_operator_ids(OPERATORS), load_identities(IDENTITIES),
-                       eh.CodeLists(), run_id)
+                       vr.plugin_agents(), run_id)
 
 
 DAY = D(2026, 12, 1)
@@ -207,15 +239,15 @@ class ReaderTest(unittest.TestCase):
 
     def test_refuses_the_eval_repo(self):
         with self.assertRaises(HarnessError):
-            vr.Reader(eh.GhApi(run=FakeGh({})), "acme/staff-evals-private")
+            vr.Reader(vr.GhApi(run=FakeGh({})), "acme/staff-evals-private")
         with self.assertRaises(HarnessError):
-            vr.Reader(eh.GhApi(run=FakeGh({})), "not a repo")
+            vr.Reader(vr.GhApi(run=FakeGh({})), "not a repo")
 
     def test_event_walk_stops_a_day_before_the_window(self):
         fx = fixture()
-        api = eh.GhApi(run=FakeGh(fx), sleep=lambda s: None)
+        api = vr.GhApi(run=FakeGh(fx), sleep=lambda s: None)
         api.PER_PAGE = 2
-        events = vr.Reader(api, R).events_since(eh.day_start(DAY))
+        events = vr.Reader(api, R).events_since(vr.day_start(DAY))
         self.assertEqual(events[-1]["id"], 1)               # the 11-29 event is past the stop
         self.assertNotIn(0, [e["id"] for e in events])
 
@@ -310,12 +342,12 @@ class CliTest(unittest.TestCase):
                     today="2026-12-02", run_id="700-1", out_records=os.path.join(tmp, "records.json"),
                     out_counts=os.path.join(tmp, "counts.json"), out_last_covered=os.path.join(tmp, "last.txt"),
                     summary=os.path.join(tmp, "summary.md"), operators=OPERATORS, identities=IDENTITIES,
-                    staff_root=eh.STAFF_ROOT)
+                    staff_root=vr.STAFF_ROOT)
         return SimpleNamespace(**{**base, **over})
 
     def test_run_writes_records_counts_and_last_covered_day(self):
         with tempfile.TemporaryDirectory() as tmp:
-            api = eh.GhApi(run=FakeGh(fixture()), sleep=lambda s: None)
+            api = vr.GhApi(run=FakeGh(fixture()), sleep=lambda s: None)
             counts = vr.cmd_run(self.args(tmp), api=api)
             self.assertEqual(counts["window"], {"first_day": "2026-12-01", "last_day": "2026-12-01"})
             self.assertEqual((counts["records"], counts["handoff"]), (5, 6))
@@ -334,7 +366,7 @@ class CliTest(unittest.TestCase):
     def test_scheduled_run_with_nothing_to_cover(self):
         with tempfile.TemporaryDirectory() as tmp:
             counts = vr.cmd_run(self.args(tmp, mode="schedule", last_covered="2026-12-01", first_day=None,
-                                          last_day=None), api=eh.GhApi(run=FakeGh({})))
+                                          last_day=None), api=vr.GhApi(run=FakeGh({})))
             self.assertEqual((counts["records"], counts["handoff"]), (0, 0))
 
     def test_last_covered_reads_this_workflows_artifact(self):
@@ -344,13 +376,42 @@ class CliTest(unittest.TestCase):
                 f"repos/{R}/actions/runs/5/jobs": {"jobs": [{"name": "verdicts", "conclusion": "success"},
                                                             {"name": "record", "conclusion": "success"}]},
                 f"repos/{R}/actions/runs/5/artifacts": {"artifacts": [
-                    {"id": 77, "name": eh.ARTIFACT_NAME, "size_in_bytes": 200},
+                    {"id": 77, "name": "experience-last-covered-day", "size_in_bytes": 200},
                     {"id": 78, "name": vr.ARTIFACT_NAME, "size_in_bytes": 200}]}}
         raw = {f"repos/{R}/actions/artifacts/78/zip": artifact_zip("2026-12-04\n"),
                f"repos/{R}/actions/artifacts/77/zip": artifact_zip("2026-11-01\n")}
-        api = eh.GhApi(run=FakeGh(runs, raw), sleep=lambda s: None)
-        self.assertEqual(eh.last_covered(api, R, vr.WORKFLOW_FILE, artifact=vr.ARTIFACT_NAME,
-                                         job_names=vr.JOB_NAMES), "2026-12-04")
+        api = vr.GhApi(run=FakeGh(runs, raw), sleep=lambda s: None)
+        self.assertEqual(vr.last_covered(api, R), "2026-12-04")
+
+
+class WindowTest(unittest.TestCase):
+    """The copy of the harvest's window rules (S-DEVOPS-061)."""
+    TODAY = D(2026, 12, 10)
+
+    def test_schedule_and_dispatch(self):
+        self.assertEqual(vr.compute_window("schedule", self.TODAY, D(2026, 12, 1)),
+                         (D(2026, 12, 2), D(2026, 12, 8), D(2026, 12, 8)))
+        self.assertEqual(vr.compute_window("schedule", self.TODAY, "none"), (D(2026, 12, 9), D(2026, 12, 9), D(2026, 12, 9)))
+        self.assertEqual(vr.compute_window("dispatch", self.TODAY, "none", D(2026, 11, 21), D(2026, 12, 9)),
+                         (D(2026, 11, 21), D(2026, 11, 27), D(2026, 11, 27)))
+        self.assertEqual(vr.compute_window("dispatch", self.TODAY, D(2026, 12, 9), D(2026, 11, 21), D(2026, 11, 27)),
+                         (D(2026, 11, 21), D(2026, 11, 27), D(2026, 12, 9)))
+
+    def test_fails_closed(self):
+        with self.assertRaises(HarnessError):
+            vr.compute_window("schedule", self.TODAY, "missing")
+        with self.assertRaises(HarnessError):
+            vr.compute_window("dispatch", self.TODAY, "none", D(2026, 12, 10), D(2026, 12, 11))
+
+
+class IsolationTest(unittest.TestCase):
+    def test_does_not_import_the_harvest_check(self):
+        """S-GEN-022: a harvest-only change stays eval-free only while no other staff-core code
+        imports the harvest check's files."""
+        with open(vr.__file__, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertNotRegex(source, r"(?m)^\s*(import|from)\s+experience_harvest\b")
+        self.assertNotRegex(source, r"(?m)^\s*(import|from)\s+experience_report\b")
 
 
 if __name__ == "__main__":
