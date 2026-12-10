@@ -18,7 +18,11 @@ The shared reviewer preloads only strategy-shared in its front matter. The harne
 adds the checklist skill for the run's artifact type with `--skill`, and narrows
 the CLI schema to that type with `--artifact-type`: `artifact_type` becomes a
 const and the type branch's `required` list is lifted to the top level, since the
-branch itself is one of the dropped top-level `allOf` entries.
+branch itself is one of the dropped top-level `allOf` entries. The branch's rules
+on the properties in LIFTED_RULES (its questions) are lifted too, as a nested
+`allOf` on that property, so a per-type question rule (for example a required
+`kind` for requirements reviews) binds the model's output, not only
+validate_output.py's check after it.
 """
 import argparse
 import os
@@ -29,6 +33,8 @@ from common import HarnessError, load_json, run_main, write_json
 READ_ONLY_TOOLS = {"Read", "Glob", "Grep"}
 CLI_UNSUPPORTED = {"$schema", "minContains", "maxContains"}
 CLI_UNSUPPORTED_TOP = {"allOf", "anyOf", "oneOf", "if", "then", "else", "not"}
+# Properties whose per-type branch rules the narrowed CLI schema keeps (S-BA-014 question form per type).
+LIFTED_RULES = ("questions",)
 
 ANALYST_CONTRACT = """\
 # Harness contract (staff harness, read stage)
@@ -314,7 +320,8 @@ def cli_schema(schema, artifact_type=None):
 
 
 def _narrow_to_type(full, top, artifact_type):
-    """Pin artifact_type and lift that type branch's `required` to the top level."""
+    """Pin artifact_type and lift that type branch's `required` to the top level, and its rules on the
+    LIFTED_RULES properties into those properties (nested `allOf`, which the API accepts)."""
     prop = full.get("properties", {}).get("artifact_type", {})
     if artifact_type not in prop.get("enum", []):
         raise HarnessError("agent_invalid", f"artifact type {artifact_type!r} is not in the schema")
@@ -325,7 +332,12 @@ def _narrow_to_type(full, top, artifact_type):
     for branch in full.get("allOf", []):
         cond = branch.get("if", {}).get("properties", {}).get("artifact_type", {})
         if cond.get("const") == artifact_type:
-            required += [k for k in branch.get("then", {}).get("required", []) if k not in required]
+            then = branch.get("then", {})
+            required += [k for k in then.get("required", []) if k not in required]
+            for name in LIFTED_RULES:
+                rule = (then.get("properties") or {}).get(name)
+                if isinstance(rule, dict) and name in top["properties"]:
+                    top["properties"][name] = {"allOf": [top["properties"][name], rule]}
     top["required"] = required
     return top
 
