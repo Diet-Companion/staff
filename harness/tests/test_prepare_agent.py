@@ -51,5 +51,62 @@ class PrepareAgentTest(unittest.TestCase):
         self.assertEqual(cli["type"], "object")
 
 
+class NarrowToTypeTest(unittest.TestCase):
+    """--artifact-type: the type branch's required list and its question rules bind the CLI schema."""
+    SCHEMA = {
+        "type": "object", "additionalProperties": False, "required": ["artifact_type", "questions"],
+        "properties": {
+            "artifact_type": {"enum": ["requirements", "tests", "code"]},
+            "questions": {"type": "array", "items": {"$ref": "#/$defs/question"}},
+            "findings": {"type": "array"}, "extra": {"type": "string"}},
+        "$defs": {"question": {"type": "object", "properties": {"id": {"type": "string"},
+                                                                "kind": {"enum": ["scope", "rules"]}}}},
+        "allOf": [
+            {"if": {"properties": {"artifact_type": {"const": "requirements"}}},
+             "then": {"required": ["extra"], "properties": {"questions": {"items": {"required": ["kind"]}},
+                                                             "findings": {"items": {"required": ["x"]}}}}},
+            {"if": {"properties": {"artifact_type": {"const": "tests"}}},
+             "then": {"properties": {"questions": {"items": {"properties": {"kind": {"enum": ["oracle"]}}}}}}},
+        ],
+    }
+
+    def validate(self, cli, doc):
+        import jsonschema
+        return [e.message for e in jsonschema.Draft7Validator(cli).iter_errors(doc)]
+
+    def test_requirements_branch_rules_are_lifted(self):
+        cli = cli_schema(self.SCHEMA, "requirements")
+        self.assertNotIn("allOf", cli)
+        self.assertEqual(cli["properties"]["artifact_type"], {"const": "requirements"})
+        self.assertEqual(cli["required"], ["artifact_type", "questions", "extra"])
+        self.assertEqual(cli["properties"]["questions"], {"allOf": [
+            {"type": "array", "items": {"$ref": "#/$defs/question"}}, {"items": {"required": ["kind"]}}]})
+        # Only question rules are lifted; other per-type property rules stay validate_output.py's.
+        self.assertEqual(cli["properties"]["findings"], {"type": "array"})
+        base = {"artifact_type": "requirements", "extra": "x"}
+        self.assertEqual(self.validate(cli, {**base, "questions": [{"id": "Q-001", "kind": "scope"}]}), [])
+        self.assertTrue(self.validate(cli, {**base, "questions": [{"id": "Q-001"}]}))
+
+    def test_each_type_gets_only_its_own_branch(self):
+        tests = cli_schema(self.SCHEMA, "tests")
+        self.assertEqual(tests["required"], ["artifact_type", "questions"])
+        self.assertEqual(tests["properties"]["questions"]["allOf"][1],
+                         {"items": {"properties": {"kind": {"enum": ["oracle"]}}}})
+        code = cli_schema(self.SCHEMA, "code")
+        self.assertEqual(code["properties"]["questions"], self.SCHEMA["properties"]["questions"])
+        self.assertEqual(cli_schema(self.SCHEMA)["properties"]["questions"], self.SCHEMA["properties"]["questions"])
+
+    def test_real_review_schema_still_narrows(self):
+        with open(os.path.join(PLUGINS, "staff-review", "schemas", "review-output.schema.json")) as fh:
+            import json
+            full = json.load(fh)
+        for t in full["properties"]["artifact_type"]["enum"]:
+            cli = cli_schema(full, t)
+            for kw in ("allOf", "anyOf", "oneOf", "if", "then", "else", "not"):
+                self.assertNotIn(kw, cli, t)
+        with self.assertRaises(HarnessError):
+            cli_schema(full, "poetry")
+
+
 if __name__ == "__main__":
     unittest.main()
