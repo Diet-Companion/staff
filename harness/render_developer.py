@@ -35,9 +35,12 @@ import yaml
 
 from common import REASONS, HarnessError, load_json, run_main, write_json
 from render_architect import fenced
-from render_comment import FOOTER_FORMATS, MAX_COMMENT_CHARS, esc, footer, ids, quote, render_questions
+from item_ids import Numbering
+from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, VERDICT_HINT, defect_block, esc, footer, ids, items_block,
+                            question_entries, quote, render_questions)
 from work_sandbox import check_result
 
+AGENT = "developer"
 TITLES = {"proposed": "draft change", "code_map": "code-map draft", "no_code": "no change proposed"}
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text); then comment `/developer` to continue. "
                "Choosing an option is your decision (S-DEV-001); the recommendation never applies by itself.")
@@ -128,7 +131,9 @@ def render_sandbox(result, sandbox_cmds):
     return out + ["", "The tests ran the proposed code on the sandbox runner, so treat this result as advisory.", ""]
 
 
-def render_main(data, meta, applied, sandbox, args):
+def render_main(data, meta, applied, sandbox, args, items=None):
+    """items: {"drafts": [(P-n, ref)], "design_requests": [DR-n]} from render(); none numbered when absent."""
+    items = items or {"drafts": [], "design_requests": []}
     r = meta["readiness"]
     out = [f"### Developer (stage {args.stage}): {TITLES[outcome(data)]}", "",
            f"Ticket kind: {esc(meta['ticket_kind'])} ({esc(meta['work'])}) · Area: {esc(meta['area'] or 'none')}"
@@ -155,10 +160,12 @@ def render_main(data, meta, applied, sandbox, args):
     if data["questions"]:
         out += render_questions(data["questions"], ANSWER_HINT) + [""]
     if data["design_requests"]:
+        drs = items["design_requests"] or [None] * len(data["design_requests"])
         out += ["#### Design requests (S-DEV-008)", ""]
-        out += [f"- **{esc(d['target'])}** ({esc(d['need'])}): {esc(d['missing'])} Evidence: {ids(d['evidence_refs'])}"
-                for d in data["design_requests"]]
-        out += ["", "To act on one, open a design-need ticket with `arch:design`.", ""]
+        out += [f"- {f'**{dr}** · ' if dr else ''}**{esc(d['target'])}** ({esc(d['need'])}): {esc(d['missing'])} "
+                f"Evidence: {ids(d['evidence_refs'])}" for dr, d in zip(drs, data["design_requests"])]
+        out += ["", "To act on one, open a design-need ticket with `arch:design`."
+                + (" " + VERDICT_HINT.format(id=drs[0]) if drs[0] else ""), ""]
     if data["assumptions"]:
         out += ["#### Assumptions", ""] + [f"- **{esc(a['id'])}**: {esc(a['text'])}" for a in data["assumptions"]] + [""]
     if data["defect_items"]:
@@ -171,7 +178,16 @@ def render_main(data, meta, applied, sandbox, args):
                 + ". Re-run the ticket privately to read them.", ""]
     if data["pr"]:
         out += [stage_note(args, sandbox), ""]
-    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args)]
+    if items["drafts"]:
+        out += [f"Draft item{'s' if len(items['drafts']) > 1 else ''}: "
+                + ", ".join(f"**{pid}** ({ref})" for pid, ref in items["drafts"]) + ". "
+                + VERDICT_HINT.format(id=items["drafts"][0][0]), ""]
+    # S-GEN-074 Agent attribution, S-DEV-039: the write stage's block names the run, the agent and the area.
+    block = items_block(AGENT, meta["area"], question_entries(data["questions"]), args,
+                        drafts=[{"id": pid, "ref": ref} for pid, ref in items["drafts"]],
+                        design_requests=[{"id": dr, "target": d["target"], "need": d["need"]}
+                                         for dr, d in zip(items["design_requests"], data["design_requests"])])
+    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", block]
     return "\n".join(out) + "\n"
 
 
@@ -224,21 +240,31 @@ def render_pr_body(data, meta, applied, sandbox, args):
     return "\n".join(out) + "\n"
 
 
-def render_defect(d, ticket, args):
-    out = [f"### Requirement-defect item: {esc(d['target'])} ({esc(d['kind'])})", "",
+def render_defect(d, ticket, args, did, area=None):
+    out = [f"### Requirement-defect item {did}: {esc(d['target'])} ({esc(d['kind'])})", "",
            f"From the Developer's run on {esc(ticket)} (S-DEV-008).", "",
            quote(d["text"]), "", f"Evidence: {ids(d['evidence_refs'])}", "",
-           "The Developer never edits requirements. Fix it through the Analyst or your own commit.", "", footer(args)]
+           "The Developer never edits requirements. Fix it through the Analyst or your own commit. "
+           + VERDICT_HINT.format(id=did), "", footer(args), "", defect_block(AGENT, area, did, d, args)]
     return "\n".join(out) + "\n"
 
 
-def render(data, meta, applied, sandbox, args, req_tickets):
-    files, routing = [("00-main.md", render_main(data, meta, applied, sandbox, args))], {"00-main.md": None}
+def render(data, meta, applied, sandbox, args, req_tickets, numbering=None):
+    """Files and their routing. Item IDs (S-GEN-071): the run's drafts (`P-n`: the change, the code-map
+    draft) and design requests (`DR-n`) on the run's ticket, each defect item (`D-n`) on the ticket it is
+    posted to, from `numbering` (item_ids.Numbering)."""
+    numbering = numbering or Numbering()
+    issue = getattr(args, "issue", None)
+    drafts = [(numbering.next(issue, "P"), ref) for ref, present in (("change", data["pr"]), ("code_map", data["code_map"]))
+              if present]
+    items = {"drafts": drafts, "design_requests": [numbering.next(issue, "DR") for _ in data["design_requests"]]}
+    files, routing = [("00-main.md", render_main(data, meta, applied, sandbox, args, items))], {"00-main.md": None}
     ticket = data["pr"]["ticket"] if data["pr"] else "this ticket"
     for n, d in enumerate(data["defect_items"], start=1):
         name = f"{n:02d}-defect-{d['target'].replace('/', '-')}.md"
-        files.append((name, render_defect(d, ticket, args)))
         routing[name] = req_tickets.get(d["target"].split("/")[0])
+        did = numbering.next(routing[name] if routing[name] is not None else issue, "D")
+        files.append((name, render_defect(d, ticket, args, did, meta["area"])))
     return files, routing
 
 
@@ -262,7 +288,8 @@ def main():
     ap.add_argument("--req-tickets")
     ap.add_argument("--patch-artifact", default="")
     ap.add_argument("--reason")
-    ap.add_argument("--issue", type=int, help="pr: the ticket's issue number")
+    ap.add_argument("--issue", type=int, help="the ticket's issue number (pr; render: for item IDs)")
+    ap.add_argument("--item-ids", help="item_ids.py scan output: the highest item IDs on each ticket")
     ap.add_argument("--pr-number", type=int, help="render, stage 2: the PR the change was pushed to")
     ap.add_argument("--open-pr", type=int, help="render, stage 2: the agent PR a review or check round works on")
     ap.add_argument("--out-dir", required=True)
@@ -298,7 +325,8 @@ def main():
         tickets = load_json(args.req_tickets, "render_failed") if args.req_tickets else {}
         if not all(isinstance(v, int) for v in tickets.values()):
             raise HarnessError("render_failed", "--req-tickets values must be issue numbers")
-        files, routing = render(data, meta, load_optional(args.applied), load_optional(args.sandbox), args, tickets)
+        files, routing = render(data, meta, load_optional(args.applied), load_optional(args.sandbox), args, tickets,
+                                Numbering.load(args.item_ids))
     else:
         files, routing = render_failure(args.reason or "", args), {"00-failure.md": None}
     for name, text in files:

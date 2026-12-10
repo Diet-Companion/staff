@@ -1,4 +1,4 @@
-### Draft REQ-003 (story): Refund a cancelled order
+### Draft P-3, REQ-003 (story): Refund a cancelled order
 
 Status: draft · area orders · parent REQ-001 · priority not set
 

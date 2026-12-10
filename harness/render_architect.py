@@ -37,8 +37,9 @@ import re
 import yaml
 
 from common import REASONS, HarnessError, load_json, run_main, write_json
-from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, _STRIP, esc, footer, ids, items_block,
-                            question_entries, quote, render_questions)
+from item_ids import Numbering
+from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, VERDICT_HINT, _STRIP, defect_block, esc, footer, ids,
+                            items_block, question_entries, quote, render_questions)
 
 DIRS = {"adr": "adr", "component": "components", "interface": "interfaces", "qas": "quality"}
 SPEC_EXT = {"openapi": "yaml", "asyncapi": "yaml", "json-schema": "json", "graphql": "graphql", "protobuf": "proto"}
@@ -61,8 +62,9 @@ def option_code(q, o):
     return "recommended" if o["id"] == q["recommended"] else "alternative"
 
 
-def questions_block(questions, data, args):
-    return items_block(AGENT, data["trigger"]["area"], question_entries(questions, question_kind, option_code), args)
+def questions_block(questions, data, args, **lists):
+    return items_block(AGENT, data["trigger"]["area"], question_entries(questions, question_kind, option_code), args,
+                       **lists)
 
 
 def fenced(text, lang=""):
@@ -186,14 +188,15 @@ def render_artifact(a, data, args):
     return "\n".join(out) + "\n"
 
 
-def render_main(data, args):
+def render_main(data, args, drafts=()):
     t = data["trigger"]
     out = [f"### Architect (stage 1): {OUTCOME_TITLES[data['outcome']]}", "",
            f"Trigger: {esc(t['kind'])} · {esc(t['ref'])} · Area: {esc(t['area'])}", "",
            "#### Decide first", "", quote(data["decision_summary"]), ""]
     if data["artifacts"]:
-        out += ["#### Drafts", ""] + [f"- **{esc(a['id'])}** ({esc(a['type'])}): `{esc(artifact_path(a))}`"
-                                      for a in data["artifacts"]] + ["", "Each draft follows in its own comment.", ""]
+        out += ["#### Drafts", ""] + [f"- **{pid}** · **{esc(a['id'])}** ({esc(a['type'])}): `{esc(artifact_path(a))}`"
+                                      for pid, a in drafts]
+        out += ["", "Each draft follows in its own comment. " + VERDICT_HINT.format(id=drafts[0][0]), ""]
     loose = [q for q in data["questions"] if not q.get("adr")]
     if loose:
         out += render_questions(loose, ANSWER_HINT) + [""]
@@ -214,28 +217,36 @@ def render_main(data, args):
     if data.get("advisory_notes"):
         out += ["#### Advisory notes", ""] + [f"- {esc(n if isinstance(n, str) else json.dumps(n, sort_keys=True))}"
                                                for n in data["advisory_notes"]] + [""]
-    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", questions_block(loose, data, args)]
+    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "",
+            questions_block(loose, data, args, drafts=[{"id": pid, "ref": a["id"]} for pid, a in drafts])]
     return "\n".join(out) + "\n"
 
 
-def render_defect(d, data, args):
-    out = [f"### Requirement-defect item: {esc(d['target'])} ({esc(d['kind'])})", "",
+def render_defect(d, data, args, did):
+    out = [f"### Requirement-defect item {did}: {esc(d['target'])} ({esc(d['kind'])})", "",
            f"From the Architect's run on {esc(data['trigger']['ref'])} (S-ARCH-017).", "",
            quote(d["text"]), "", f"Evidence: {ids(d['evidence_refs'])}", "",
-           "The Architect never edits requirements. Fix it through the Analyst or your own commit.", "", footer(args)]
+           "The Architect never edits requirements. Fix it through the Analyst or your own commit. "
+           + VERDICT_HINT.format(id=did), "", footer(args), "", defect_block(AGENT, data["trigger"]["area"], did, d, args)]
     return "\n".join(out) + "\n"
 
 
-def render(data, args, req_tickets):
-    files, routing = [("00-main.md", render_main(data, args))], {"00-main.md": None}
+def render(data, args, req_tickets, numbering=None):
+    """Files and their routing. Item IDs (S-GEN-071): each draft is `P-n` on the run's ticket, each
+    defect item `D-n` on the ticket it is posted to, from `numbering` (item_ids.Numbering)."""
+    numbering = numbering or Numbering()
+    issue = getattr(args, "issue", None)
+    drafts = [(numbering.next(issue, "P"), a) for a in data["artifacts"]]
+    files, routing = [("00-main.md", render_main(data, args, drafts))], {"00-main.md": None}
     for n, a in enumerate(data["artifacts"], start=1):
         name = f"{n:02d}-{a['id']}.md"
         files.append((name, render_artifact(a, data, args)))
         routing[name] = None
     for n, d in enumerate(data["defect_items"], start=len(files)):
         name = f"{n:02d}-defect-{d['target'].replace('/', '-')}.md"
-        files.append((name, render_defect(d, data, args)))
         routing[name] = req_tickets.get(d["target"].split("/")[0])
+        did = numbering.next(routing[name] if routing[name] is not None else issue, "D")
+        files.append((name, render_defect(d, data, args, did)))
     return files, routing
 
 
@@ -275,6 +286,8 @@ def main():
     ap.add_argument("--stage", type=int, default=1)
     ap.add_argument("--model")
     ap.add_argument("--staff-sha")
+    ap.add_argument("--issue", type=int, help="the run's ticket or PR number, for item IDs")
+    ap.add_argument("--item-ids", help="item_ids.py scan output: the highest item IDs on each ticket")
     args = ap.parse_args()
     if args.mode == "tickets":
         if not (args.product_dir and args.repo and args.out):
@@ -293,7 +306,7 @@ def main():
         tickets = load_json(args.req_tickets, "render_failed") if args.req_tickets else {}
         if not all(isinstance(v, int) for v in tickets.values()):
             raise HarnessError("render_failed", "--req-tickets values must be issue numbers")
-        files, routing = render(data, args, tickets)
+        files, routing = render(data, args, tickets, Numbering.load(args.item_ids))
     else:
         files, routing = render_failure(args.reason or "", args), {"00-failure.md": None}
     for name, text in files:
