@@ -306,6 +306,7 @@
       "required": [
         "id",
         "key",
+        "kind",
         "blocks",
         "blocking",
         "text",
@@ -316,6 +317,10 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/question_id"
+        },
+        "kind": {
+          "description": "What the answer settles (S-QA-055; staff-qa code list `questions`): oracle (the expected result), coverage (what to test), environment (where or with what data it runs), charter (an exploratory charter's scope). The harvest reads it for recommendation overrides (S-GEN-074, S-GEN-075).",
+          "enum": ["oracle", "coverage", "environment", "charter"]
         },
         "key": {
           "$ref": "#/$defs/key"

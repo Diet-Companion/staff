@@ -361,6 +361,10 @@
       "required": ["id", "blocks", "blocking", "text", "options", "recommended", "priority"],
       "properties": {
         "id": { "type": "string", "maxLength": 12, "pattern": "^Q-[0-9]{3,}$" },
+        "kind": {
+          "description": "requirements reviews only: the S-BA-006 field the answer settles (S-BA-014, S-BA-058; staff-review code list `questions.reviewer/requirements`). Optional in this shared schema, whose per-type branches the CLI copy drops; the requirements checklist always sets it. Other types leave it out: architecture and code questions are `clarification` by rule.",
+          "enum": ["intent", "scope", "acceptance_criteria", "rules", "changes", "terms", "quality", "permissions", "priority"]
+        },
         "key": { "$ref": "#/$defs/key" },
         "blocks": {
           "description": "The artifact IDs, locations or finding IDs this question blocks.",

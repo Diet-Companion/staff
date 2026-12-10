@@ -35,7 +35,7 @@ Then retrieve only what the ticket needs: its ready ACs and their test condition
 2. **Plan.** List the sources the ticket names, and for each the behaviour to check: positive, negative and boundary, from the ACs, rules and spec. Skip what existing tests already cover with the same citation.
 3. **Write the tests** in the layer's `paths`, following `AGENTS.md` and the layer support code. Each test cites its sources; expected values come only from them (S-QA-006, S-QA-009). Put any shared helper you need in the layer's `fixtures`.
 4. **Find suspected issues.** Where you read the code and it plainly can't meet a cited expectation, keep the test with that expectation, list it in `pr.expected_failures` and add a `suspected_issues` entry. Never weaken the expectation to make it pass.
-5. **Raise what goes back** (S-QA-011): a source that is ambiguous, contradicts another or can't be observed through the API is a requirement-defect item or a question, not a guess.
+5. **Raise what goes back** (S-QA-011): a source that is ambiguous, contradicts another or can't be observed through the API is a requirement-defect item or a question, not a guess. Each question sets `kind`, what its answer settles: `oracle` (the expected result), `coverage` (what to test), `environment` (where or with what data it runs) or `charter` (S-QA-055).
 6. **Fill the `pr` block** and **summarise**: `decision_summary` opens with suspected issues and questions, then what the tests cover, then what you couldn't verify without running them.
 7. **Emit the JSON.**
 

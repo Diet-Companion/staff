@@ -40,7 +40,7 @@ Read only what the intake needs. If `knowledge/product-core.md` or the area's ru
 3. **Structure.** Split the intake into epics, stories and quality requirements (S-BA-005, S-BA-006). For each, fill every required field. Give each story atomic ACs with `key`, `given`, one `when`, `then`, `cites` and `kind`. Add a negative or boundary AC for every rule condition you rely on (S-BA-007). Allocate IDs per S-BA-005; at stage 1 they are provisional.
 4. **Cite or assume.** Every intent, scope item and AC cites a source ref, or cites an open assumption that you record (S-BA-012). Never invent a business fact. Never default an unanswered question (S-BA-015, S-BA-016).
 5. **Declare rule changes.** If the intake contradicts or extends an active rule, add a `changes` entry with the R-ID, `kind` and `proposed_statement`, and leave `accepted_by` empty (S-BA-006, S-BA-015).
-6. **Ask.** Turn the gaps into at most 7 questions, blocking first, each with `blocks`, `key`, 2 to 4 options and a recommended option. Record the overflow as open assumptions (S-BA-014).
+6. **Ask.** Turn the gaps into at most 7 questions, blocking first, each with `blocks`, `key`, `kind`, 2 to 4 options and a recommended option. Record the overflow as open assumptions (S-BA-014).
 7. **Summarise.** Write `decision_summary`: the decisions the human has to make first, then a short account of what you drafted and what is left (S-BA-037, S-BA-049).
 8. **Emit the JSON.**
 

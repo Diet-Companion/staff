@@ -87,7 +87,8 @@ class AnalystTest(unittest.TestCase):
                          ("staff-items:v1", "analyst", doc["intake"]["area"], "123-1", "c" * 40))
         self.assertEqual([q["id"] for q in block["questions"]], [q["id"] for q in doc["questions"]])
         self.assertEqual([q["recommended"] for q in block["questions"]], ["a"] * len(doc["questions"]))
-        self.assertTrue(all(q["kind"] is None for q in block["questions"]))
+        # The read-stage output's own kind passes through (docs/decisions.md, 2026-12-10).
+        self.assertEqual([q["kind"] for q in block["questions"]], [q["kind"] for q in doc["questions"]])
         self.assertTrue(main.endswith("-->\n"))
 
     def test_draft_comments_have_no_block(self):
@@ -139,7 +140,7 @@ class ReviewerTest(unittest.TestCase):
         self.assertEqual((block["agent"], block["area"]), ("reviewer/requirements", None))
         q = block["questions"][0]
         self.assertEqual(set(q), {"id", "kind", "options", "recommended", "blocking"})
-        self.assertEqual((q["kind"], q["recommended"], q["blocking"]), (None, "a", doc["questions"][0]["blocking"]))
+        self.assertEqual((q["kind"], q["recommended"], q["blocking"]), ("scope", "a", doc["questions"][0]["blocking"]))
         # What the ready gate reads is unchanged.
         for key in ("schema", "artifact_type", "target", "reviewed_sha", "verdict", "findings"):
             self.assertIn(key, block)
@@ -228,9 +229,9 @@ class RoundTripTest(unittest.TestCase):
         got = {(r["agent"], r["item_ref"][0], r["item_ref"][1], tuple(r["class_code"]), r["drafting_run_id"])
                for r in by_source(recs, "question")}
         self.assertEqual(got, {
-            ("analyst", "acme/shop#30 comment 5", "Q-001", ("other", "alternative"), "123-1"),
+            ("analyst", "acme/shop#30 comment 5", "Q-001", ("rules", "alternative"), "123-1"),
             # The output recommends b; the comment shows it as a, which the human picked.
-            ("analyst", "acme/shop#30 comment 5", "Q-002", ("other", "recommended"), "123-1"),
+            ("analyst", "acme/shop#30 comment 5", "Q-002", ("rules", "recommended"), "123-1"),
             ("architect", "acme/shop#31 comment 6", "Q-001", ("adr", "recommended", "recommended"), "123-1"),
             ("reviewer/code", "acme/shop#40 comment 7", "Q-001", ("clarification", "recommended"), "123-1"),
         })
