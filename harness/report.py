@@ -128,7 +128,8 @@ class Data:
     def minutes(self, days):
         rs = self.reviews_on(days)
         ests = [self.estimates[id(r)] for r in rs]
-        return sum(r["review_minutes"] for r in rs), sum(e for e in ests if e is not None), ests.count(None)
+        # Verdicts from labels, merges and closes (verdict_record.py) log no minutes; the estimate times them.
+        return sum(r.get("review_minutes", 0) for r in rs), sum(e for e in ests if e is not None), ests.count(None)
 
 
 def result(run):

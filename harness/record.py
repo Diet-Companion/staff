@@ -10,8 +10,9 @@ Steps, for each record (S-DEVOPS-060):
   1. validate its record_kind against the kinds the producer may send, and the record
      against schemas/run-log-entry.schema.json (S-GEN-031);
   2. actor check (S-GEN-071): a verdict_update's verdict_by must be an account in
-     governance/operators.yml. A verdict, label or timing event with no actor field to
-     check is dropped (no such kind is defined in the schema yet);
+     governance/operators.yml, and so must its verdict_by_id (the account ID) when it carries
+     one (verdict_record.py always does). A verdict, label or timing event with no actor field
+     to check is dropped (no such kind is defined in the schema yet);
   3. redaction check (S-SEC-004);
   4. route by producer and set (S-DEVOPS-059): live records go to the ledger repo. Records
      from the eval runner or staff-evals-private, records with an eval_set or
@@ -22,12 +23,15 @@ Steps, for each record (S-DEVOPS-060):
      route_unavailable even when its kind isn't in the ledger schema;
   5. an experience record whose key (source, item_ref, class_code) is already in this
      month's ledger issues, or earlier in the same hand-off, is skipped and counted as a
-     duplicate-key skip;
+     duplicate-key skip. So is a verdict_update from the verdict recorder (source type label,
+     merge or close) whose key, the event's own URL (append_run_log.record_key), is already
+     there, so a verdict window covered twice appends nothing new;
   6. append it to the ledger through append_run_log.py's Ledger (paced, with backoff).
 
-The harvest's counts (an ops_event `harvest_counts`, producer `check` only) are processed after
-every other record of the hand-off: the record step first adds its duplicate-key skips per source,
-then runs steps 1 to 6 on it (S-DEVOPS-060 Harvest counts).
+The harvest's counts (an ops_event `harvest_counts`, producer `check` only) and the verdict
+recorder's counts (`verdict_counts`, producer `router` only) are processed after every other record
+of the hand-off: the record step first adds its duplicate-key skips per source, then runs steps 1
+to 6 on it (S-DEVOPS-060 Harvest counts).
 
 A record that fails a step is dropped, never stored raw, and counted with its reason. The
 job fails (exit 2, record_dropped) when the hand-off doesn't open or doesn't match its
@@ -46,7 +50,7 @@ import os
 import append_run_log as arl
 import handoff
 from common import HarnessError, run_main
-from contract import load_operators
+from contract import load_operator_ids, load_operators
 from redact_check import scan
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,7 +60,8 @@ EVAL_PRODUCER = "eval"
 # The producers of S-DEVOPS-060 and the record kinds each may send. A producer not listed
 # here is unclassifiable, so its records route to eval-records/.
 PRODUCERS = {
-    "router": {"verdict_update", "timing", "ops_event"},        # verdict, label and digest events
+    "router": {"verdict_update", "timing", "ops_event"},        # verdict, label and digest events; the
+                                                                # verdict recorder stands in for it
     "agent": {"agent_run"},                                     # agent write and hand-off jobs
     "mutation-gate": {"agent_run"},                             # the gate's report job (S-QA-046)
     "check": {"check_outcome", "experience", "ops_event"},      # check jobs; the harvest's counts
@@ -65,9 +70,11 @@ PRODUCERS = {
     EVAL_PRODUCER: None,                                        # the eval runner: everything to eval-records/
 }
 ACTOR_KINDS = {"verdict_update", "timing"}
+# verdict_update source types written by verdict_record.py: keyed by the event URL, skipped when known.
+RECORDER_VERDICTS = {"label", "merge", "close"}
 # ops_event kinds and the producers that may send them. The harvest's counts come only from the
 # harvest, a check job (S-DEVOPS-060 Harvest counts).
-OPS_EVENTS = {"harvest_counts": {"check"}}
+OPS_EVENTS = {"harvest_counts": {"check"}, "verdict_counts": {"router"}}
 REASONS = ("handoff_invalid", "not_object", "kind_not_allowed", "kind_unsupported", "schema_invalid",
            "actor_not_operator", "actor_unverifiable", "redaction_hit", "route_unavailable", "store_failed")
 
@@ -108,7 +115,7 @@ class Counts:
 
     def summary(self):
         rows = [("received", self.received), ("appended", self.appended),
-                ("duplicate-key skips: experience key already in the ledger", self.skipped)]
+                ("duplicate-key skips: experience or verdict key already in the ledger", self.skipped)]
         rows += [(f"dropped: {k}", v) for k, v in sorted(self.dropped.items())]
         return ("### Record (S-DEVOPS-060)\n\nCounts only; no record content.\n\n| | Count |\n| --- | --- |\n"
                 + "".join(f"| {k} | {v} |\n" for k, v in rows))
@@ -143,15 +150,28 @@ class LedgerTarget:
         self.ledger.append(entry)
 
 
-def process(records, producer, source_repo, operators, target, counts, logged_at=None):
-    """Run steps 1 to 6 on each record. Mutates `counts`; returns nothing."""
+def recorder_verdict(entry):
+    return entry["record_kind"] == "verdict_update" and entry["source"]["type"] in RECORDER_VERDICTS
+
+
+def dedupe_key(entry):
+    """The step-5 key, or None for a record that is never skipped."""
+    if entry["record_kind"] == "experience":
+        return arl.experience_key(entry)
+    if recorder_verdict(entry) and entry["source"]["ref"]:
+        return arl.record_key(entry)
+    return None
+
+
+def process(records, producer, source_repo, operators, target, counts, logged_at=None, operator_ids=None):
+    """Run steps 1 to 6 on each record. Mutates `counts`; returns nothing. `operator_ids` are the
+    operators' account IDs; None when they can't be read, so a record with verdict_by_id is dropped."""
     allowed = PRODUCERS.get(producer)
     month_keys = {}
 
     def known_keys(month):
         if month not in month_keys:
-            month_keys[month] = {arl.experience_key(e) for e in target.month_entries(month)
-                                 if e["record_kind"] == "experience"}
+            month_keys[month] = {k for k in map(dedupe_key, target.month_entries(month)) if k is not None}
         return month_keys[month]
 
     # The harvest's counts go last, so they can carry this hand-off's duplicate-key skips.
@@ -193,17 +213,24 @@ def process(records, producer, source_repo, operators, target, counts, logged_at
             if actor.lower() not in operators:
                 counts.drop("actor_not_operator")
                 continue
+            if "verdict_by_id" in entry:
+                if operator_ids is None:
+                    counts.drop("actor_unverifiable")
+                    continue
+                if entry["verdict_by_id"] not in operator_ids:
+                    counts.drop("actor_not_operator")
+                    continue
         # Step 3.
         if scan(entry):
             counts.drop("redaction_hit")
             continue
         # Step 5.
-        if kind == "experience":
+        key = dedupe_key(entry)
+        if key is not None:
             keys = known_keys(entry["logged_at"][:7])
-            key = arl.experience_key(entry)
             if key in keys:
                 counts.skipped += 1
-                src = entry["source"]
+                src = entry["source"] if kind == "experience" else entry["source"]["type"]
                 counts.skipped_by_source[src] = counts.skipped_by_source.get(src, 0) + 1
                 continue
             keys.add(key)
@@ -273,6 +300,10 @@ def main():
     args = ap.parse_args()
 
     operators = load_operators(args.operators)
+    try:
+        operator_ids = load_operator_ids(args.operators)
+    except HarnessError:
+        operator_ids = None     # records with verdict_by_id are then dropped as actor_unverifiable
     target = (LedgerTarget(arl.Ledger(args.ledger, args.writer)) if args.ledger else JsonlTarget(args.jsonl))
     try:
         records, _ = read_handoff(os.environ)
@@ -290,7 +321,7 @@ def main():
         raise
     counts = Counts(len(records))
     try:
-        process(records, args.producer, args.source_repo, operators, target, counts)
+        process(records, args.producer, args.source_repo, operators, target, counts, operator_ids=operator_ids)
     finally:
         print(counts.line())
         write_summary(counts, args.summary)

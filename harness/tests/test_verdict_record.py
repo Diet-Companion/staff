@@ -1,0 +1,357 @@
+"""Verdict recorder (S-GEN-071) on synthetic events: label, merge and close verdicts, the subject
+run, the operator check by account ID, drops and skips, keys that make a window idempotent, the
+record step's checks for these records, and the run's own window plumbing. Text is synthetic."""
+import datetime as dt
+import json
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from helpers import FIXTURES
+from test_experience_harvest import FakeGh, artifact_zip
+
+import append_run_log as arl
+import experience_harvest as eh
+import record
+import verdict_record as vr
+from common import HarnessError
+from contract import load_identities, load_operator_ids
+
+HARVEST = os.path.join(FIXTURES, "harvest")
+OPERATORS = os.path.join(HARVEST, "operators.yml")     # test-operator, id 1001
+IDENTITIES = os.path.join(HARVEST, "identities.yml")   # product 2001, engineering 2002, qa 2003, review 2004
+R = "acme/shop"
+OP, ENG, PRODUCT, REVIEW = 1001, 2002, 2001, 2004
+D = dt.date
+NOW = "2026-12-10T04:00:00Z"
+
+
+def user(account, login=None):
+    return {"id": account, "login": login or ("test-operator" if account == OP else f"bot-{account}")}
+
+
+def event(eid, kind, number, at, actor=OP, label=None, pr=False):
+    out = {"id": eid, "event": kind, "created_at": at, "actor": user(actor),
+           "issue": {"number": number, **({"pull_request": {"url": "x"}} if pr else {})}}
+    if label:
+        out["label"] = {"name": label}
+    return out
+
+
+def comment(account, at, run_id=None, text="Draft text."):
+    body = text + (f"\n\n---\nStaff-Run-Id: {run_id}  \nStage: 1 (advisory)  \nRun: n/a" if run_id else "")
+    return {"user": user(account), "created_at": at, "body": body}
+
+
+def commit(account, at, run_id=None):
+    msg = "Change\n\nBody." + (f"\n\nStaff-Run-Id: {run_id}" if run_id else "")
+    return {"author": user(account) if account else None, "commit": {"message": msg, "committer": {"date": at}}}
+
+
+def pull(number, ref, author=ENG, merged_at=None, repo=R):
+    return {"number": number, "head": {"ref": ref, "repo": {"full_name": repo}}, "user": user(author),
+            "merged_at": merged_at}
+
+
+def fixture():
+    events = [
+        # Newest first, as the API lists them.
+        event(99, "labeled", 10, "2026-12-03T01:00:00Z", label="verdict:confirmed"),  # after the window
+        event(13, "labeled", 30, "2026-12-02T08:00:00Z", label="bug"),
+        event(14, "closed", 25, "2026-12-01T15:00:00Z", actor=ENG, pr=True),
+        event(12, "labeled", 20, "2026-12-01T12:00:00Z", label="verdict:confirmed", pr=True),
+        event(11, "merged", 24, "2026-12-01T11:00:00Z", pr=True),
+        event(10, "merged", 23, "2026-12-01T10:30:00Z", pr=True),
+        event(9, "closed", 22, "2026-12-01T10:00:00Z", pr=True),
+        event(8, "merged", 21, "2026-12-01T09:30:00Z", pr=True),
+        event(7, "closed", 20, "2026-12-01T14:00:00Z", pr=True),
+        event(6, "merged", 20, "2026-12-01T14:00:00Z", pr=True),
+        event(5, "labeled", 12, "2026-12-01T08:00:00Z", label="verdict:duplicate"),
+        event(4, "unlabeled", 10, "2026-12-01T07:30:00Z", label="verdict:confirmed"),
+        event(3, "labeled", 10, "2026-12-01T07:00:00Z", label="verdict:maybe"),
+        event(2, "labeled", 11, "2026-12-01T06:00:00Z", actor=ENG, label="verdict:rejected"),
+        event(1, "labeled", 10, "2026-12-01T05:00:00Z", label="verdict:confirmed"),
+        event(0, "labeled", 10, "2026-11-29T05:00:00Z", label="verdict:rejected"),          # before the window
+    ]
+    return {
+        f"repos/{R}/issues/events": events,
+        f"repos/{R}/issues/10/comments": [
+            comment(PRODUCT, "2026-12-01T04:00:00Z", "100-1"),
+            comment(REVIEW, "2026-12-01T04:30:00Z", "300-1"),           # reviewer: not a subject run
+            comment(OP, "2026-12-01T04:40:00Z", "999-1"),               # a human quoting a footer
+            comment(PRODUCT, "2026-12-01T06:00:00Z", "101-1"),          # after the label
+        ],
+        f"repos/{R}/issues/11/comments": [comment(PRODUCT, "2026-12-01T04:00:00Z", "110-1")],
+        f"repos/{R}/issues/12/comments": [comment(OP, "2026-12-01T04:00:00Z")],
+        f"repos/{R}/pulls/20": pull(20, "agent/developer/19", merged_at="2026-12-01T14:00:00Z"),
+        f"repos/{R}/pulls/20/commits": [commit(ENG, "2026-12-01T11:00:00Z", "200-1"),
+                                        commit(ENG, "2026-12-01T13:00:00Z", "201-1")],
+        f"repos/{R}/pulls/21": pull(21, "agent/developer/20", merged_at="2026-12-01T09:30:00Z"),
+        f"repos/{R}/pulls/21/commits": [commit(ENG, "2026-12-01T08:00:00Z", "210-1"),
+                                        commit(OP, "2026-12-01T09:00:00Z")],
+        f"repos/{R}/pulls/22": pull(22, "agent/developer/21"),
+        f"repos/{R}/pulls/22/commits": [commit(ENG, "2026-12-01T08:00:00Z", "220-1")],
+        f"repos/{R}/pulls/23": pull(23, "agent/developer/22", author=OP, merged_at="2026-12-01T10:30:00Z"),
+        f"repos/{R}/pulls/24": pull(24, "feature/x", author=OP, merged_at="2026-12-01T11:00:00Z"),
+        f"repos/{R}/pulls/25": pull(25, "agent/developer/24"),
+        f"repos/{R}/pulls/25/commits": [commit(ENG, "2026-12-01T08:00:00Z", "250-1")],
+    }
+
+
+def recorder(responses=None, run_id="700-1"):
+    api = eh.GhApi(run=FakeGh(responses or fixture()), sleep=lambda s: None)
+    return vr.Recorder(vr.Reader(api, R), load_operator_ids(OPERATORS), load_identities(IDENTITIES),
+                       eh.CodeLists(), run_id)
+
+
+DAY = D(2026, 12, 1)
+
+
+def by_ref(records):
+    return {r["source"]["ref"].rsplit("/", 2)[-2] + "/" + r["source"]["ref"].rsplit("/", 1)[-1]: r for r in records}
+
+
+class SourcesTest(unittest.TestCase):
+    def setUp(self):
+        self.rec = recorder()
+        self.records = self.rec.run(DAY, DAY)
+        self.got = {(r["source"]["type"], r["target_ref"]): r for r in self.records}
+
+    def test_label_verdict_on_latest_working_agent_run_before_it(self):
+        r = self.got[("label", "acme/shop#10")]
+        self.assertEqual((r["run_id"], r["human_verdict"]), ("100-1", "accepted"))
+        self.assertEqual((r["verdict_by"], r["verdict_by_id"], r["verdict_at"]),
+                         ("test-operator", OP, "2026-12-01T05:00:00Z"))
+        self.assertEqual(r["source"]["ref"], "https://github.com/acme/shop/issues/10#event-1")
+        self.assertEqual(r["items"], {})
+        self.assertNotIn("review_minutes", r)
+
+    def test_label_on_agent_pr_uses_commits_up_to_the_label(self):
+        r = self.got[("label", "acme/shop#20")]
+        self.assertEqual((r["run_id"], r["human_verdict"]), ("200-1", "accepted"))
+        self.assertEqual(r["source"]["ref"], "https://github.com/acme/shop/pull/20#event-12")
+
+    def test_merge_of_agent_pr_with_only_agent_commits_is_accepted(self):
+        r = self.got[("merge", "acme/shop#20")]
+        self.assertEqual((r["run_id"], r["human_verdict"]), ("201-1", "accepted"))
+
+    def test_merge_with_a_human_commit_is_edited(self):
+        r = self.got[("merge", "acme/shop#21")]
+        self.assertEqual((r["run_id"], r["human_verdict"]), ("210-1", "edited"))
+
+    def test_close_unmerged_is_rejected_and_the_merge_close_is_not_a_second_verdict(self):
+        r = self.got[("close", "acme/shop#22")]
+        self.assertEqual((r["run_id"], r["human_verdict"]), ("220-1", "rejected"))
+        self.assertNotIn(("close", "acme/shop#20"), self.got)
+
+    def test_only_these_records(self):
+        self.assertEqual(sorted(self.got), [("close", "acme/shop#22"), ("label", "acme/shop#10"),
+                                            ("label", "acme/shop#20"), ("merge", "acme/shop#20"),
+                                            ("merge", "acme/shop#21")])
+        self.assertEqual([r["verdict_at"] for r in self.records], sorted(r["verdict_at"] for r in self.records))
+
+    def test_drops_and_skips_are_counted_never_recorded(self):
+        c = self.rec.counts.as_dict()
+        self.assertEqual(c["label"], {"records": 2, "dropped": {"actor_not_operator": 1, "label_unknown": 1},
+                                      "skipped": {"label_removed": 1, "no_subject_run": 1}})
+        self.assertEqual(c["merge"], {"records": 2, "dropped": {"pr_author_unexpected": 1}, "skipped": {}})
+        self.assertEqual(c["close"], {"records": 1, "dropped": {"actor_not_operator": 1}, "skipped": {}})
+
+    def test_every_record_is_a_valid_ledger_entry(self):
+        for r in self.records + [record.with_duplicate_key_skips(self.rec.counts_record(), {})]:
+            entry = arl.entry_from_record(r, NOW)
+            self.assertIsNone(arl.schema_error(entry), r)
+
+    def test_counts_record_holds_no_reference(self):
+        text = json.dumps(self.rec.counts_record())
+        for ref in ("acme", "event-", "100-1", "test-operator"):
+            self.assertNotIn(ref, text)
+
+    def test_same_window_twice_gives_the_same_records(self):
+        self.assertEqual(recorder().run(DAY, DAY), self.records)
+
+    def test_no_window_reads_nothing(self):
+        rec = recorder({})
+        self.assertEqual(rec.run(None, None), [])
+        self.assertEqual(rec.reader.api.calls, 0)
+
+
+class ActorTest(unittest.TestCase):
+    def test_actor_is_checked_by_id_not_login(self):
+        fx = fixture()
+        fx[f"repos/{R}/issues/events"] = [
+            {**event(1, "labeled", 10, "2026-12-01T05:00:00Z", label="verdict:confirmed"),
+             "actor": {"id": 4242, "login": "test-operator"}}]
+        rec = recorder(fx)
+        self.assertEqual(rec.run(DAY, DAY), [])
+        self.assertEqual(rec.counts.as_dict()["label"]["dropped"], {"actor_not_operator": 1})
+
+    def test_operator_with_unusable_login_is_dropped(self):
+        fx = fixture()
+        fx[f"repos/{R}/issues/events"] = [
+            {**event(1, "labeled", 10, "2026-12-01T05:00:00Z", label="verdict:confirmed"),
+             "actor": {"id": OP, "login": "renamed[bot]"}}]
+        rec = recorder(fx)
+        self.assertEqual(rec.run(DAY, DAY), [])
+        self.assertEqual(rec.counts.as_dict()["label"]["dropped"], {"actor_invalid": 1})
+
+
+class ReaderTest(unittest.TestCase):
+    def test_footer_run_id(self):
+        self.assertEqual(vr.footer_run_id("x\n---\nStaff-Run-Id: 47893222215-1  \nStage: 1"), "47893222215-1")
+        self.assertEqual(vr.footer_run_id("a\nStaff-Run-Id: 5-1\nb\nStaff-Run-Id: 5-1"), "5-1")
+        for body in ("no footer", "Staff-Run-Id: 5-1\nStaff-Run-Id: 6-1", "text Staff-Run-Id: 5-1", None,
+                     "Staff-Run-Id: bad id"):
+            self.assertIsNone(vr.footer_run_id(body))
+
+    def test_refuses_the_eval_repo(self):
+        with self.assertRaises(HarnessError):
+            vr.Reader(eh.GhApi(run=FakeGh({})), "acme/staff-evals-private")
+        with self.assertRaises(HarnessError):
+            vr.Reader(eh.GhApi(run=FakeGh({})), "not a repo")
+
+    def test_event_walk_stops_a_day_before_the_window(self):
+        fx = fixture()
+        api = eh.GhApi(run=FakeGh(fx), sleep=lambda s: None)
+        api.PER_PAGE = 2
+        events = vr.Reader(api, R).events_since(eh.day_start(DAY))
+        self.assertEqual(events[-1]["id"], 1)               # the 11-29 event is past the stop
+        self.assertNotIn(0, [e["id"] for e in events])
+
+
+class RecordStepTest(unittest.TestCase):
+    """The record step (record.py) for the recorder's records: producer router, the ID check and the
+    step-5 skip that makes a window covered twice append nothing new."""
+
+    def handoff(self):
+        rec = recorder()
+        return rec.run(DAY, DAY) + [rec.counts_record()]
+
+    def process(self, records, target, operator_ids=None, producer="router"):
+        counts = record.Counts(len(records))
+        record.process(records, producer, R, {"test-operator"}, target, counts, logged_at=NOW,
+                       operator_ids={OP} if operator_ids is None else operator_ids)
+        return counts
+
+    def test_twice_appends_nothing_new(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = record.JsonlTarget(os.path.join(tmp, "log.jsonl"))
+            first = self.process(self.handoff(), target)
+            self.assertEqual((first.appended, first.skipped, first.dropped), (6, 0, {}))
+            second = self.process(self.handoff(), target)
+            self.assertEqual((second.appended, second.skipped, second.dropped), (1, 5, {}))   # only the counts
+            entries = arl.read_jsonl(target.path)
+        verdicts = [e for e in entries if e["record_kind"] == "verdict_update"]
+        self.assertEqual(len(verdicts), 5)
+        self.assertEqual(len({arl.record_key(e) for e in verdicts}), 5)
+        last = [e for e in entries if e["record_kind"] == "ops_event"][-1]
+        self.assertEqual(last["event"], "verdict_counts")
+        self.assertEqual({s: v["duplicate_key_skips"] for s, v in last["sources"].items()},
+                         {"label": 2, "merge": 2, "close": 1})
+
+    def test_account_id_not_an_operator_is_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = record.JsonlTarget(os.path.join(tmp, "log.jsonl"))
+            counts = self.process(self.handoff()[:1], target, operator_ids={9})
+            self.assertEqual((counts.appended, counts.dropped), (0, {"actor_not_operator": 1}))
+
+    def test_unreadable_operator_ids_drop_records_that_carry_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = record.JsonlTarget(os.path.join(tmp, "log.jsonl"))
+            counts = record.Counts(1)
+            record.process(self.handoff()[:1], "router", R, {"test-operator"}, target, counts, logged_at=NOW)
+            self.assertEqual(counts.dropped, {"actor_unverifiable": 1})
+
+    def test_verdict_counts_only_from_the_router(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = record.JsonlTarget(os.path.join(tmp, "log.jsonl"))
+            counts = self.process([recorder().counts_record()], target, producer="check")
+            self.assertEqual(counts.dropped, {"kind_not_allowed": 1})
+
+    def test_review_comment_verdicts_are_never_skipped(self):
+        entry = arl.entry_from_record({"record_kind": "verdict_update", "run_id": "1-1", "target_ref": None,
+                                       "human_verdict": "accepted", "items": {}, "review_minutes": 5,
+                                       "verdict_by": "test-operator", "verdict_at": NOW,
+                                       "source": {"type": "cli", "ref": None}}, NOW)
+        self.assertIsNone(record.dedupe_key(entry))
+
+
+class SchemaTest(unittest.TestCase):
+    def entry(self, **over):
+        rec = {**recorder().run(DAY, DAY)[0], **over}
+        return arl.entry_from_record(rec, NOW)
+
+    def test_strict(self):
+        self.assertIsNone(arl.schema_error(self.entry()))
+        for name, over in (("unknown source type", {"source": {"type": "digest", "ref": None}}),
+                           ("label value outside the set", {"human_verdict": "maybe"}),
+                           ("id as text", {"verdict_by_id": "1001"}),
+                           ("zero id", {"verdict_by_id": 0}),
+                           ("free text", {"note": "fine"})):
+            with self.subTest(name):
+                self.assertIsNotNone(arl.schema_error(self.entry(**over)))
+
+    def test_label_values_accepted(self):
+        for value in ("duplicate", "unclear", "rejected", "accepted", "edited"):
+            self.assertIsNone(arl.schema_error(self.entry(human_verdict=value)))
+
+    def test_verdict_counts_shape(self):
+        counts = record.with_duplicate_key_skips(recorder().counts_record(), {})
+        self.assertIsNone(arl.schema_error(arl.entry_from_record(counts, NOW)))
+        bad = json.loads(json.dumps(counts))
+        bad["sources"]["question"] = bad["sources"]["label"]
+        self.assertIsNotNone(arl.schema_error(arl.entry_from_record(bad, NOW)))
+
+
+class CliTest(unittest.TestCase):
+    def args(self, tmp, **over):
+        base = dict(repo=R, mode="dispatch", last_covered="none", first_day="2026-12-01", last_day="2026-12-20",
+                    today="2026-12-02", run_id="700-1", out_records=os.path.join(tmp, "records.json"),
+                    out_counts=os.path.join(tmp, "counts.json"), out_last_covered=os.path.join(tmp, "last.txt"),
+                    summary=os.path.join(tmp, "summary.md"), operators=OPERATORS, identities=IDENTITIES,
+                    staff_root=eh.STAFF_ROOT)
+        return SimpleNamespace(**{**base, **over})
+
+    def test_run_writes_records_counts_and_last_covered_day(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            api = eh.GhApi(run=FakeGh(fixture()), sleep=lambda s: None)
+            counts = vr.cmd_run(self.args(tmp), api=api)
+            self.assertEqual(counts["window"], {"first_day": "2026-12-01", "last_day": "2026-12-01"})
+            self.assertEqual((counts["records"], counts["handoff"]), (5, 6))
+            with open(os.path.join(tmp, "records.json")) as fh:
+                handoff = json.load(fh)
+            self.assertEqual(handoff[-1]["event"], "verdict_counts")
+            self.assertEqual(oct(os.stat(os.path.join(tmp, "records.json")).st_mode & 0o777), "0o600")
+            with open(os.path.join(tmp, "last.txt")) as fh:
+                self.assertEqual(fh.read(), "2026-12-01\n")
+            with open(os.path.join(tmp, "summary.md")) as fh:
+                summary = fh.read()
+            self.assertIn("actor_not_operator 1", summary)
+            self.assertNotIn("acme", summary)
+            self.assertNotIn("100-1", summary)
+
+    def test_scheduled_run_with_nothing_to_cover(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            counts = vr.cmd_run(self.args(tmp, mode="schedule", last_covered="2026-12-01", first_day=None,
+                                          last_day=None), api=eh.GhApi(run=FakeGh({})))
+            self.assertEqual((counts["records"], counts["handoff"]), (0, 0))
+
+    def test_last_covered_reads_this_workflows_artifact(self):
+        runs = {f"repos/{R}/actions/workflows/{vr.WORKFLOW_FILE}/runs": {"workflow_runs": [
+                    {"id": 5, "created_at": "2026-12-05T03:00:00Z", "path": f".github/workflows/{vr.WORKFLOW_FILE}",
+                     "event": "schedule", "head_branch": "main"}]},
+                f"repos/{R}/actions/runs/5/jobs": {"jobs": [{"name": "verdicts", "conclusion": "success"},
+                                                            {"name": "record", "conclusion": "success"}]},
+                f"repos/{R}/actions/runs/5/artifacts": {"artifacts": [
+                    {"id": 77, "name": eh.ARTIFACT_NAME, "size_in_bytes": 200},
+                    {"id": 78, "name": vr.ARTIFACT_NAME, "size_in_bytes": 200}]}}
+        raw = {f"repos/{R}/actions/artifacts/78/zip": artifact_zip("2026-12-04\n"),
+               f"repos/{R}/actions/artifacts/77/zip": artifact_zip("2026-11-01\n")}
+        api = eh.GhApi(run=FakeGh(runs, raw), sleep=lambda s: None)
+        self.assertEqual(eh.last_covered(api, R, vr.WORKFLOW_FILE, artifact=vr.ARTIFACT_NAME,
+                                         job_names=vr.JOB_NAMES), "2026-12-04")
+
+
+if __name__ == "__main__":
+    unittest.main()
