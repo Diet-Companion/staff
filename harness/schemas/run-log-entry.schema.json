@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Diet-Companion/staff/harness/schemas/run-log-entry.schema.json",
   "title": "Outcome store entry, log version 1",
-  "description": "One line of the outcome store (S-GEN-029, S-GEN-031): an agent run record, a human verdict update, an experience record (S-GEN-074) or the experience harvest's counts (an ops_event, S-DEVOPS-060). Record kinds not defined here (timing, check_outcome, other ops_event kinds, eval_aggregate) are refused by the record step until they are added. IDs, hashes, counts, fixed codes and URLs only. No field holds free text from the model, the tracker or the human (S-SEC-004), so every string is pattern-bound. Human-authored (S-GEN-025).",
+  "description": "One line of the outcome store (S-GEN-029, S-GEN-031): an agent run record, a human verdict update, an experience record (S-GEN-074), or the experience harvest's or the verdict recorder's counts (an ops_event, S-DEVOPS-060). Record kinds not defined here (timing, check_outcome, other ops_event kinds, eval_aggregate) are refused by the record step until they are added. IDs, hashes, counts, fixed codes and URLs only. No field holds free text from the model, the tracker or the human (S-SEC-004), so every string is pattern-bound. Human-authored (S-GEN-025).",
   "oneOf": [
     { "$ref": "#/$defs/agent_run" },
     { "$ref": "#/$defs/verdict_update" },
@@ -102,11 +102,11 @@
       "then": { "not": { "required": ["ended_at"] } }
     },
     "verdict_update": {
-      "description": "A human review of one run (S-GEN-071), with the self-logged review minutes (S-GEN-032). Written by harness/log_review.py. Any note the human adds after the command is dropped, never stored.",
+      "description": "A human verdict on one run (S-GEN-071). Written by harness/log_review.py from a /review comment, with the self-logged review minutes (S-GEN-032); any note the human adds after the command is dropped, never stored. Or written by harness/verdict_record.py from a verdict label, merge or close event, with no minutes: S-GEN-032 times it from verdict_at.",
       "type": "object",
       "additionalProperties": false,
       "required": ["log_version", "logged_at", "record_kind", "run_id", "target_ref", "human_verdict", "items",
-                   "review_minutes", "verdict_by", "verdict_at", "source"],
+                   "verdict_by", "verdict_at", "source"],
       "properties": {
         "log_version": { "const": 1 },
         "logged_at": { "$ref": "#/$defs/timestamp" },
@@ -117,7 +117,7 @@
         },
         "target_ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/issue_ref" }] },
         "human_verdict": {
-          "description": "accepted: taken without changing structured fields, so confirmed (S-BA-042). edited: taken after changes. rejected: not taken. null: time logged with no verdict, e.g. answering a question batch.",
+          "description": "accepted: taken without changing structured fields, so confirmed (S-BA-042; verdict:confirmed, or a merge of an agent PR with only the agent's commits). edited: taken after changes (a merge with other commits). rejected: not taken (verdict:rejected, or an agent PR closed unmerged). duplicate, unclear: the S-GEN-071 labels of those names. null: time logged with no verdict, e.g. answering a question batch.",
           "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/verdict" }]
         },
         "items": {
@@ -127,15 +127,25 @@
           "propertyNames": { "pattern": "^[A-Z]{1,6}-[0-9]{3,}(/[A-Z]{1,6}-[0-9]{3,}){0,2}$" },
           "additionalProperties": { "$ref": "#/$defs/verdict" }
         },
-        "review_minutes": { "type": "number", "exclusiveMinimum": 0, "maximum": 480 },
+        "review_minutes": {
+          "description": "Self-logged minutes, from /review. Absent on verdicts from labels, merges and closes.",
+          "type": "number", "exclusiveMinimum": 0, "maximum": 480
+        },
         "verdict_by": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$" },
+        "verdict_by_id": {
+          "description": "The actor's numeric account ID, from the event (S-DEVOPS-021). Set by verdict_record.py; the record step checks it against governance/operators.yml (S-GEN-071).",
+          "type": "integer", "minimum": 1
+        },
         "verdict_at": { "$ref": "#/$defs/timestamp" },
         "source": {
           "type": "object",
           "additionalProperties": false,
           "required": ["type", "ref"],
           "properties": {
-            "type": { "enum": ["comment", "cli"] },
+            "type": {
+              "description": "comment, cli: log_review.py. label, merge, close: verdict_record.py, whose ref is the event's own URL and the record's key.",
+              "enum": ["comment", "cli", "label", "merge", "close"]
+            },
             "ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/url" }] }
           }
         }
@@ -193,7 +203,42 @@
       "then": { "not": { "required": ["reason_list_version"] } }
     },
     "ops_event": {
-      "description": "The experience harvest's counts for one harvest run (S-DEVOPS-060 Harvest counts, S-DEVOPS-061): per source, the drops and skips by reason code, plus the record step's duplicate-key skips. Counts and fixed codes only, no item reference or class code. Alerts for the digest (S-GEN-063); no rate or class reads them, and a window covered twice counts again. The only ops_event kind defined so far.",
+      "description": "The ops_event kinds defined so far: the experience harvest's counts and the verdict recorder's counts.",
+      "oneOf": [{ "$ref": "#/$defs/harvest_counts" }, { "$ref": "#/$defs/verdict_counts" }]
+    },
+    "verdict_counts": {
+      "description": "The verdict recorder's counts for one run (S-GEN-071, S-GEN-063): per source, the dropped events (actor not an operator, unknown label, spoofed agent PR) and skipped events (label removed, no subject run) by reason code, plus the record step's duplicate-key skips. Counts and fixed codes only, no item reference. Alerts for the digest; a window covered twice counts again.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["log_version", "logged_at", "record_kind", "event", "run_id", "check", "sources"],
+      "properties": {
+        "log_version": { "const": 1 },
+        "logged_at": { "$ref": "#/$defs/timestamp" },
+        "record_kind": { "const": "ops_event" },
+        "event": { "const": "verdict_counts" },
+        "run_id": { "description": "The recorder job's own run.", "$ref": "#/$defs/run_id" },
+        "check": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "$ref": "#/$defs/slug" },
+            "version": { "$ref": "#/$defs/version" }
+          }
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": { "$ref": "#/$defs/source_counts" },
+            "merge": { "$ref": "#/$defs/source_counts" },
+            "close": { "$ref": "#/$defs/source_counts" }
+          }
+        }
+      }
+    },
+    "harvest_counts": {
+      "description": "The experience harvest's counts for one harvest run (S-DEVOPS-060 Harvest counts, S-DEVOPS-061): per source, the drops and skips by reason code, plus the record step's duplicate-key skips. Counts and fixed codes only, no item reference or class code. Alerts for the digest (S-GEN-063); no rate or class reads them, and a window covered twice counts again.",
       "type": "object",
       "additionalProperties": false,
       "required": ["log_version", "logged_at", "record_kind", "event", "run_id", "check", "sources"],
@@ -227,7 +272,7 @@
       }
     },
     "source_counts": {
-      "description": "One source's counts in a harvest run: drops and the harvest's own skips by reason code, and the record step's duplicate-key skips (S-DEVOPS-060 step 5), which it adds.",
+      "description": "One source's counts in a harvest or verdict recorder run: drops and the harvest's own skips by reason code, and the record step's duplicate-key skips (S-DEVOPS-060 step 5), which it adds.",
       "type": "object",
       "additionalProperties": false,
       "required": ["records", "dropped", "skipped", "duplicate_key_skips"],
@@ -249,7 +294,7 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.:/#?=&%+@()~,|-]{0,299}$"
     },
-    "verdict": { "enum": ["accepted", "edited", "rejected"] },
+    "verdict": { "enum": ["accepted", "edited", "rejected", "duplicate", "unclear"] },
     "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
     "agent": {

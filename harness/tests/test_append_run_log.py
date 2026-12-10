@@ -131,7 +131,7 @@ class SchemaTest(unittest.TestCase):
             "unknown field": ("agent_run", lambda e: e.__setitem__("transcript", "x")),
             "bad status": ("agent_run", lambda e: e.__setitem__("status", "fine")),
             "reason with spaces": ("agent_run", lambda e: e["validation"].__setitem__("reason", "schema invalid")),
-            "verdict outside set": ("verdict_update", lambda e: e.__setitem__("human_verdict", "duplicate")),
+            "verdict outside set": ("verdict_update", lambda e: e.__setitem__("human_verdict", "maybe")),
             "minutes over a day": ("verdict_update", lambda e: e.__setitem__("review_minutes", 481)),
             "zero minutes": ("verdict_update", lambda e: e.__setitem__("review_minutes", 0)),
             "note field": ("verdict_update", lambda e: e.__setitem__("note", "looks fine")),
