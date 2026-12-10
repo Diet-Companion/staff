@@ -72,6 +72,30 @@ def verdict(run_id, human_verdict, day=DAY, items=None, n=1):
             "source": {"type": "comment", "ref": f"https://github.com/{REPO}/issues/1#issuecomment-{run_id}{n}"}}
 
 
+def recorded(kind, pr, run_id, value, hour, ref, **extra):
+    return {"log_version": 1, "logged_at": ts(DAY, 23), "record_kind": "verdict_update", "run_id": run_id,
+            "target_ref": f"{REPO}#{pr}", "human_verdict": value, "items": {}, "verdict_by": "operator",
+            "verdict_by_id": 1001, "verdict_at": ts(DAY, hour), "source": {"type": kind, "ref": ref}, **extra}
+
+
+def line(pr, cid, item, value, run_id="rv1", hour=13, n=900):
+    """A verdict line in operator comment `n` on `pr`, resolved to staff comment `cid` there."""
+    r = recorded("verdict_line", pr, run_id, value, hour, f"https://github.com/{REPO}/pull/{pr}#issuecomment-{n}",
+                 item_ref=[f"{REPO}#{pr}", item], resolved_ref=f"https://github.com/{REPO}/pull/{pr}#issuecomment-{cid}")
+    r["source"]["item"] = item
+    return r
+
+
+def label(pr, run_id, value, hour=13, n=1):
+    return recorded("label", pr, run_id, value, hour, f"https://github.com/{REPO}/issues/{pr}#event-{n}",
+                    label="verdict:confirmed" if value == "accepted" else f"verdict:{value}")
+
+
+def unlabel(pr, run_id, n, hour=14):
+    return recorded("unlabel", pr, run_id, "label_removed", hour, f"https://github.com/{REPO}/issues/{pr}#event-{n}0",
+                    label="verdict:confirmed", withdraws=f"https://github.com/{REPO}/issues/{pr}#event-{n}")
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -222,21 +246,81 @@ class VerdictGating(Base):
         self.assertIn("No verdicts yet", text)
         self.assertIn("5 item(s) have no verdict yet", text)
 
-    def test_comment_level_verdict_applies_to_every_finding(self):
-        rep = self.report(self.entries() + [verdict("rv1", "accepted")])
-        findings = [i for i in rep.items if i["source"] == "reviewer_finding"]
-        self.assertTrue(all(i["counting"] for i in findings))
-        # A verdict on the drafting run is not a verdict on the findings.
-        rep = self.report(self.entries() + [verdict("r1", "accepted")])
+    def test_review_line_applies_to_every_finding_of_its_comment(self):
+        rep = self.report(self.entries() + [line(1, 50, "review", "accepted")])
+        self.assertTrue(all(i["counting"] for i in rep.items if i["source"] == "reviewer_finding"))
+        # A line resolved to another comment judges nothing here.
+        rep = self.report(self.entries() + [line(1, 51, "review", "accepted")])
         self.assertFalse(any(i["counting"] for i in rep.items if i["source"] == "reviewer_finding"))
 
-    def test_subject_agent_and_checklist(self):
-        rep = self.report(self.entries() + [verdict("rv1", "accepted")])
-        keys = {rep.class_key(i) for i in rep.items if i["source"] == "reviewer_finding"}
-        self.assertEqual(keys, {("developer", "reviewer_finding", "reviewer/code: CC-1 / logic / major"),
-                                ("developer", "reviewer_finding", "reviewer/code: CC-2 / style / minor")})
+    def test_labels_never_judge_findings(self):
+        # S-GEN-071: a label on the reviewer's run or the drafting run, or a /review verdict, judges no finding.
+        for v in (label(1, "rv1", "accepted"), label(1, "r1", "accepted"), verdict("rv1", "accepted"),
+                  verdict("r1", "accepted")):
+            rep = self.report(self.entries() + [v])
+            self.assertEqual({i["state"] for i in rep.items if i["source"] == "reviewer_finding"}, {"no verdict yet"})
 
-    def test_only_accepted_confirms_and_item_verdict_wins(self):
+    def test_a_line_naming_the_finding_beats_the_review_line(self):
+        rep = self.report(self.entries() + [line(1, 50, "review", "accepted", hour=15),
+                                            line(1, 50, "CC-2|b", "rejected", hour=13, n=901)])
+        state = {i["ref"][-1]: i["state"] for i in rep.items if i["source"] == "reviewer_finding"}
+        self.assertEqual(state, {"CC-1|a": "confirmed", "CC-2|b": "rejected"})
+
+    def test_the_latest_line_wins(self):
+        rep = self.report(self.entries() + [line(1, 50, "CC-1|a", "accepted"),
+                                            line(1, 50, "CC-1|a", "rejected", hour=15, n=901)])
+        self.assertEqual(next(i["state"] for i in rep.items if i["ref"][-1] == "CC-1|a"), "rejected")
+
+    def test_content_derived_finding_id_joins_every_earlier_finding_with_it(self):
+        # S-GEN-071 Resolution: the same finding_id posted again in a later review names the same finding.
+        again = exp("reviewer_finding", [comment(1, 55), "CC-1|a"], ["CC-1", "logic", "major"], drafting="r1",
+                    agent="reviewer/code", source_run="rv2", event=ts(DAY, 5))
+        late = exp("reviewer_finding", [comment(1, 58), "CC-1|a"], ["CC-1", "logic", "major"], drafting="r1",
+                   agent="reviewer/code", source_run="rv3", event=ts(DAY, 20))
+        rep = self.report(self.entries() + [again, late, line(1, 55, "CC-1|a", "accepted")])
+        state = {i["ref"]: i["state"] for i in rep.items if i["ref"][-1] == "CC-1|a"}
+        self.assertEqual(state, {(comment(1, 50), "CC-1|a"): "confirmed", (comment(1, 55), "CC-1|a"): "confirmed",
+                                 (comment(1, 58), "CC-1|a"): "no verdict yet"})    # posted after the line
+        # Another PR's finding with that ID is not joined.
+        other = exp("reviewer_finding", [comment(9, 90), "CC-1|a"], ["CC-1", "logic", "major"], drafting="r1",
+                    agent="reviewer/code", source_run="rv1")
+        rep = self.report(self.entries() + [other, line(1, 50, "CC-1|a", "accepted")])
+        self.assertEqual(next(i["state"] for i in rep.items if i["unit"] == f"{REPO}#9"), "no verdict yet")
+
+    def test_numbered_ids_are_judged_only_in_the_resolved_comment(self):
+        # Two write stages that raced to D-1 never share a verdict (S-GEN-071 Resolution).
+        entries = [run("r2"), run("r4"),
+                   exp("defect_item", [comment(2, 60), "D-1"], ["kind_a"], drafting="r2"),
+                   exp("defect_item", [comment(2, 62), "D-1"], ["kind_a"], drafting="r4")]
+        rep = self.report(entries + [line(2, 62, "D-1", "accepted", run_id="r4")])
+        self.assertEqual({i["ref"][0]: i["state"] for i in rep.items},
+                         {comment(2, 60): "no verdict yet", comment(2, 62): "confirmed"})
+
+    def test_defect_items_and_design_requests_own_line_else_label_on_the_posting_run(self):
+        # docs/decisions.md, 2026-12-10: judged like P-n drafts.
+        rep = self.report(self.entries() + [label(2, "r2", "accepted"), line(2, 60, "DEF-002", "rejected", run_id="r2"),
+                                            label(2, "r3", "rejected", n=2)])
+        state = {i["ref"][-1]: (i["state"], i["counting"]) for i in rep.items if i["source"] in er.GATED}
+        self.assertEqual((state["DEF-001"], state["DEF-002"], state["DR-001"]),
+                         (("confirmed", True), ("rejected", False), ("rejected", False)))
+        # A label on another PR or ticket, or on another run, doesn't judge them.
+        rep = self.report(self.entries() + [label(3, "r2", "accepted"), label(2, "r1", "accepted")])
+        self.assertFalse(any(i["counting"] for i in rep.items if i["source"] in ("defect_item", "design_request")))
+
+    def test_a_removed_label_is_withdrawn(self):
+        rep = self.report(self.entries() + [label(2, "r2", "accepted"), unlabel(2, "r2", 1)])
+        self.assertFalse(any(i["counting"] for i in rep.items if i["source"] == "defect_item"))
+        # The latest label not withdrawn stands.
+        rep = self.report(self.entries() + [label(2, "r2", "rejected", hour=11, n=2), label(2, "r2", "accepted"),
+                                            unlabel(2, "r2", 1)])
+        self.assertEqual({i["state"] for i in rep.items if i["source"] == "defect_item"}, {"rejected"})
+
+    def test_merges_and_closes_judge_no_item(self):
+        merge = recorded("merge", 2, "r2", "accepted", 13, f"https://github.com/{REPO}/pull/2#event-7")
+        rep = self.report(self.entries() + [merge])
+        self.assertFalse(any(i["counting"] for i in rep.items if i["source"] in er.GATED))
+
+    def test_review_command_verdicts_rank_as_a_label(self):
         rep = self.report(self.entries() + [verdict("r2", "accepted", items={"DEF-002": "rejected"}),
                                             verdict("r3", "edited")])
         state = {i["ref"][-1]: (i["state"], i["counting"]) for i in rep.items if i["source"] in er.GATED}
@@ -244,16 +328,31 @@ class VerdictGating(Base):
         self.assertEqual(state["DEF-002"], ("rejected", False))
         self.assertEqual(state["DR-001"], ("edited", False))
 
-    def test_latest_verdict_wins(self):
-        later = dict(verdict("rv1", "rejected", n=2), verdict_at=ts(DAY, 13))
-        rep = self.report(self.entries() + [verdict("rv1", "accepted"), later])
-        self.assertEqual({i["state"] for i in rep.items if i["source"] == "reviewer_finding"}, {"rejected"})
+    def test_subject_agent_and_checklist(self):
+        rep = self.report(self.entries() + [line(1, 50, "review", "accepted")])
+        keys = {rep.class_key(i) for i in rep.items if i["source"] == "reviewer_finding"}
+        self.assertEqual(keys, {("developer", "reviewer_finding", "reviewer/code: CC-1 / logic / major"),
+                                ("developer", "reviewer_finding", "reviewer/code: CC-2 / style / minor")})
 
     def test_reviewer_false_positive_classes(self):
-        rep = self.report(self.entries() + [verdict("rv1", "rejected")])
+        rep = self.report(self.entries() + [line(1, 50, "review", "rejected")])
         text = er.full(rep, "markdown")
         section = text.split("## Reviewer findings by verdict")[1]
         self.assertIn("| reviewer/code | CC-1 / logic / major | 0 | 0 | 1 | 0 | 0 | 0 |", section)
+
+    def test_findings_on_human_prs_count_only_in_the_reviewers_own_counts(self):
+        # S-GEN-074/075: the subject run is the reviewer's own; a confirmed one is never a class.
+        entries = [run("rv1", agent="reviewer/code", plugin="staff-review")]
+        for pr in (1, 2, 3):
+            entries.append(exp("reviewer_finding", [comment(pr, pr), "CC-1|x"], ["CC-1", "logic", "major"],
+                               drafting="rv1", agent="reviewer/code", source_run="rv1"))
+            entries.append(line(pr, pr, "CC-1|x", "accepted", n=900 + pr))
+        rep = self.report(entries)
+        self.assertTrue(all(i["own_review"] and i["counting"] for i in rep.items))
+        self.assertEqual((rep.classes(), rep.recurring()), ({}, {}))
+        section = er.full(rep, "markdown").split("## Reviewer findings by verdict")[1]
+        self.assertIn("| reviewer/code | CC-1 / logic / major | 3 | 0 | 0 | 0 | 0 | 0 |", section)
+        self.assertIn("3 finding(s) on human PRs count only here", section)
 
 
 class SignOff(Base):
@@ -308,7 +407,8 @@ class Recurring(Base):
             entries.append(exp("reviewer_finding", [comment(pr, pr), "CC-1|x"], ["CC-1", "logic", "major"],
                                agent="reviewer/code", source_run="rv1"))
         self.assertEqual(self.report(entries).recurring(), {})
-        self.assertEqual(len(self.report(entries + [verdict("rv1", "accepted")]).recurring()), 1)
+        lines = [line(pr, pr, "review", "accepted", n=900 + pr) for pr in (1, 2, 3)]
+        self.assertEqual(len(self.report(entries + lines).recurring()), 1)
 
 
 class Refusals(Base):

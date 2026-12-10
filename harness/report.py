@@ -51,6 +51,9 @@ PR_SOURCES = {"merge", "close", "reopen"}
 LABEL_SOURCES = {"label", "digest_tick"}
 REMOVAL_SOURCES = {"unlabel", "digest_tick"}
 LEGACY_SOURCES = {"comment", "cli"}
+# Stage-1 drafts, the outputs of output precision (S-GEN-032). D-n defect items and DR-n design requests are
+# judged like them (own line, else a label on the posting run; docs/decisions.md, 2026-12-10), but in the
+# experience report (S-GEN-075): here they are no output, and their lines leave the run's label alone.
 DRAFT_ITEM = re.compile(r"^P-[0-9]+$")
 
 
