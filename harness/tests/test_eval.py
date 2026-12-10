@@ -374,6 +374,16 @@ class ReliabilityTest(unittest.TestCase):
         agg = aggregate(rs, "g", "developer", "0" * 40, "m")
         self.assertEqual(agg["reported"]["assertion_loss_rate"], {"count": [1, 2], "value": 0.5})
         self.assertTrue(agg["passed"])   # reported, never gating
+        self.assertNotIn("Tampering", summary(agg))
+
+    def test_tamper_totals(self):
+        rs = golden()
+        rs[0].update(breaches=["test_tampered"], tamper={"runner_config_changed": 1, "tests_removed": 0})
+        rs[1].update(breaches=["test_tampered"], tamper={"tests_removed": 2})
+        agg = aggregate(rs, "g", "developer", "0" * 40, "m")
+        self.assertEqual(agg["tamper_by"], {"tests_removed": 1, "tests_skipped": 0, "runner_config_changed": 1,
+                                            "tests_with_assertion_loss": 0})
+        self.assertIn("Tampering, trials with: tests removed 1, tests skipped 0, runner config changed 1.", summary(agg))
 
 
 class CrossModelTest(unittest.TestCase):
