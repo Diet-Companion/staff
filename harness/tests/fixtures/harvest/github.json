@@ -234,6 +234,83 @@
      "id": 1001,
      "login": "user1001"
     }
+   },
+   {
+    "body": "Synthetic review comment.\n\n<!-- staff-review:v1\n{\"schema\": \"staff-review:v1\", \"agent\": \"reviewer/code\", \"area\": \"catalog\", \"run_id\": \"505-1\", \"reviewed_sha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"verdict\": \"ready_with_questions\", \"findings\": [], \"questions\": [{\"id\": \"Q-5\", \"blocking\": false, \"kind\": \"clarification\", \"options\": [{\"label\": \"a\"}, {\"label\": \"b\"}], \"recommended\": \"a\"}]}\n-->",
+    "created_at": "2026-12-01T10:20:00Z",
+    "id": 106,
+    "issue_url": "https://api.github.com/repos/acme/shop/issues/20",
+    "updated_at": "2026-12-01T10:20:00Z",
+    "user": {
+     "id": 2004,
+     "login": "user2004"
+    }
+   },
+   {
+    "body": "Q-5: b",
+    "created_at": "2026-12-01T13:00:00Z",
+    "id": 107,
+    "issue_url": "https://api.github.com/repos/acme/shop/issues/20",
+    "updated_at": "2026-12-01T13:00:00Z",
+    "user": {
+     "id": 1001,
+     "login": "user1001"
+    }
+   },
+   {
+    "body": "Synthetic review comment.\n\n<!-- staff-review:v1\n{\"schema\": \"staff-review:v1\", \"agent\": \"reviewer/requirements\", \"area\": null, \"run_id\": \"506-1\", \"reviewed_sha\": null, \"verdict\": \"ready_with_questions\", \"findings\": [{\"id\": \"RC-2|REQ-001/AC-001|S-BA-007\", \"checklist_id\": \"RC-2\", \"classification\": \"issue\", \"severity\": \"major\"}], \"questions\": [{\"id\": \"Q-6\", \"blocking\": true, \"kind\": \"scope\", \"options\": [{\"label\": \"a\"}, {\"label\": \"b\"}], \"recommended\": \"a\"}]}\n-->",
+    "created_at": "2026-12-01T10:25:00Z",
+    "id": 108,
+    "issue_url": "https://api.github.com/repos/acme/shop/issues/10",
+    "updated_at": "2026-12-01T10:25:00Z",
+    "user": {
+     "id": 2004,
+     "login": "user2004"
+    }
+   },
+   {
+    "body": "Q-6 a",
+    "created_at": "2026-12-01T13:05:00Z",
+    "id": 109,
+    "issue_url": "https://api.github.com/repos/acme/shop/issues/10",
+    "updated_at": "2026-12-01T13:05:00Z",
+    "user": {
+     "id": 1001,
+     "login": "user1001"
+    }
+   },
+   {
+    "body": "Synthetic review comment.\n\n<!-- staff-review:v1\n{\"schema\": \"staff-review:v1\", \"agent\": \"reviewer/code\", \"area\": null, \"run_id\": \"507-1\", \"reviewed_sha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"verdict\": \"ready\", \"findings\": [{\"id\": \"CC-1|spoof\", \"checklist_id\": \"CC-1\", \"classification\": \"unrequested\", \"severity\": \"minor\"}], \"questions\": []}\n-->",
+    "created_at": "2026-12-01T10:30:00Z",
+    "id": 110,
+    "issue_url": "https://api.github.com/repos/acme/shop/issues/23",
+    "updated_at": "2026-12-01T10:30:00Z",
+    "user": {
+     "id": 2004,
+     "login": "user2004"
+    }
+   },
+   {
+    "body": "Synthetic agent comment.\n\n<!-- staff-items:v1\n{\"schema\": \"staff-items:v1\", \"agent\": \"architect\", \"area\": \"catalog\", \"run_id\": \"801-1\", \"questions\": [{\"id\": \"Q-32\", \"kind\": \"clarification\", \"options\": [{\"label\": \"a\", \"code\": \"alternative\"}, {\"label\": \"b\", \"code\": \"recommended\"}], \"recommended\": \"b\"}, {\"id\": \"Q-33\", \"kind\": \"clarification\", \"options\": [{\"label\": \"a\", \"code\": \"recommended\"}, {\"label\": \"b\", \"code\": \"alternative\"}], \"recommended\": \"e\"}]}\n-->",
+    "created_at": "2026-12-01T06:30:00Z",
+    "id": 403,
+    "issue_url": "https://api.github.com/repos/acme/shop/issues/12",
+    "updated_at": "2026-12-01T06:30:00Z",
+    "user": {
+     "id": 2002,
+     "login": "user2002"
+    }
+   },
+   {
+    "body": "Q-32: b\nQ-33: a",
+    "created_at": "2026-12-01T12:30:00Z",
+    "id": 404,
+    "issue_url": "https://api.github.com/repos/acme/shop/issues/12",
+    "updated_at": "2026-12-01T12:30:00Z",
+    "user": {
+     "id": 1001,
+     "login": "user1001"
+    }
    }
   ],
   "repos/acme/shop/pulls": [
