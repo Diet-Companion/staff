@@ -1,4 +1,4 @@
-### Draft REQ-002 (story): Cancel an unshipped order
+### Draft P-2, REQ-002 (story): Cancel an unshipped order
 
 Status: draft · area orders · parent REQ-001 · priority not set
 
