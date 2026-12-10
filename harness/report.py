@@ -5,7 +5,24 @@ local review log) and prints, for the day and the 7 days ending on it:
 - runs, pass/fail by reason code, cost (S-GEN-029, S-GEN-058);
 - the human's review minutes per day against the 60-minute gate (S-GEN-032, S-GEN-073):
   the self-logged minutes, and the S-GEN-032 timestamp estimate beside them for calibration;
-- the verdict mix per agent, and the stage 1->2 verdict condition (S-GEN-052, S-BA-042).
+- the verdict mix per agent, and the stage 1->2 verdict condition (S-GEN-052, S-BA-042), with output
+  precision over judged items only (S-GEN-032 "Verdict values in precision"), short windows marked;
+- PR verdicts per agent: acceptance and edit rates from merges, closes and reopens (S-GEN-032).
+
+Verdict records are read as S-GEN-071 sets (Values, Readers):
+- merge, close and reopen records feed only the PR metrics, the latest per PR; a reopen withdraws
+  the close, so a reopened PR has no PR verdict until it is merged or closed again;
+- precision reads label and verdict-line records and `/review` records (log_review.py). A label
+  verdict is kept per (PR or ticket, judged run): the most recently applied label not withdrawn by a
+  `label_removed` (or `tick_removed`) record naming it. A verdict line counts per (PR or ticket,
+  item): the latest line. A judged item is `accepted` or `rejected` (an edited `/review` draft is not
+  confirmed, S-BA-042, so it is judged and not accepted); `duplicate` and `unclear` leave the window
+  and show as shares beside it;
+- drafts: a `P-n` line is one output; a label counts for its (PR or ticket, run) only when no `P-n`
+  line judged a draft of that run there (S-GEN-032's "its own line, else a label on its run": the
+  ledger doesn't list the drafts, so a run's unlined drafts count as one output);
+- lines on reviewer findings and `verdict review` lines are review precision, which the experience
+  report computes per finding (S-GEN-075); they are not stage-1 outputs here.
 
 Aggregates are printed, never committed (S-GEN-012).
 
@@ -15,6 +32,7 @@ CLI:
 """
 import argparse
 import datetime
+import re
 import zoneinfo
 from collections import Counter, defaultdict
 
@@ -27,6 +45,13 @@ CAP_C, IDLE_F = 30, 10     # S-GEN-032 starting values, until calibrated
 PROMOTION_VERDICTS = 20    # S-GEN-052 stage 1->2
 PROMOTION_PRECISION = 0.70
 VERDICT_COLUMNS = ("accepted", "edited", "rejected")
+PR_WINDOW = 20             # S-GEN-032 acceptance and edit rates, last 20 PRs
+JUDGED = ("accepted", "rejected")
+PR_SOURCES = {"merge", "close", "reopen"}
+LABEL_SOURCES = {"label", "digest_tick"}
+REMOVAL_SOURCES = {"unlabel", "digest_tick"}
+LEGACY_SOURCES = {"comment", "cli"}
+DRAFT_ITEM = re.compile(r"^P-[0-9]+$")
 
 
 def ts(text):
@@ -152,6 +177,69 @@ def outputs(review):
     return [review["human_verdict"]] if review["human_verdict"] and review["human_verdict"] not in WITHDRAWALS else []
 
 
+def verdict_outputs(data, until):
+    """{agent: [(verdict_at, value)]} of stage-1 outputs, oldest first, from records up to `until`
+    (an aware datetime): `/review` outputs, `P-n` lines, and label verdicts per (target, run) not
+    withdrawn and not superseded by a `P-n` line on that run there."""
+    recs = [r for r in data.reviews if r["run_id"] in data.runs and ts(r["verdict_at"]) <= until]
+    kind = lambda r: r["source"]["type"]
+    withdrawn = {r["withdraws"] for r in recs if kind(r) in REMOVAL_SOURCES and r.get("withdraws")}
+    out = defaultdict(list)
+    for r in recs:
+        if kind(r) in LEGACY_SOURCES:
+            out[data.agent(r)].extend((r["verdict_at"], v) for v in outputs(r))
+    lines, lined_runs = {}, set()
+    for r in recs:
+        item = (r.get("source") or {}).get("item")
+        if kind(r) == "verdict_line" and item and DRAFT_ITEM.match(item):
+            key = (r["target_ref"], item)
+            if key not in lines or (r["verdict_at"], r["source"]["ref"]) >= (lines[key]["verdict_at"], lines[key]["source"]["ref"]):
+                lines[key] = r
+            lined_runs.add((r["target_ref"], r["run_id"]))
+    for r in lines.values():
+        out[data.agent(r)].append((r["verdict_at"], r["human_verdict"]))
+    labels = {}
+    for r in recs:
+        if kind(r) in LABEL_SOURCES and r["human_verdict"] in (*JUDGED, "duplicate", "unclear") \
+                and r["source"]["ref"] not in withdrawn and (r["target_ref"], r["run_id"]) not in lined_runs:
+            key = (r["target_ref"], r["run_id"])
+            if key not in labels or (r["verdict_at"], r["source"]["ref"]) >= (labels[key]["verdict_at"], labels[key]["source"]["ref"]):
+                labels[key] = r
+    for r in labels.values():
+        out[data.agent(r)].append((r["verdict_at"], r["human_verdict"]))
+    return {a: sorted(v) for a, v in out.items()}
+
+
+def precision_row(agent, values, window):
+    """[agent, judged/window (short), precision, duplicate share, unclear share, condition] over the
+    last `window` judged items (S-GEN-032). The shares cover every verdict in that span."""
+    judged = [i for i, v in enumerate(values) if v in JUDGED or v == "edited"]
+    last = judged[-window:]
+    start = last[0] if len(judged) >= window else 0
+    span = values[start:]
+    accepted = sum(1 for i in last if values[i] == "accepted")
+    full = len(judged) >= window
+    cond = "short" if not full else ("met" if accepted / len(last) >= PROMOTION_PRECISION else "not met")
+    return [agent, f"{len(judged)}/{window}" + ("" if full else " (short)"), pct(accepted, len(last)),
+            pct(span.count("duplicate"), len(span)), pct(span.count("unclear"), len(span)), cond]
+
+
+def pr_verdicts(data, until):
+    """{agent: [merge or close value]} for PRs whose latest merge, close or reopen record up to `until`
+    is a merge or close, oldest first (S-GEN-071 Readers)."""
+    latest = {}
+    for r in data.reviews:
+        if r["source"]["type"] in PR_SOURCES and r["run_id"] in data.runs and ts(r["verdict_at"]) <= until:
+            key = r["target_ref"]
+            if key not in latest or (r["verdict_at"], r["source"]["ref"]) >= (latest[key]["verdict_at"], latest[key]["source"]["ref"]):
+                latest[key] = r
+    out = defaultdict(list)
+    for r in sorted(latest.values(), key=lambda r: r["verdict_at"]):
+        if r["human_verdict"] != "reopened":
+            out[data.agent(r)].append(r["human_verdict"])
+    return out
+
+
 def run_section(doc, data, days, label):
     runs = data.runs_on(days)
     total, unknown = cost(runs)
@@ -225,19 +313,23 @@ def report(entries, day, tz, fmt):
              f"uncalibrated starting values ({CAP_C} and {IDLE_F} min) until a self-timed week is fitted.")
 
     doc.heading("Stage 1 to 2 verdict condition (S-GEN-052)")
-    per_agent = defaultdict(list)
-    for r in data.reviews:
-        if r["run_id"] in data.runs and ts(r["verdict_at"]).astimezone(tz).date() <= day:
-            per_agent[data.agent(r)].extend(outputs(r))
+    until = datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time(), tz)
+    rows = [precision_row(a, [v for _, v in outs], PROMOTION_VERDICTS)
+            for a, outs in sorted(verdict_outputs(data, until).items())]
+    doc.table(["Agent", "Judged", "Output precision, last 20", "Duplicate", "Unclear", "Verdict condition"], rows)
+    doc.para("Output precision is accepted / judged over the last 20 judged outputs; `duplicate` and `unclear` "
+             "verdicts are not judged and show as shares (S-GEN-032). An edited draft is judged, not confirmed "
+             "(S-BA-042). A short window is reported but never meets the condition. Merges and closes are PR "
+             "verdicts, below. The eval-score half of the stage 1 to 2 rule is not covered here.")
+
+    doc.heading("PR verdicts (S-GEN-032)")
     rows = []
-    for a, outs in sorted(per_agent.items()):
-        last = outs[-PROMOTION_VERDICTS:]
-        ok = len(outs) >= PROMOTION_VERDICTS and last.count("accepted") / len(last) >= PROMOTION_PRECISION
-        rows.append([a, f"{len(outs)}/{PROMOTION_VERDICTS}", pct(last.count("accepted"), len(last)),
-                     "met" if ok else "not met"])
-    doc.table(["Agent", "Verdicts", "Output precision, last 20", "Verdict condition"], rows)
-    doc.para("Output precision counts accepted outputs only: an edited draft is not confirmed (S-BA-042). "
-             "The eval-score half of the stage 1 to 2 rule is not covered here.")
+    for a, prs in sorted(pr_verdicts(data, until).items()):
+        last = prs[-PR_WINDOW:]
+        merged = [v for v in last if v in ("accepted", "edited")]
+        rows.append([a, f"{len(prs)}/{PR_WINDOW}" + ("" if len(prs) >= PR_WINDOW else " (short)"),
+                     pct(len(merged), len(last)), pct(merged.count("edited"), len(merged))])
+    doc.table(["Agent", "Closed PRs", "Acceptance, last 20", "Edit rate"], rows)
 
     unmatched = [r for r in data.reviews_on(set(week)) if r["run_id"] not in data.runs]
     if unmatched:

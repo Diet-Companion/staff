@@ -370,15 +370,23 @@ def read_jsonl(path):
     return entries
 
 
+# verdict_update source types keyed by their event (verdict_record.py, the router): readers keep the
+# first-logged record per key (S-GEN-071 Keys).
+FIRST_LOGGED_VERDICTS = {"label", "unlabel", "merge", "close", "reopen", "verdict_line", "digest_tick"}
+
+
 def dedupe(entries):
-    """One entry per record key: the latest logged per run and per review source, since a re-run job
-    may post twice, and one per experience key (S-GEN-075). Keeps the order of `entries`."""
+    """One entry per record key: the latest logged per run and per `/review` source, since a re-run job
+    may post twice; the first logged per event-keyed verdict (S-GEN-071) and per experience key
+    (S-GEN-075). Keeps the order of `entries`."""
     order = {}
     latest = {}
     for i, e in enumerate(entries):
         key = record_key(e)
         order.setdefault(key, i)
-        if key not in latest or e["logged_at"] >= latest[key]["logged_at"]:
+        first = e["record_kind"] == "verdict_update" and e["source"]["type"] in FIRST_LOGGED_VERDICTS
+        if key not in latest or (e["logged_at"] < latest[key]["logged_at"] if first
+                                 else e["logged_at"] >= latest[key]["logged_at"]):
             latest[key] = e
     return [latest[k] for k in sorted(latest, key=order.get)]
 
