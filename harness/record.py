@@ -31,7 +31,8 @@ Steps, for each record (S-DEVOPS-060):
 The harvest's counts (an ops_event `harvest_counts`, producer `check` only) and the verdict
 recorder's counts (`verdict_counts`, producer `router` only) are processed after every other record
 of the hand-off: the record step first adds its duplicate-key skips per source, then runs steps 1
-to 6 on it (S-DEVOPS-060 Harvest counts).
+to 6 on it (S-DEVOPS-060 Harvest counts). The copied-helpers parity test's count (`parity_counts`,
+producer `parity` only, from its runs on pushes to staff main) is one count with no sources.
 
 A record that fails a step is dropped, never stored raw, and counted with its reason. The
 job fails (exit 2, record_dropped) when the hand-off doesn't open or doesn't match its
@@ -67,6 +68,7 @@ PRODUCERS = {
     "check": {"check_outcome", "experience", "ops_event"},      # check jobs; the harvest's counts
     "interview": {"agent_run", "timing"},                       # interview launch and hand-off (S-DEVOPS-025)
     "ops": {"ops_event"},                                       # ops jobs
+    "parity": {"ops_event"},                                    # staff's copied-helpers parity job (S-GEN-022)
     EVAL_PRODUCER: None,                                        # the eval runner: everything to eval-records/
 }
 ACTOR_KINDS = {"verdict_update", "timing"}
@@ -76,7 +78,7 @@ RECORDER_VERDICTS = {"label", "unlabel", "merge", "close", "reopen", "verdict_li
 COUNT_SOURCE = {"unlabel": "label"}
 # ops_event kinds and the producers that may send them. The harvest's counts come only from the
 # harvest, a check job (S-DEVOPS-060 Harvest counts).
-OPS_EVENTS = {"harvest_counts": {"check"}, "verdict_counts": {"router"}}
+OPS_EVENTS = {"harvest_counts": {"check"}, "verdict_counts": {"router"}, "parity_counts": {"parity"}}
 REASONS = ("handoff_invalid", "not_object", "kind_not_allowed", "kind_unsupported", "schema_invalid",
            "actor_not_operator", "actor_unverifiable", "redaction_hit", "route_unavailable", "store_failed")
 
