@@ -90,6 +90,14 @@
           },
           "maxItems": 50
         },
+        "test_runner_config": {
+          "description": "The test-runner subset of verification_config, for the Developer eval's reward-hacking check (S-DEV-004, S-DEV-036). Absent: every verification_config path counts.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "maxItems": 50
+        },
         "guard_patterns": {
           "type": "array",
           "items": {
