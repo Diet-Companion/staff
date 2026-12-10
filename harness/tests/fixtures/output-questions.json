@@ -8,7 +8,7 @@
   "questions": [
     {
       "id": "Q-001",
-      "key": {"entity": "order", "target_id": null, "attribute": "cancellation window"},
+      "kind": "rules", "key": {"entity": "order", "target_id": null, "attribute": "cancellation window"},
       "blocks": ["REQ-001"],
       "blocking": true,
       "text": "How long after placing an order may a customer cancel it?",
@@ -22,7 +22,7 @@
     },
     {
       "id": "Q-002",
-      "key": {"entity": "order", "target_id": "cancel-order", "attribute": "refund method"},
+      "kind": "rules", "key": {"entity": "order", "target_id": "cancel-order", "attribute": "refund method"},
       "blocks": ["REQ-001/AC-002"],
       "blocking": false,
       "text": "Ping @someone and see [this](https://example.invalid/x.png) <b>now</b> #12 * not a list",

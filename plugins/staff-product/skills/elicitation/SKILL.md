@@ -20,6 +20,7 @@ Source: `docs/strategy/roles/business-analyst.md`. Output fields are in `schemas
 - **Order:** questions that block the ready gate first. Then the rest, ordered by how many ACs each affects. Set `priority` 1..n in that order.
 - **Form of each question:**
   - names the REQ or AC IDs it blocks (`blocks`) and carries its `key` `{entity, target_id, attribute}`;
+  - sets `kind`, the S-BA-006 field its answer settles: `intent`, `scope`, `acceptance_criteria`, `rules`, `changes`, `terms`, `quality`, `permissions` or `priority`;
   - gives 2 to 4 concrete options and one recommended option;
   - is closed-form where possible: "Which of these?", not "What do you think about...?";
   - asks one thing.

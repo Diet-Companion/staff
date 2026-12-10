@@ -547,9 +547,13 @@
       "description": "One question in a batch (S-BA-014, S-BA-037).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "key", "blocks", "blocking", "text", "options", "recommended", "priority"],
+      "required": ["id", "key", "kind", "blocks", "blocking", "text", "options", "recommended", "priority"],
       "properties": {
         "id": { "$ref": "#/$defs/question_id" },
+        "kind": {
+          "description": "The S-BA-006 field the answer settles (S-BA-014; staff-product code list `questions.analyst`). The harvest reads it for recommendation overrides (S-GEN-074, S-GEN-075).",
+          "enum": ["intent", "scope", "acceptance_criteria", "rules", "changes", "terms", "quality", "permissions", "priority"]
+        },
         "key": { "$ref": "#/$defs/key" },
         "blocks": {
           "description": "The REQ or AC IDs this question blocks.",

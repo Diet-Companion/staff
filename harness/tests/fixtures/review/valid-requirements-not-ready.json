@@ -47,7 +47,7 @@
   "questions": [
     {
       "id": "Q-001",
-      "blocks": [
+      "kind": "scope", "blocks": [
         "REQ-012/AC-003"
       ],
       "blocking": true,

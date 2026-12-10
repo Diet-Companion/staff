@@ -353,7 +353,7 @@
   "questions": [
     {
       "id": "Q-001",
-      "key": {
+      "kind": "rules", "key": {
         "entity": "order",
         "target_id": null,
         "attribute": "refund method"

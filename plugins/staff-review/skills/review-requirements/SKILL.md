@@ -64,7 +64,7 @@ Use the staff-domain plugins' clauses. Cite the clause in `evidence_refs`. If th
 - **Finding ID:** `RC-n|<location key>|<primary cited ID>`. The location key is the AC ID (`REQ-n/AC-m`), or the requirement ID plus field path (`REQ-n#permissions`). The primary cited ID is the R-ID for RC-4 and RC-5. Otherwise it is the S-ID of the broken rule, for example `S-BA-007` for a missing negative AC, or `S-TESTAB-005` for an RC-3 item.
 - **`proposed_changes`:** one per undeclared contradiction or extension: `requirement`, `rule` (R-ID, or `new`), `kind`, `proposed_statement`, `cites`, and the `finding_id` it answers. Never fill `accepted_by`.
 - **`test_conditions`:** draft test conditions v1 (S-BA-048), one or more per reviewed AC that you found clear enough to test. They are candidate input for the Analyst's test-condition PR (S-BA-050), so use provisional `TC` IDs. Each `given`, `when` and `then` comes from the AC and its cited sources, never from invention. Leave out an AC that has an open blocking finding.
-- **Questions:** S-BA-014 form, with `key` and `blocks` naming REQ or AC IDs.
+- **Questions:** S-BA-014 form, with `key` and `blocks` naming REQ or AC IDs, and `kind`, the S-BA-006 field the answer settles: `intent`, `scope`, `acceptance_criteria`, `rules`, `changes`, `terms`, `quality`, `permissions` or `priority` (S-BA-058).
 
 ## Prerequisites and retrieval (S-BA-036, S-BA-045)
 

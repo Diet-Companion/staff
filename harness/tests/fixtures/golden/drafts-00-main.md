@@ -43,5 +43,5 @@ Stage: 1 (advisory: comments only) · Model: claude-sonnet-5-5 · Staff commit: 
 Run: https://github.com/example/shop/actions/runs/100/attempts/1
 
 <!-- staff-items:v1
-{"agent":"analyst","area":"orders","questions":[{"id":"Q-001","kind":null,"options":[{"label":"a","text":"Original payment method."},{"label":"b","text":"Store credit."}],"recommended":"a"}],"run_id":"100-1","schema":"staff-items:v1","staff_sha":"0123456789abcdef0123456789abcdef01234567"}
+{"agent":"analyst","area":"orders","questions":[{"id":"Q-001","kind":"rules","options":[{"label":"a","text":"Original payment method."},{"label":"b","text":"Store credit."}],"recommended":"a"}],"run_id":"100-1","schema":"staff-items:v1","staff_sha":"0123456789abcdef0123456789abcdef01234567"}
 -->
