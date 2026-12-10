@@ -99,7 +99,8 @@ It prints sections for the day and for the 7 days ending on it:
 - review minutes per day, logged and S-GEN-032-estimated, against the 60-minute gate;
 - the verdict mix per agent, with runs still awaiting a review;
 - the S-GEN-073 gate, as the average over the last 10 working days, counting days without reviews as 0;
-- the S-GEN-052 verdict condition: at least 20 verdicts and output precision of at least 70% over the last 20. The eval-score half of that rule isn't covered.
+- the S-GEN-052 verdict condition: output precision of at least 70% over the last 20 judged outputs. Judged means `accepted` or `rejected` (an edited `/review` draft counts as judged, not confirmed); `duplicate` and `unclear` stay out of the window and show as shares beside it. A window with fewer than 20 judged outputs is marked short and never meets the condition (S-GEN-032). Label removals and digest unticks withdraw the label they name, a `P-n` verdict line beats the label on its run, and lines on reviewer findings belong to review precision, which the experience report computes. The eval-score half of the rule isn't covered;
+- PR verdicts per agent: acceptance and edit rates over the last 20 closed agent PRs, the latest merge, close or reopen per PR. A reopen withdraws the close.
 
 The Markdown output pastes into an issue as it is. The report is printed, never committed (S-GEN-012). `--tz` sets the day boundaries, and the default is UTC.
 
