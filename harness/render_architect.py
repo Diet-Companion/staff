@@ -11,6 +11,12 @@ comments only (S-ARCH-041):
 - one comment per requirement-defect item, posted on the requirement's own ticket
   when --req-tickets names it (S-ARCH-017), else on the design-need ticket.
 
+Each comment that shows questions (the main one, and an ADR's) ends with a
+`staff-items:v1` block for the experience harvest (S-GEN-074): `agent` architect,
+the run's `area` (its trigger's area key), the run, and those questions in
+S-BA-014's common form, with the S-ARCH-055 kind (adr, drift or clarification)
+and option codes (recommended or alternative; a drift option's action).
+
 Model text outside code blocks is escaped as in render_comment.py (S-SEC-002). Code
 blocks use a fence longer than any backtick run in their content, so model text can't
 close them; GitHub renders no links, images, HTML or mentions inside them.
@@ -31,8 +37,8 @@ import re
 import yaml
 
 from common import REASONS, HarnessError, load_json, run_main, write_json
-from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, _STRIP, esc, footer, ids, quote,
-                            render_questions)
+from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, _STRIP, esc, footer, ids, items_block,
+                            question_entries, quote, render_questions)
 
 DIRS = {"adr": "adr", "component": "components", "interface": "interfaces", "qas": "quality"}
 SPEC_EXT = {"openapi": "yaml", "asyncapi": "yaml", "json-schema": "json", "graphql": "graphql", "protobuf": "proto"}
@@ -40,6 +46,23 @@ OUTCOME_TITLES = {"design": "design drafts", "drift": "drift questions", "blocke
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text); then comment `/architect` to continue. "
                "Choosing an option is your decision (S-ARCH-001); the recommendation never applies by itself.")
 STAGE_NOTE = "Stage-1 draft: nothing is committed. To accept it, commit the file yourself (S-ARCH-041)."
+AGENT = "architect"
+
+
+def question_kind(q):
+    """S-ARCH-055: an ADR question, a drift question, or any other (clarification)."""
+    return "adr" if q.get("adr") else "drift" if q.get("drift_id") else "clarification"
+
+
+def option_code(q, o):
+    """S-ARCH-055: a drift option's action; otherwise whether it is the recommended option."""
+    if q.get("drift_id"):
+        return o.get("action")
+    return "recommended" if o["id"] == q["recommended"] else "alternative"
+
+
+def questions_block(questions, data, args):
+    return items_block(AGENT, data["trigger"]["area"], question_entries(questions, question_kind, option_code), args)
 
 
 def fenced(text, lang=""):
@@ -157,6 +180,9 @@ def render_artifact(a, data, args):
     else:
         out = render_qas(a)
     out += patch(a) + [STAGE_NOTE, "", footer(args)]
+    own = [q for q in data["questions"] if a["type"] == "adr" and q.get("adr") == a["id"]]
+    if own:   # the ADR's question shares its comment, so its block does too
+        out += ["", questions_block(own, data, args)]
     return "\n".join(out) + "\n"
 
 
@@ -188,7 +214,7 @@ def render_main(data, args):
     if data.get("advisory_notes"):
         out += ["#### Advisory notes", ""] + [f"- {esc(n if isinstance(n, str) else json.dumps(n, sort_keys=True))}"
                                                for n in data["advisory_notes"]] + [""]
-    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args)]
+    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", questions_block(loose, data, args)]
     return "\n".join(out) + "\n"
 
 
