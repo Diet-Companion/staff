@@ -193,3 +193,30 @@ class ReviewerPromptTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuestionKindTest(unittest.TestCase):
+    """docs/decisions.md (round-2 answers): reviewer/requirements questions require a BA `kind`;
+    reviewer/tests questions may carry a QA `kind` (S-BA-058, S-QA-055)."""
+
+    def setUp(self):
+        self.validator = Draft202012Validator(load_json(SCHEMA))
+
+    def errors(self, doc):
+        return list(self.validator.iter_errors(doc))
+
+    def test_requirements_questions_need_a_ba_kind(self):
+        doc = load_json(os.path.join(FIXTURES, "review", "valid-requirements-not-ready.json"))
+        self.assertEqual(self.errors(doc), [])
+        q = doc["questions"][0]
+        for bad in ({k: v for k, v in q.items() if k != "kind"}, {**q, "kind": "oracle"}):
+            self.assertTrue(self.errors({**doc, "questions": [bad]}), bad)
+
+    def test_tests_questions_may_carry_a_qa_kind(self):
+        doc = load_json(os.path.join(FIXTURES, "review", "valid-requirements-not-ready.json"))
+        q = {k: v for k, v in doc["questions"][0].items() if k != "kind"}
+        tests = load_json(os.path.join(FIXTURES, "review", "valid-tests-ready.json"))
+        tests = {**tests, "verdict": "ready_with_questions", "questions": [{**q, "blocking": False}]}
+        self.assertEqual(self.errors(tests), [])
+        self.assertEqual(self.errors({**tests, "questions": [{**q, "blocking": False, "kind": "oracle"}]}), [])
+        self.assertTrue(self.errors({**tests, "questions": [{**q, "blocking": False, "kind": "scope"}]}))
