@@ -27,14 +27,20 @@ the account ID and the time are the event's own:
   close  a `closed` event of an agent PR that the close didn't merge: `rejected`.
   reopen a `reopened` event of an agent PR: `reopened`, which withdraws the close (S-GEN-071).
 
-Subject run (`run_id`, the run the verdict is on, S-GEN-029):
+Subject run (`run_id`, the run the verdict is on, S-GEN-029, S-GEN-071 Run judged):
   - agent PR: the Staff-Run-Id trailer of its last commit that carries one and is the owning
-    identity's, read per PR through the API (S-GEN-029). For a label, only commits committed at or
-    before the label event count;
-  - any other issue or PR: the run in the footer of the latest working-agent comment (an account
-    of staff-product, staff-engineering or staff-qa in governance/identities.yml) posted at or
-    before the event, as log_review.py's default run. Reviewer comments are not subject runs: the
-    labels judge drafts (the label descriptions in the product repo).
+    identity's, read per PR through the API (S-GEN-029). "Last" goes by when a commit reached the
+    PR, never by its own date (DEVOPS Assumptions item 41): when every such commit names one run,
+    no arrival data is needed; otherwise a commit arrived when the earliest `pull_request`
+    workflow run on it or on a later commit of the PR was created, and the latest arrival wins
+    (the PR's commit order breaks ties). For a label, only commits that arrived at or before the
+    label count. Differing runs with an undatable commit: skipped, `arrival_unknown`;
+  - any other issue or PR: the run that the write stage names in the latest working-agent post (an
+    account of staff-product, staff-engineering or staff-qa in governance/identities.yml) at or
+    before the event: the item's own body when a working agent opened it, or a later comment. The
+    run is the `run_id` of the post's staff-items:v1 block, else its footer; a post whose block and
+    footer disagree, or that names no run, gives none (`latest_post_without_run`). Staff-review and
+    check comments are never subject runs: a label judges a run's whole output (S-GEN-071).
   An event with no subject run is skipped and counted (`no_subject_run`), never recorded.
 
 Actor check (S-GEN-071, S-DEVOPS-021): an event counts only when its actor's account ID is in
@@ -83,7 +89,8 @@ STAFF_ROOT = os.path.dirname(HERE)
 OPERATORS_PATH = os.path.join(STAFF_ROOT, "governance", "operators.yml")
 IDENTITIES_PATH = os.path.join(STAFF_ROOT, "governance", "identities.yml")
 CHECK_NAME = "verdict-record"
-CHECK_VERSION = "2"     # 2: label removals and reopens recorded; edited = an operator commit (S-GEN-071)
+CHECK_VERSION = "3"     # 3: arrival order, ticket bodies, block run_id
+                        # 2: label removals and reopens recorded; edited = an operator commit (S-GEN-071)
 WORKFLOW_FILE = "staff-verdict-record.yml"
 ARTIFACT_NAME = "verdict-last-covered-day"
 JOB_NAMES = ("verdicts", "record")      # a run is fully successful only when both succeeded
@@ -95,6 +102,9 @@ LABEL_PREFIX = "verdict:"
 LABEL_VERDICTS = {"confirmed": "accepted", "rejected": "rejected", "duplicate": "duplicate",
                   "unclear": "unclear"}
 FOOTER = re.compile(r"^Staff-Run-Id:[ \t]*([A-Za-z0-9][A-Za-z0-9._-]{0,63})[ \t]*$", re.M)
+ITEMS_BLOCK = re.compile(r"<!-- staff-items:v1\n(\{.*?\})\n-->", re.S)       # render_comment.items_block
+ARRIVAL_UNKNOWN = "arrival_unknown"     # candidates name different runs and a commit's arrival can't be read
+NO_RUN_IN_POST = "latest_post_without_run"
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 # Events with the same second as the merge are the merge's own close.
 MERGE_CLOSE_SLACK = dt.timedelta(seconds=5)
@@ -347,6 +357,25 @@ def footer_run_id(body):
     return found.pop() if len(found) == 1 else None
 
 
+def post_run_id(body):
+    """The run the write stage names in a post (S-DEV-039): its staff-items:v1 block's `run_id`,
+    else its footer. None when neither names one or the two disagree."""
+    block_runs = set()
+    for m in ITEMS_BLOCK.finditer(body or ""):
+        try:
+            data = json.loads(m.group(1))
+        except ValueError:
+            return None
+        run_id = data.get("run_id") if isinstance(data, dict) else None
+        if not isinstance(run_id, str) or not RUN_ID.match(run_id):
+            return None
+        block_runs.add(run_id)
+    footer = footer_run_id(body)
+    if len(block_runs) > 1 or (block_runs and footer is not None and footer not in block_runs):
+        return None
+    return block_runs.pop() if block_runs else footer
+
+
 class Reader:
     """The recorder's view of the product repo: event metadata, account IDs, run IDs and times.
     Comment bodies and commit messages are reduced on read to their run IDs."""
@@ -358,6 +387,7 @@ class Reader:
             raise HarnessError("input_invalid", "labelled items are never recorded here (S-GEN-068, S-GEN-071)")
         self.api, self.repo = api, repo
         self._pulls, self._commits, self._comments, self._issue_events, self._on_base = {}, {}, {}, {}, {}
+        self._pushes = {}
 
     def events_since(self, since):
         """Issue and PR events created at or after `since`, from the repo's event list (newest
@@ -428,17 +458,35 @@ class Reader:
                 self._on_base[key] = isinstance(data, dict) and data.get("status") in ("identical", "behind")
         return self._on_base[key]
 
-    def comment_runs(self, number):
-        """[{author, created_at, run_id}] for the item's comments that carry a footer run."""
+    def posts(self, number):
+        """[{author, created_at, run_id}]: the item's own body, then its comments, each reduced to its
+        author, time and the run its write stage names (or None)."""
         if number not in self._comments:
-            out = []
+            issue = self.api.get(f"repos/{self.repo}/issues/{number}")
+            out = [{"author": _account(issue.get("user")), "created_at": parse_ts(issue.get("created_at")),
+                    "run_id": post_run_id(issue.get("body"))}] if isinstance(issue, dict) else []
             for c in self.api.pages(f"repos/{self.repo}/issues/{number}/comments"):
-                run_id = footer_run_id(c.get("body"))
-                if run_id is not None:
-                    out.append({"author": _account(c.get("user")), "created_at": parse_ts(c.get("created_at")),
-                                "run_id": run_id})
+                out.append({"author": _account(c.get("user")), "created_at": parse_ts(c.get("created_at")),
+                            "run_id": post_run_id(c.get("body"))})
             self._comments[number] = out
         return self._comments[number]
+
+    def push_times(self, number):
+        """{head SHA: earliest creation time} of the PR branch's `pull_request` workflow runs, which
+        date the pushes (S-DEVOPS-060 Reads; DEVOPS Assumptions item 41)."""
+        if number not in self._pushes:
+            pull, out = self.pull(number), {}
+            runs = self.api.pages(f"repos/{self.repo}/actions/runs",
+                                  {"event": "pull_request", "branch": pull["head_ref"]}, key="workflow_runs")
+            for r in runs:
+                at, sha = parse_ts(r.get("created_at")), r.get("head_sha")
+                head_repo = (r.get("head_repository") or {}).get("full_name")
+                if at is None or not isinstance(sha, str) or head_repo != self.repo:
+                    continue
+                if sha not in out or at < out[sha]:
+                    out[sha] = at
+            self._pushes[number] = out
+        return self._pushes[number]
 
 
 class Counts:
@@ -515,13 +563,31 @@ class Recorder:
     def owner(self, number):
         return agent_pr_owner(self.reader.pull(number), self.reader.repo, self.identities, self.agents)
 
+    def arrivals(self, number):
+        """Per PR commit, in the PR's order, when it reached the PR: the earliest `pull_request` run on
+        it or on a later commit (a push carries every commit up to its head). None when no run dates it."""
+        pushes, out, earliest = self.reader.push_times(number), [], None
+        for c in reversed(self.reader.pr_commits(number)):
+            at = pushes.get(c["sha"])
+            if at is not None and (earliest is None or at < earliest):
+                earliest = at
+            out.append(earliest)
+        return out[::-1]
+
     def commit_run(self, owner, number, until=None):
-        """The run of the PR's last owning-identity commit with a trailer."""
+        """The run of the PR's last owning-identity commit with a trailer, by arrival (S-GEN-071), or
+        None, or ARRIVAL_UNKNOWN. With `until`, only commits that arrived at or before it count."""
         accounts = self.identities.get(owner[0], set())
-        commits = [c for c in self.reader.pr_commits(number)
-                   if until is None or (c["committed_at"] is not None and c["committed_at"] <= until)]
-        own = [c for c in commits if c["author"] in accounts and c["run_id"]]
-        return own[-1]["run_id"] if own else None
+        own = [(i, c) for i, c in enumerate(self.reader.pr_commits(number)) if c["author"] in accounts and c["run_id"]]
+        if not own:
+            return None
+        if len({c["run_id"] for _, c in own}) == 1:
+            return own[0][1]["run_id"]          # one run: no arrival data needed
+        arrived = self.arrivals(number)
+        if any(arrived[i] is None for i, _ in own):
+            return ARRIVAL_UNKNOWN
+        own = [(i, c) for i, c in own if until is None or arrived[i] <= until]
+        return max(own, key=lambda ic: (arrived[ic[0]], ic[0]))[1]["run_id"] if own else None
 
     def human_commit(self, number):
         """True when the PR holds a commit authored by an operator account (S-GEN-071), other than a
@@ -535,10 +601,21 @@ class Recorder:
             return True
         return False
 
-    def comment_run(self, number, until):
-        runs = [c for c in self.reader.comment_runs(number)
-                if c["author"] in self.working and c["created_at"] is not None and c["created_at"] <= until]
-        return max(runs, key=lambda c: c["created_at"])["run_id"] if runs else None
+    def post_run(self, number, until):
+        """The run named in the latest working-agent post at or before `until`, None when there is no
+        such post, or NO_RUN_IN_POST when the latest one names no run."""
+        posts = [p for p in self.reader.posts(number)
+                 if p["author"] in self.working and p["created_at"] is not None and p["created_at"] <= until]
+        if not posts:
+            return None
+        return max(enumerate(posts), key=lambda ip: (ip[1]["created_at"], ip[0]))[1]["run_id"] or NO_RUN_IN_POST
+
+    def judged(self, src, run_id):
+        """True when a run was found; otherwise the skip is counted by its reason."""
+        if run_id is None or run_id in (ARRIVAL_UNKNOWN, NO_RUN_IN_POST):
+            self.counts.skip(src, run_id or "no_subject_run")
+            return False
+        return True
 
     # sources
 
@@ -559,13 +636,12 @@ class Recorder:
         return self.output()
 
     def label_run(self, number, is_pr, at):
-        """The run a label applied at `at` judges (S-GEN-071 Run judged), or None."""
-        run_id = None
-        if is_pr:
-            owner = self.owner(number)
-            if isinstance(owner, tuple):
-                run_id = self.commit_run(owner, number, until=at)
-        return run_id if run_id is not None else self.comment_run(number, at)
+        """The run a label applied at `at` judges (S-GEN-071 Run judged): on an agent PR its own run,
+        anywhere else the run of the latest working-agent post. None or a skip reason otherwise."""
+        owner = self.owner(number) if is_pr else None
+        if isinstance(owner, tuple):
+            return self.commit_run(owner, number, until=at)
+        return self.post_run(number, at)
 
     def label(self, e):
         src = "label"
@@ -579,8 +655,7 @@ class Recorder:
             self.unlabel(e)
             return
         run_id = self.label_run(e["number"], e["is_pr"], e["created_at"])
-        if run_id is None:
-            self.counts.skip(src, "no_subject_run")
+        if not self.judged(src, run_id):
             return
         self.emit(src, e, verdict, run_id, label=e["label"])
 
@@ -599,8 +674,7 @@ class Recorder:
             self.counts.skip(src, "removal_of_dropped_label")    # the application was never recorded
             return
         run_id = self.label_run(e["number"], e["is_pr"], applied["created_at"])
-        if run_id is None:
-            self.counts.skip(src, "no_subject_run")
+        if not self.judged(src, run_id):
             return
         self.emit(src, e, "label_removed", run_id, source_type="unlabel", label=e["label"],
                   withdraws=self.event_url({**e, "id": applied["id"]}))
@@ -620,8 +694,7 @@ class Recorder:
         if owner is None or not self.actor_ok(src, e):
             return
         run_id = self.commit_run(owner, e["number"])
-        if run_id is None:
-            self.counts.skip(src, "no_subject_run")
+        if not self.judged(src, run_id):
             return
         self.emit(src, e, "edited" if self.human_commit(e["number"]) else "accepted", run_id)
 
@@ -635,8 +708,7 @@ class Recorder:
         if owner is None or not self.actor_ok(src, e):
             return
         run_id = self.commit_run(owner, e["number"])
-        if run_id is None:
-            self.counts.skip(src, "no_subject_run")
+        if not self.judged(src, run_id):
             return
         self.emit(src, e, "rejected", run_id)
 
@@ -647,8 +719,7 @@ class Recorder:
         if owner is None or not self.actor_ok(src, e):
             return
         run_id = self.commit_run(owner, e["number"])
-        if run_id is None:
-            self.counts.skip(src, "no_subject_run")
+        if not self.judged(src, run_id):
             return
         self.emit(src, e, "reopened", run_id)
 
