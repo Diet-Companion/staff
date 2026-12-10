@@ -78,6 +78,15 @@ class ReportTest(unittest.TestCase):
         text = rp.report(dedupe(entries), DAY, UTC, "markdown")
         self.assertIn("| analyst | 25/20 | 100% | met |", text)
 
+    def test_withdrawals_are_not_outputs(self):
+        entries = list(self.entries)
+        base = next(e for e in entries if e["record_kind"] == "verdict_update" and e["human_verdict"] == "accepted")
+        for i, value in enumerate(("label_removed", "reopened", "tick_removed")):
+            entries.append(dict(base, human_verdict=value, items={}, verdict_at=f"2026-11-20T12:{i:02d}:00Z",
+                                source={"type": "unlabel", "ref": f"https://github.com/example/shop/issues/9#event-{i}"}))
+        text = rp.report(dedupe(entries), DAY, UTC, "markdown")
+        self.assertIn("| analyst | 5/20 | 60% | not met |", text)
+
     def test_empty_log_and_cli(self):
         d = tempfile.mkdtemp()
         empty = os.path.join(d, "empty.jsonl")

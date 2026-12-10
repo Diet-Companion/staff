@@ -141,11 +141,15 @@ def cost(runs):
     return sum(known), len(runs) - len(known)
 
 
+WITHDRAWALS = {"reopened", "label_removed", "tick_removed"}     # S-GEN-071: not verdicts of their own
+
+
 def outputs(review):
-    """Verdicted outputs of one review: one per item if items are given, else the run (S-BA-042)."""
+    """Verdicted outputs of one review: one per item if items are given, else the run (S-BA-042).
+    A withdrawal is no output."""
     if review["items"]:
         return list(review["items"].values())
-    return [review["human_verdict"]] if review["human_verdict"] else []
+    return [review["human_verdict"]] if review["human_verdict"] and review["human_verdict"] not in WITHDRAWALS else []
 
 
 def run_section(doc, data, days, label):

@@ -117,8 +117,16 @@
         },
         "target_ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/issue_ref" }] },
         "human_verdict": {
-          "description": "accepted: taken without changing structured fields, so confirmed (S-BA-042; verdict:confirmed, or a merge of an agent PR with only the agent's commits). edited: taken after changes (a merge with other commits). rejected: not taken (verdict:rejected, or an agent PR closed unmerged). duplicate, unclear: the S-GEN-071 labels of those names. null: time logged with no verdict, e.g. answering a question batch.",
-          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/verdict" }]
+          "description": "accepted: taken without changing structured fields, so confirmed (S-BA-042; verdict:confirmed, or a merge of an agent PR with no operator commit). edited: a merge of an agent PR holding an operator-authored commit other than an update-branch merge (S-GEN-071). rejected: not taken (verdict:rejected, or an agent PR closed unmerged). duplicate, unclear: the S-GEN-071 labels of those names. Withdrawals (S-GEN-071): reopened withdraws the PR's close; label_removed withdraws the earlier application named in `withdraws`; tick_removed withdraws a digest tick. null: time logged with no verdict, e.g. answering a question batch.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/verdict" }, { "$ref": "#/$defs/withdrawal" }]
+        },
+        "label": {
+          "description": "The verdict label applied or removed, on label and unlabel records (S-GEN-071: a removal names its label).",
+          "enum": ["verdict:confirmed", "verdict:rejected", "verdict:duplicate", "verdict:unclear"]
+        },
+        "withdraws": {
+          "description": "On a label_removed record: the source.ref of the label application it withdraws, the latest earlier application of that label on the same PR or ticket (S-GEN-071).",
+          "$ref": "#/$defs/url"
         },
         "items": {
           "description": "Optional verdicts per drafted item (S-BA-042: one verdict per draft), keyed by item ID.",
@@ -143,8 +151,8 @@
           "required": ["type", "ref"],
           "properties": {
             "type": {
-              "description": "comment, cli: log_review.py. label, merge, close: verdict_record.py, whose ref is the event's own URL and the record's key.",
-              "enum": ["comment", "cli", "label", "merge", "close"]
+              "description": "comment, cli: log_review.py. label, unlabel, merge, close, reopen: verdict_record.py, whose ref is the event's own URL and the record's key. digest_tick: the router's digest path (S-DEVOPS-060), not built yet.",
+              "enum": ["comment", "cli", "label", "unlabel", "merge", "close", "reopen", "digest_tick"]
             },
             "ref": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/url" }] }
           }
@@ -207,7 +215,7 @@
       "oneOf": [{ "$ref": "#/$defs/harvest_counts" }, { "$ref": "#/$defs/verdict_counts" }]
     },
     "verdict_counts": {
-      "description": "The verdict recorder's counts for one run (S-GEN-071, S-GEN-063): per source, the dropped events (actor not an operator, unknown label, spoofed agent PR) and skipped events (label removed, no subject run) by reason code, plus the record step's duplicate-key skips. Counts and fixed codes only, no item reference. Alerts for the digest; a window covered twice counts again.",
+      "description": "The verdict recorder's counts for one run (S-GEN-071, S-GEN-063): per source, the dropped events (actor not an operator, unknown label, spoofed agent PR) and skipped events (no subject run, a removal that withdraws nothing recorded) by reason code, plus the record step's duplicate-key skips. Counts and fixed codes only, no item reference. Alerts for the digest; a window covered twice counts again.",
       "type": "object",
       "additionalProperties": false,
       "required": ["log_version", "logged_at", "record_kind", "event", "run_id", "check", "sources"],
@@ -232,7 +240,8 @@
           "properties": {
             "label": { "$ref": "#/$defs/source_counts" },
             "merge": { "$ref": "#/$defs/source_counts" },
-            "close": { "$ref": "#/$defs/source_counts" }
+            "close": { "$ref": "#/$defs/source_counts" },
+            "reopen": { "$ref": "#/$defs/source_counts" }
           }
         }
       }
@@ -295,6 +304,7 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.:/#?=&%+@()~,|-]{0,299}$"
     },
     "verdict": { "enum": ["accepted", "edited", "rejected", "duplicate", "unclear"] },
+    "withdrawal": { "enum": ["reopened", "label_removed", "tick_removed"] },
     "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
     "agent": {
