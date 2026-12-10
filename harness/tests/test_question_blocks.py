@@ -55,14 +55,27 @@ class HelpersTest(unittest.TestCase):
             with self.assertRaises(render_comment.HarnessError):
                 render_comment.attribution(agent, None)
 
-    def test_question_entries_keep_the_shown_labels(self):
-        qs = [{"id": "Q-004", "recommended": "b", "options": [{"id": "a", "text": "One"}, {"id": "b", "text": "Two"}]}]
-        self.assertEqual(render_comment.question_entries(qs),
-                         [{"id": "Q-004", "kind": None, "recommended": "b", "options": [{"label": "a"}, {"label": "b"}]}])
+    def test_question_entries_relabel_the_recommended_option_as_a(self):
+        # S-BA-014: labels run a to d and a is always the recommended option; the block keeps option text.
+        qs = [{"id": "Q-004", "recommended": "b", "options": [{"id": "a", "text": "One"}, {"id": "b", "text": "Two"},
+                                                              {"id": "c", "text": "Three"}]}]
+        self.assertEqual(render_comment.question_entries(qs), [{"id": "Q-004", "kind": None, "recommended": "a", "options": [
+            {"label": "a", "text": "Two"}, {"label": "b", "text": "One"}, {"label": "c", "text": "Three"}]}])
         got = render_comment.question_entries(qs, lambda q: "k", lambda q, o: None if o["id"] == "a" else "c")
         self.assertEqual(got[0]["kind"], "k")
-        self.assertEqual(got[0]["options"], [{"label": "a"}, {"label": "b", "code": "c"}])
-        self.assertNotIn("One", json.dumps(got))   # option text stays in the visible comment
+        self.assertEqual([o.get("code") for o in got[0]["options"]], ["c", None, "c"])   # codes follow their option
+
+    def test_shown_labels_match_the_block(self):
+        qs = [{"id": "Q-004", "blocking": False, "blocks": ["REQ-001"], "text": "Which?", "recommended": "c",
+               "options": [{"id": "a", "text": "One"}, {"id": "b", "text": "Two"}, {"id": "c", "text": "Three"}]}]
+        shown = "\n".join(render_comment.render_questions(qs))
+        self.assertIn("- a) Three **(recommended)**\n- b) One\n- c) Two", shown)
+        self.assertIn("Recommended: **a**", shown)
+
+    def test_own_kind_passes_through_when_it_has_a_codes_form(self):
+        q = {"id": "Q-001", "recommended": "a", "options": [{"id": "a", "text": "x"}, {"id": "b", "text": "y"}]}
+        for kind, want in (("scope", "scope"), ("oracle", "oracle"), ("Not A Code", None), (7, None), (None, None)):
+            self.assertEqual(render_comment.question_entries([{**q, "kind": kind}])[0]["kind"], want, kind)
 
 
 class AnalystTest(unittest.TestCase):
@@ -73,7 +86,7 @@ class AnalystTest(unittest.TestCase):
         self.assertEqual((block["schema"], block["agent"], block["area"], block["run_id"], block["staff_sha"]),
                          ("staff-items:v1", "analyst", doc["intake"]["area"], "123-1", "c" * 40))
         self.assertEqual([q["id"] for q in block["questions"]], [q["id"] for q in doc["questions"]])
-        self.assertEqual([q["recommended"] for q in block["questions"]], [q["recommended"] for q in doc["questions"]])
+        self.assertEqual([q["recommended"] for q in block["questions"]], ["a"] * len(doc["questions"]))
         self.assertTrue(all(q["kind"] is None for q in block["questions"]))
         self.assertTrue(main.endswith("-->\n"))
 
@@ -89,12 +102,16 @@ class ArchitectTest(unittest.TestCase):
         files = dict(render_architect.render(doc, Args, {})[0])
         main = only_block(files["00-main.md"], "staff-items:v1")
         self.assertEqual((main["agent"], main["area"], main["run_id"]), ("architect", "orders", "123-1"))
-        self.assertEqual(main["questions"], [{"id": "Q-002", "kind": "clarification", "recommended": "a", "options": [
+        strip = lambda qs: [{**q, "options": [{k: v for k, v in o.items() if k != "text"} for o in q["options"]]} for q in qs]
+        self.assertEqual(strip(main["questions"]), [{"id": "Q-002", "kind": "clarification", "recommended": "a", "options": [
             {"label": "a", "code": "recommended"}, {"label": "b", "code": "alternative"}]}])
         adr = only_block(next(t for n, t in files.items() if "ADR-004" in n), "staff-items:v1")
-        # The ADR's recommended option is b here: labels stay the ADR's option keys.
-        self.assertEqual(adr["questions"], [{"id": "Q-001", "kind": "adr", "recommended": "b", "options": [
-            {"label": "a", "code": "alternative"}, {"label": "b", "code": "recommended"}]}])
+        # The ADR's recommended option is b in the output: the write stage labels it a (S-ARCH-055).
+        self.assertEqual(strip(adr["questions"]), [{"id": "Q-001", "kind": "adr", "recommended": "a", "options": [
+            {"label": "a", "code": "recommended"}, {"label": "b", "code": "alternative"}]}])
+        q = next(q for q in doc["questions"] if q["id"] == "Q-001")
+        self.assertEqual(adr["questions"][0]["options"][0]["text"],
+                         next(o["text"] for o in q["options"] if o["id"] == q["recommended"]))
         for name, text in files.items():
             if name != "00-main.md" and "ADR-" not in name:
                 self.assertEqual(blocks(text, "staff-items:v1"), [], name)
@@ -122,8 +139,7 @@ class ReviewerTest(unittest.TestCase):
         self.assertEqual((block["agent"], block["area"]), ("reviewer/requirements", None))
         q = block["questions"][0]
         self.assertEqual(set(q), {"id", "kind", "options", "recommended", "blocking"})
-        self.assertEqual((q["kind"], q["recommended"], q["blocking"]),
-                         (None, doc["questions"][0]["recommended"], doc["questions"][0]["blocking"]))
+        self.assertEqual((q["kind"], q["recommended"], q["blocking"]), (None, "a", doc["questions"][0]["blocking"]))
         # What the ready gate reads is unchanged.
         for key in ("schema", "artifact_type", "target", "reviewed_sha", "verdict", "findings"):
             self.assertIn(key, block)
@@ -141,8 +157,8 @@ class ReviewerTest(unittest.TestCase):
         block = only_block(render_review.render_review(doc, Args), "staff-review:v1")
         self.assertEqual(block["agent"], "reviewer/architecture")
         q = block["questions"][0]
-        self.assertEqual((q["kind"], q["options"]), ("clarification", [{"label": "a", "code": "recommended"},
-                                                                       {"label": "b", "code": "alternative"}]))
+        self.assertEqual((q["kind"], [(o["label"], o["code"]) for o in q["options"]]),
+                         ("clarification", [("a", "recommended"), ("b", "alternative")]))
 
 
 class QaTest(unittest.TestCase):
@@ -156,7 +172,7 @@ class QaTest(unittest.TestCase):
         block = only_block(files[0][1], "staff-items:v1")
         self.assertEqual((block["agent"], block["area"]), ("test-gen-api", meta["area"]))
         self.assertEqual(block["questions"], [{"id": "Q-001", "kind": None, "recommended": "a",
-                                               "options": [{"label": "a"}, {"label": "b"}]}])
+                                               "options": [{"label": "a", "text": "One"}, {"label": "b", "text": "Two"}]}])
 
 
 class Reader:
@@ -205,15 +221,16 @@ class RoundTripTest(unittest.TestCase):
             (2, 31, 2002, t(2), arch["00-main.md"]),
             (3, 31, 2002, t(2), adr),
             (4, 40, 2004, t(3), review),
-            (5, 30, 1001, t(5), "My answers:\nQ-001: b\nQ-002 b"),
-            (6, 31, 1001, t(5), "Q-001: b\n- Q-002: a, as recommended"),   # a list item is no answer line
+            (5, 30, 1001, t(5), "My answers:\nQ-001: b\nQ-002 a"),
+            (6, 31, 1001, t(5), "Q-001: a\n- Q-002: a, as recommended"),   # a list item is no answer line
             (7, 40, 1001, t(5), "Q-001 a"),
         ])
         got = {(r["agent"], r["item_ref"][0], r["item_ref"][1], tuple(r["class_code"]), r["drafting_run_id"])
                for r in by_source(recs, "question")}
         self.assertEqual(got, {
             ("analyst", "acme/shop#30 comment 5", "Q-001", ("other", "alternative"), "123-1"),
-            ("analyst", "acme/shop#30 comment 5", "Q-002", ("other", "recommended"), "123-1"),   # recommended b
+            # The output recommends b; the comment shows it as a, which the human picked.
+            ("analyst", "acme/shop#30 comment 5", "Q-002", ("other", "recommended"), "123-1"),
             ("architect", "acme/shop#31 comment 6", "Q-001", ("adr", "recommended", "recommended"), "123-1"),
             ("reviewer/code", "acme/shop#40 comment 7", "Q-001", ("clarification", "recommended"), "123-1"),
         })

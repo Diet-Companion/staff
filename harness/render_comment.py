@@ -86,6 +86,19 @@ def footer(args):
     ])
 
 
+LABELS = "abcd"
+KIND_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+def relabelled(q):
+    """[(label, option)] with the recommended option first as `a`, the others after it in their own
+    order (S-BA-014: labels run a to d, a is always the recommended option). The write stage sets the
+    labels, never the model; the comment and its block show the same ones."""
+    rec = [o for o in q["options"] if o["id"] == q["recommended"]]
+    rest = [o for o in q["options"] if o["id"] != q["recommended"]]
+    return list(zip(LABELS, rec + rest))
+
+
 def render_questions(questions, hint=ANSWER_HINT):
     out = ["#### Questions", ""]
     for q in questions:
@@ -97,10 +110,10 @@ def render_questions(questions, hint=ANSWER_HINT):
             quote(q["text"]),
             "",
         ]
-        for o in q["options"]:
-            rec = " **(recommended)**" if o["id"] == q["recommended"] else ""
-            out.append(f"- {esc(o['id'])}) {esc(o['text'])}{rec}")
-        out += ["", f"Recommended: **{esc(q['recommended'])}**", ""]
+        for label, o in relabelled(q):
+            rec = " **(recommended)**" if label == LABELS[0] else ""
+            out.append(f"- {label}) {esc(o['text'])}{rec}")
+        out += ["", f"Recommended: **{LABELS[0]}**", ""]
     out.append(hint)
     return out
 
@@ -123,21 +136,25 @@ def attribution(agent, area):
 
 
 def question_entries(questions, kind=None, code=None):
-    """Questions in S-BA-014's common form: {id, kind, options[] {label, code?}, recommended}.
-    Labels are the option IDs as the comment shows them, so an answer line matches what the human
-    read. kind(q) and code(q, option) come from the posting role's list (S-GEN-074); without them
-    the kind is null and options have no code. Option text stays in the visible comment only."""
+    """Questions in S-BA-014's common form: {id, kind, options[] {label, text, code?}, recommended}.
+    Labels are the write stage's (relabelled: `a` is the recommended option), as the comment shows
+    them, so an answer line matches what the human read; `recommended` is therefore always `a`.
+    Option text is the model's, kept as the decision requires (docs/decisions.md, 2026-12-05); the
+    harvest never reads it. kind(q) and code(q, option) come from the posting role's rules
+    (S-GEN-074). Without kind(), the question's own `kind` from the read-stage output is used when it
+    has a code's form (the harvest maps a value not on the role's list to `other`), else null."""
     out = []
     for q in questions:
         options = []
-        for o in q["options"]:
-            option = {"label": o["id"]}
+        for label, o in relabelled(q):
+            option = {"label": label, "text": o["text"]}
             value = code(q, o) if code else None
             if value is not None:
                 option["code"] = value
             options.append(option)
-        out.append({"id": q["id"], "kind": kind(q) if kind else None, "options": options,
-                    "recommended": q["recommended"]})
+        own = q.get("kind")
+        out.append({"id": q["id"], "kind": kind(q) if kind else (own if isinstance(own, str) and KIND_RE.match(own) else None),
+                    "options": options, "recommended": LABELS[0]})
     return out
 
 
