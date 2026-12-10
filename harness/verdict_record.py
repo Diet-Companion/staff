@@ -76,6 +76,13 @@ the day after the last covered day, at most 7 days per run, never past yesterday
 dispatch sets the first and last day; the last covered day only moves forward. It is read from this
 workflow's own `verdict-last-covered-day` artifact.
 
+Rate budget (S-DEVOPS-060 Reads and token): the poll shares the installation's hourly limit with the
+router, so it works day by day, oldest first, and reads `rate_limit` before each day (that read
+costs nothing). When the remaining hourly budget of the REST (`core`) or GraphQL resource falls
+below half of its limit, it stops after its last whole day, which becomes its last covered day; the
+rest of the window waits for the next night. A run stopped before its first day covers nothing and
+keeps the last covered day.
+
 The hand-off ends with one `ops_event` `verdict_counts` record when the run covers a window: per
 source, records, drops and skips by code. `record` adds its duplicate-key skips.
 
@@ -104,7 +111,8 @@ STAFF_ROOT = os.path.dirname(HERE)
 OPERATORS_PATH = os.path.join(STAFF_ROOT, "governance", "operators.yml")
 IDENTITIES_PATH = os.path.join(STAFF_ROOT, "governance", "identities.yml")
 CHECK_NAME = "verdict-record"
-CHECK_VERSION = "4"     # 4: verdict lines
+CHECK_VERSION = "5"     # 5: day by day, stops on the hourly rate budget
+                        # 4: verdict lines
                         # 3: arrival order, ticket bodies, block run_id
                         # 2: label removals and reopens recorded; edited = an operator commit (S-GEN-071)
 WORKFLOW_FILE = "staff-verdict-record.yml"
@@ -131,6 +139,7 @@ IDENTITY_REVIEW = "staff-review"
 ARRIVAL_UNKNOWN = "arrival_unknown"     # candidates name different runs and a commit's arrival can't be read
 NO_RUN_IN_POST = "latest_post_without_run"
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+BUDGET_RESOURCES = ("core", "graphql")   # the REST and GraphQL hourly limits the poll spends
 # Events with the same second as the merge are the merge's own close.
 MERGE_CLOSE_SLACK = dt.timedelta(seconds=5)
 
@@ -641,8 +650,34 @@ class Counts:
                     "skipped": dict(sorted(v["skipped"].items()))} for s, v in self.sources.items()}
 
 
+def within_budget(api):
+    """True while the remaining hourly budget of each resource the poll spends is at least half of
+    the installation's limit for it (S-DEVOPS-060). `GET rate_limit` doesn't count against the
+    limit. An unreadable answer fails the run closed."""
+    data = api.get("rate_limit")
+    resources = data.get("resources") if isinstance(data, dict) else None
+    if not isinstance(resources, dict):
+        raise HarnessError("input_fetch_failed", "rate_limit returned no resources")
+    for name in BUDGET_RESOURCES:
+        r = resources.get(name)
+        if not isinstance(r, dict) or not isinstance(r.get("limit"), int) or not isinstance(r.get("remaining"), int):
+            raise HarnessError("input_fetch_failed", f"rate_limit has no {name} budget")
+        if r["remaining"] * 2 < r["limit"]:
+            return False
+    return True
+
+
+def covered_through(last_covered, last_done):
+    """The new last covered day after a run whose last whole day is `last_done` (None: no day done).
+    The last covered day only moves forward."""
+    old = last_covered if isinstance(last_covered, dt.date) else None
+    if last_done is None:
+        return old
+    return max(old, last_done) if old else last_done
+
+
 class Recorder:
-    def __init__(self, reader, operators, identities, agents, run_id):
+    def __init__(self, reader, operators, identities, agents, run_id, budget=None):
         if not RUN_ID.match(run_id or ""):
             raise HarnessError("input_invalid", "run ID is not a run ID")
         if not operators:
@@ -652,6 +687,9 @@ class Recorder:
         self.working = set().union(*(identities.get(i, set()) for i in WORKING_IDENTITIES))
         self.counts = Counts()
         self.records = {}
+        self.budget = budget            # callable: True while the rate budget allows another day
+        self.last_done = None           # the last whole day run() covered
+        self.stopped_at = None          # the first day run() left for a later run, on the budget
 
     # refs and records
 
@@ -754,20 +792,35 @@ class Recorder:
     # sources
 
     def run(self, first, last):
+        """Records for the window, whole UTC days oldest first. Before each day the rate budget is read;
+        below half it stops, and last_done is the last whole day covered (S-DEVOPS-060)."""
         if first is None:
             return []
+        if self.budget is not None and not self.budget():
+            self.stopped_at = first
+            return self.output()
         events = sorted((e for e in self.reader.events_since(day_start(first))
                          if in_window(e["created_at"], first, last)), key=lambda e: (e["created_at"], e["id"]))
-        for e in events:
-            if e["event"] in ("labeled", "unlabeled") and (e["label"] or "").startswith(LABEL_PREFIX):
-                self.label(e)
-            elif e["event"] == "merged" and e["is_pr"]:
-                self.merge(e)
-            elif e["event"] == "closed" and e["is_pr"]:
-                self.close(e)
-            elif e["event"] == "reopened" and e["is_pr"]:
-                self.reopen(e)
-        self.verdict_lines(first, last)
+        comments = self.reader.line_comments(first, last)
+        day = first
+        while day <= last:
+            if day > first and self.budget is not None and not self.budget():
+                self.stopped_at = day
+                break
+            for e in events:
+                if e["created_at"].date() != day:
+                    continue
+                if e["event"] in ("labeled", "unlabeled") and (e["label"] or "").startswith(LABEL_PREFIX):
+                    self.label(e)
+                elif e["event"] == "merged" and e["is_pr"]:
+                    self.merge(e)
+                elif e["event"] == "closed" and e["is_pr"]:
+                    self.close(e)
+                elif e["event"] == "reopened" and e["is_pr"]:
+                    self.reopen(e)
+            self.verdict_lines(day, day, [c for c in comments if c["created_at"].date() == day])
+            self.last_done = day
+            day += dt.timedelta(days=1)
         return self.output()
 
     def label_run(self, number, is_pr, at):
@@ -858,10 +911,11 @@ class Recorder:
             return
         self.emit(src, e, "reopened", run_id)
 
-    def verdict_lines(self, first, last):
+    def verdict_lines(self, first, last, comments=None):
         """S-GEN-071 Verdict lines: one record per (comment, item) key, resolved to a staff block."""
         src = "verdict_line"
-        comments = self.reader.line_comments(first, last)
+        if comments is None:
+            comments = self.reader.line_comments(first, last)
         operators = [c for c in comments if c["author"] in self.operators]
         for c in comments:
             if c["author"] not in self.operators:
@@ -927,7 +981,9 @@ def summary_markdown(counts):
     return ("### Verdict recorder (S-GEN-071)\n\nCounts only; no record content.\n\n"
             f"Window: {w['first_day'] or 'none'} to {w['last_day'] or 'none'} · last covered day: "
             f"{counts['last_covered_day'] or 'none'} · records: {counts['records']}\n\n"
-            "| Source | Records | Dropped | Skipped |\n| --- | --- | --- | --- |\n" + rows
+            + (f"Stopped on the hourly rate budget before {counts['stopped_on_budget']}; the next run "
+               "continues from the last covered day.\n\n" if counts.get("stopped_on_budget") else "")
+            + "| Source | Records | Dropped | Skipped |\n| --- | --- | --- | --- |\n" + rows
             + ("\n" + drops if drops else ""))
 
 
@@ -940,12 +996,16 @@ def cmd_run(args, api=None):
     first, last, new_last = compute_window(args.mode, today, lc, first_day, last_day)
     reader = Reader(api or GhApi(), args.repo)
     rec = Recorder(reader, load_operator_ids(args.operators), load_identities(args.identities),
-                   plugin_agents(args.staff_root), args.run_id)
+                   plugin_agents(args.staff_root), args.run_id, budget=lambda: within_budget(reader.api))
     records = rec.run(first, last)
+    if rec.stopped_at is not None:      # the rest of the window waits for the next run
+        last, new_last = rec.last_done, covered_through(lc, rec.last_done)
+        first = first if last is not None else None
     handoff = records + ([rec.counts_record()] if first is not None else [])
     counts = {"window": {"first_day": first.isoformat() if first else None,
                          "last_day": last.isoformat() if last else None},
               "last_covered_day": new_last.isoformat() if new_last else None,
+              "stopped_on_budget": rec.stopped_at.isoformat() if rec.stopped_at else None,
               "records": len(records), "handoff": len(handoff), "sources": rec.counts.as_dict()}
     write_text(args.out_records, json.dumps(handoff, sort_keys=True) + "\n", 0o600)
     write_text(args.out_counts, json.dumps(counts, sort_keys=True) + "\n")

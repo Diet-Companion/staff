@@ -177,7 +177,13 @@ def fixture():
         f"repos/{R}/pulls/24": pull(24, "feature/x", author=OP, merged_at="2026-12-01T11:00:00Z"),
         f"repos/{R}/pulls/25": pull(25, "agent/developer/24"),
         f"repos/{R}/pulls/25/commits": [commit(ENG, "2026-12-01T08:00:00Z", "250-1")],
+        "rate_limit": rate_limit(5000, 4000),
     }
+
+
+def rate_limit(limit, remaining, gql_limit=5000, gql_remaining=5000):
+    return {"resources": {"core": {"limit": limit, "remaining": remaining},
+                          "graphql": {"limit": gql_limit, "remaining": gql_remaining}}}
 
 
 def recorder(responses=None, run_id="700-1", edited=None):
@@ -739,6 +745,20 @@ class CliTest(unittest.TestCase):
             self.assertNotIn("acme", summary)
             self.assertNotIn("100-1", summary)
 
+    def test_a_run_below_half_the_budget_covers_nothing_and_keeps_the_day(self):
+        responses = fixture()
+        responses["rate_limit"] = rate_limit(1000, 499)
+        with tempfile.TemporaryDirectory() as tmp:
+            counts = vr.cmd_run(self.args(tmp, last_covered="2026-11-30"),
+                                api=vr.GhApi(run=FakeGh(responses), sleep=lambda s: None))
+            self.assertEqual(counts["window"], {"first_day": None, "last_day": None})
+            self.assertEqual((counts["records"], counts["handoff"]), (0, 0))
+            self.assertEqual((counts["last_covered_day"], counts["stopped_on_budget"]), ("2026-11-30", "2026-12-01"))
+            with open(os.path.join(tmp, "last.txt")) as fh:
+                self.assertEqual(fh.read(), "2026-11-30\n")
+            with open(os.path.join(tmp, "summary.md")) as fh:
+                self.assertIn("Stopped on the hourly rate budget before 2026-12-01", fh.read())
+
     def test_scheduled_run_with_nothing_to_cover(self):
         with tempfile.TemporaryDirectory() as tmp:
             counts = vr.cmd_run(self.args(tmp, mode="schedule", last_covered="2026-12-01", first_day=None,
@@ -792,3 +812,51 @@ class IsolationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RateBudgetTest(unittest.TestCase):
+    """S-DEVOPS-060: below half of the hourly limit, the poll stops after its last whole day."""
+
+    def api(self, answer):
+        return vr.GhApi(run=FakeGh({"rate_limit": answer}), sleep=lambda s: None)
+
+    def test_half_is_enough_below_half_stops(self):
+        self.assertTrue(vr.within_budget(self.api(rate_limit(1000, 500))))
+        self.assertFalse(vr.within_budget(self.api(rate_limit(1000, 499))))
+        self.assertFalse(vr.within_budget(self.api(rate_limit(5000, 5000, 5000, 2000))))   # GraphQL counts too
+
+    def test_an_unreadable_budget_fails_closed(self):
+        for answer in ({}, {"resources": {"core": {"limit": 10, "remaining": 9}}},
+                       {"resources": {"core": {"limit": "x", "remaining": 1}, "graphql": {"limit": 1, "remaining": 1}}}):
+            with self.assertRaises(HarnessError):
+                vr.within_budget(self.api(answer))
+
+    def test_covered_through_only_moves_forward(self):
+        self.assertEqual(vr.covered_through(D(2026, 11, 30), D(2026, 12, 2)), D(2026, 12, 2))
+        self.assertEqual(vr.covered_through(D(2026, 12, 5), D(2026, 12, 2)), D(2026, 12, 5))
+        self.assertEqual(vr.covered_through(D(2026, 11, 30), None), D(2026, 11, 30))
+        self.assertEqual(vr.covered_through("none", None), None)
+        self.assertEqual(vr.covered_through("missing", D(2026, 12, 1)), D(2026, 12, 1))
+
+    def budgeted(self, answers):
+        rec = recorder()
+        left = list(answers)
+        rec.budget = lambda: left.pop(0)
+        return rec, left
+
+    def test_stops_after_the_last_whole_day(self):
+        rec, left = self.budgeted([True, True, False])
+        records = rec.run(D(2026, 11, 30), D(2026, 12, 2))
+        self.assertEqual((rec.last_done, rec.stopped_at, left), (DAY, D(2026, 12, 2), []))
+        self.assertEqual(records, recorder().run(DAY, DAY))      # day 1 in full, nothing of day 2
+
+    def test_a_full_budget_covers_the_window(self):
+        rec, left = self.budgeted([True] * 3)
+        rec.run(D(2026, 11, 30), D(2026, 12, 2))
+        self.assertEqual((rec.last_done, rec.stopped_at, left), (D(2026, 12, 2), None, []))
+
+    def test_no_reads_before_the_budget_allows_the_first_day(self):
+        rec, _ = self.budgeted([False])
+        self.assertEqual(rec.run(DAY, DAY), [])
+        self.assertEqual((rec.last_done, rec.stopped_at), (None, DAY))
+        self.assertEqual(rec.reader.api.calls, 0)
