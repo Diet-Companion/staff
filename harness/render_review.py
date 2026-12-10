@@ -34,8 +34,8 @@ LABELS = {"not_ready": "ba:not-ready", "questions": "ba:questions"}
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text). After you push changes, comment "
                "`/review` for a re-review: finding IDs stay the same for issues that still hold.")
 # Question kinds and option codes per checklist, from the staff-review code list (S-ARCH-055,
-# S-DEV-046). A type missing here posts kind null: its kinds name what the answer settles
-# (S-BA-058, S-QA-055), which the reviewer's output doesn't say yet.
+# S-DEV-046). A type missing here posts the question's own `kind` from the reviewer's output (its kinds
+# name what the answer settles, S-BA-058, S-QA-055), or null while the output has none.
 QUESTION_KINDS = {"architecture": "clarification", "code": "clarification"}
 OPTION_CODES = {"architecture": lambda q, o: "recommended" if o["id"] == q["recommended"] else "alternative"}
 UNQUALIFIED = ("> **Not yet qualified.** This checklist hasn't met its stage 1→2 threshold yet "

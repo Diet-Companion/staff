@@ -23,10 +23,10 @@ Recommended: **a**
 
 > Ping @⁠someone and see \[this\](https://example.invalid/x.png) \<b\>now\</b\> #⁠12 \* not a list
 
-- a) Original payment method.
-- b) Store credit. **(recommended)**
+- a) Store credit. **(recommended)**
+- b) Original payment method.
 
-Recommended: **b**
+Recommended: **a**
 
 Answer in a comment as `Q-001: b` (or free text); then comment `/analyst` to continue.
 
@@ -40,5 +40,5 @@ Stage: 1 (advisory: comments only) · Model: claude-sonnet-5-5 · Staff commit: 
 Run: https://github.com/example/shop/actions/runs/100/attempts/1
 
 <!-- staff-items:v1
-{"agent":"analyst","area":"orders","questions":[{"id":"Q-001","kind":null,"options":[{"label":"a"},{"label":"b"},{"label":"c"}],"recommended":"a"},{"id":"Q-002","kind":null,"options":[{"label":"a"},{"label":"b"}],"recommended":"b"}],"run_id":"100-1","schema":"staff-items:v1","staff_sha":"0123456789abcdef0123456789abcdef01234567"}
+{"agent":"analyst","area":"orders","questions":[{"id":"Q-001","kind":null,"options":[{"label":"a","text":"Until it ships."},{"label":"b","text":"Within 24 hours."},{"label":"c","text":"Never; only support can cancel."}],"recommended":"a"},{"id":"Q-002","kind":null,"options":[{"label":"a","text":"Store credit."},{"label":"b","text":"Original payment method."}],"recommended":"a"}],"run_id":"100-1","schema":"staff-items:v1","staff_sha":"0123456789abcdef0123456789abcdef01234567"}
 -->
