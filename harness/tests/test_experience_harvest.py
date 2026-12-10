@@ -135,11 +135,15 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(got, {
             (("acme/shop#20 comment 101", "CC-1|IF-001|x"), ("CC-1", "unrequested", "major"), "400-1", "500-1", "reviewer/code", "catalog"),
             (("acme/shop#20 comment 101", "CC-2|y"), ("other", "other", "major"), "400-1", "500-1", "reviewer/code", "catalog"),
+            # The human's own PR #22: no run drafted it, so the subject run is the reviewer's own (S-GEN-074).
+            (("acme/shop#22 comment 104", "RC-1|REQ-001|S-BA-007"),
+             tuple(self.h.code_lists.finding("reviewer/requirements", "RC-1", "none", "minor")), "503-1", "503-1",
+             "reviewer/requirements", None),
         })
         c = self.counts["reviewer_finding"]
-        # Staff-review blocks count only on an agent PR (S-DEVOPS-061): the human PR #22 and the ticket
-        # #10 are dropped, and so is #23, whose agent/* branch isn't the prefix owner's.
-        self.assertEqual(c["dropped"], {"agent_not_reviewer": 1, "author_unexpected": 1, "not_agent_pr": 2,
+        # Staff-review blocks count on any PR (S-GEN-074): the ticket #10 is dropped, and so is #23,
+        # whose agent/* branch isn't the prefix owner's.
+        self.assertEqual(c["dropped"], {"agent_not_reviewer": 1, "author_unexpected": 1, "not_pr": 1,
                                         "pr_author_unexpected": 1})
         self.assertEqual(c["skipped"], {})
 
@@ -180,7 +184,22 @@ class SourcesTest(unittest.TestCase):
         c = self.counts["question"]
         self.assertEqual(c["skipped"], {"ignored_answer": 3})   # repeat in the same comment, later repeat, late line
         # Q-6 sits in a staff-review block on a ticket; Q-33's `recommended` is no option label.
-        self.assertEqual(c["dropped"], {"answer_author_unexpected": 1, "block_invalid": 1, "not_agent_pr": 1})
+        self.assertEqual(c["dropped"], {"answer_author_unexpected": 1, "block_invalid": 1, "not_pr": 1})
+
+    def test_reviewer_question_on_a_human_pr_is_asked_by_the_reviewer(self):
+        fx = load("harvest/github.json")
+        comments = fx["responses"]["repos/acme/shop/issues/comments"]
+        block = {"schema": "staff-review:v1", "agent": "reviewer/requirements", "area": None, "run_id": "509-1",
+                 "reviewed_sha": "c" * 40, "verdict": "ready_with_questions", "findings": [],
+                 "questions": [{"id": "Q-9", "kind": "scope", "options": [{"label": "a"}, {"label": "b"}],
+                                "recommended": "a"}]}
+        comments.append({"id": 120, "issue_url": "https://api.github.com/repos/acme/shop/issues/22",
+                         "user": {"id": 2004}, "created_at": "2026-11-20T10:00:00Z",
+                         "updated_at": "2026-11-20T10:00:00Z",
+                         "body": "Review.\n\n<!-- staff-review:v1\n" + json.dumps(block) + "\n-->"})
+        recs = by_source(harvest(ready={"question"}, fixture=fx).run(D(2026, 11, 27), D(2026, 11, 27)), "question")
+        self.assertEqual([(r["item_ref"], r["drafting_run_id"], r["agent"], r["class_code"][1]) for r in recs],
+                         [(["acme/shop#22 comment 120", "Q-9"], "509-1", "reviewer/requirements", "free")])
 
     def test_question_attribution(self):
         got = {r["item_ref"][1]: (r["agent"], r["area"]) for r in by_source(self.records, "question")}
@@ -268,7 +287,7 @@ class SourcesTest(unittest.TestCase):
         counts = h.counts.as_dict()
         for source in ("failed_check", "defect_item", "design_request"):
             self.assertEqual(counts[source]["status"], "source_not_ready")
-        self.assertEqual(h.counts_record()["check"], {"name": "experience-harvest", "version": "3"})
+        self.assertEqual(h.counts_record()["check"], {"name": "experience-harvest", "version": "4"})
 
     def test_overlapping_windows_give_the_same_keys(self):
         key = lambda r: json.dumps([r["source"], r["item_ref"], r["class_code"]])
@@ -402,7 +421,7 @@ class ParsingTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(h._question(c, {"run_id": "1-1"}, {**q, **change}, who)["error"], "block_invalid")
         self.assertEqual(h._question(c, {}, q, who)["error"], "no_subject_run")
-        self.assertEqual(h._question(c, {"run_id": "1-1"}, q, "not_agent_pr")["error"], "not_agent_pr")
+        self.assertEqual(h._question(c, {"run_id": "1-1"}, q, "not_pr")["error"], "not_pr")
 
     def test_invalid_blocks_are_dropped(self):
         fx = load("harvest/github.json")
@@ -508,9 +527,9 @@ class CliTest(unittest.TestCase):
                 summary = fh.read()
         self.assertEqual(counts["window"], {"first_day": "2026-12-01", "last_day": "2026-12-01"})
         self.assertEqual([r.get("source", r["record_kind"]) for r in records],
-                         ["changes_requested"] * 5 + ["question"] * 8 + ["reviewer_finding"] * 2
+                         ["changes_requested"] * 5 + ["question"] * 8 + ["reviewer_finding"] * 3
                          + ["ops_event"])   # sorted by key; the counts record goes last
-        self.assertEqual((counts["records"], counts["handoff"]), (15, 16))
+        self.assertEqual((counts["records"], counts["handoff"]), (16, 17))
         self.assertNotIn("acme/shop", summary)   # no refs, no content: counts only
         self.assertIn("source_not_ready (no_check_registry)", summary)
         self.assertIn("| question | harvested | 8 |", summary)
