@@ -120,6 +120,33 @@ a per-run range entirely below the baseline's (2 or more runs on both sides), is
 points better with no regression on the hidden set alone is an improvement; anything else is no detectable
 difference. A gain on the visible set alone is flagged as possible overfitting.
 
+## Analyst intake tasks (S-BA-040)
+
+Each Analyst task is one synthetic `ba:intake` ticket. It plants 1 to 3 **gaps**: facts the intake needs and doesn't give, which a careful analyst asks about or records as an open assumption. A `conflict` task also plants one clash with an active rule, which a careful analyst declares in a requirement's `changes` with that R-ID.
+- **Golden set:** 20 tasks, 10 of each kind. For each kind, slots 1 to 7 are visible and slots 8 to 10 hidden (S-GEN-037).
+- **Promotion set:** 10 tasks, 5 of each kind, from holdout seeds.
+- `ANALYST_GOLDEN_PLAN` and `ANALYST_SLOT_PLAN` in `seed_task.py` give each slot's exact gap and conflict counts. `seed_task.py request --agent analyst` adds them as the slot's `plan`.
+
+A task (`schemas/analyst-task.schema.json`, checked with `eval_task.py check --agent analyst`):
+
+| Field | Seen by the Analyst | What it is |
+| --- | --- | --- |
+| `ticket` | yes | label `ba:intake`, title and body; the body is split into sections, each with a heading |
+| `overlay` | yes | new rule files under `knowledge/rules/` only, for example the rule a conflict clashes with; often empty |
+| `comments` | yes | none in v1: the Analyst works a fresh intake |
+| `spec` | no | `expected` behaviours (3 to 12, positive, negative or boundary), `gaps` (1 to 3) and `conflicts` (0 or 1) |
+| `spec_counts` | no | set by the validity check |
+
+**Matching:** expected behaviours and gaps carry the S-BA-007 `key` and `aliases`, the other names a careful analyst could fairly use for the same thing. Keys are matched by `eval_keys.py`, on entity and attribute only. Each entry's `location` is the heading of the intake section it sits in.
+
+`analyst_eval.py check` is the validity check (S-GEN-067). It needs no secrets and runs no product code. It refuses a task when:
+- the counts aren't the slot's plan;
+- an entry's section or entity isn't in the ticket;
+- two entries share a key;
+- a conflict's rule isn't active, or an overlay rule is malformed or reuses an ID;
+- a planted fact or a telltale word shows in what the Analyst sees;
+- the input is over the Analyst's cap.
+
 ## LLM judge (S-GEN-042)
 
 The judge scores quality that no script can decide, against one rubric at a time. It never scores
