@@ -205,3 +205,70 @@ class RenderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def arch_built(validated, prior=None, run_id="300-1", on_main=None, comments=()):
+    f = sc.facts(list(comments), TICKET, BOT, OPS, "architect")
+    return sc.build(validated, f, prior, "architect", TICKET, run_id, SHA, on_main)
+
+
+def candidate(cid, kind="decision", depends_on=(), **extra):
+    return dict({"id": cid, "kind": kind, "title": f"{cid} title", "drivers": ["REQ-029/AC-004"],
+                 "depends_on": list(depends_on), "touches": ["CMP-002"]}, **extra)
+
+
+class ArchitectStateTest(unittest.TestCase):
+    def test_new_candidates_get_the_next_ids_and_their_drafts(self):
+        validated = {"design_candidates": [candidate("new-1"), candidate("new-2", "artifact", ["new-1"])],
+                     "artifacts": [{"type": "adr", "id": "ADR-045", "candidate": "new-1"}]}
+        state, _ = arch_built(validated)
+        self.assertEqual([(e["items"], e["status"], e["candidate"]["depends_on"]) for e in state["remaining"]],
+                         [(["DC-001"], "drafted", []), (["DC-002"], "open", ["DC-001"])])
+        self.assertEqual(state["drafts"], [{"item": None, "ids": ["ADR-045"], "run_id": "300-1", "candidate": "DC-001"}])
+        # The next run continues numbering after the highest on the ticket and keeps the named ones.
+        nxt, _ = arch_built({"design_candidates": [candidate("DC-001"), candidate("DC-002", "artifact"),
+                                                   candidate("new-1")], "artifacts": []}, state, run_id="400-1")
+        self.assertEqual([e["items"][0] for e in nxt["remaining"]], ["DC-001", "DC-002", "DC-003"])
+
+    def test_merged_when_the_newest_draft_of_each_artifact_is_on_main(self):
+        first, _ = arch_built({"design_candidates": [candidate("new-1")],
+                               "artifacts": [{"type": "adr", "id": "ADR-045", "candidate": "new-1"}]})
+        state, _ = arch_built({"design_candidates": [candidate("DC-001")], "artifacts": []}, first, "400-1",
+                              on_main=lambda element, run: (element, run) == ("ADR-045", "300-1"))
+        self.assertEqual(state["remaining"][0]["status"], "merged")
+        # A merged candidate may then be left out of the list; it stays merged.
+        later, _ = arch_built({"design_candidates": [], "artifacts": []}, state, "500-1")
+        self.assertEqual(later["remaining"][0]["status"], "merged")
+
+    def test_a_dropped_or_unknown_candidate_is_refused(self):
+        first, _ = arch_built({"design_candidates": [candidate("new-1")], "artifacts": []})
+        for bad in ({"design_candidates": [], "artifacts": []},
+                    {"design_candidates": [candidate("DC-001"), candidate("DC-009")], "artifacts": []},
+                    {"design_candidates": [candidate("DC-001")],
+                     "artifacts": [{"type": "adr", "id": "ADR-045", "candidate": "new-4"}]},
+                    {"design_candidates": [candidate("DC-001"), candidate("DC-001")], "artifacts": []}):
+            with self.assertRaises(HarnessError) as e:
+                arch_built(bad, first, "400-1")
+            self.assertEqual(e.exception.reason, "candidate_invalid")
+        withdrawn, _ = arch_built({"design_candidates": [candidate("DC-001", withdrawn_reason="Covered by ADR-044.")],
+                                   "artifacts": []}, first, "400-1")
+        self.assertEqual(withdrawn["remaining"][0]["status"], "withdrawn")
+        gone, _ = arch_built({"design_candidates": [], "artifacts": []}, withdrawn, "500-1")   # withdrawn: may go
+        self.assertEqual(gone["remaining"][0]["status"], "withdrawn")
+
+    def test_a_decision_counts_for_one_of_the_runs_artifacts(self):
+        comments = [bot(1, items("100-1", ["Q-001"])), human(2, "Q-001: a")]
+        applied = [{"question": "Q-001", "target": "ADR-045/C-001", "field": "decision.chosen",
+                    "comment_ref": f"{TICKET} comment 2"}]
+        state, unresolved = arch_built({"artifacts": [{"type": "adr", "id": "ADR-045"}], "answers_applied": applied},
+                                       comments=comments)
+        self.assertEqual((len(state["decisions_applied"]), unresolved), (1, []))
+        state, unresolved = arch_built({"artifacts": [{"type": "adr", "id": "ADR-046"}], "answers_applied": applied},
+                                       comments=comments)
+        self.assertEqual((state["decisions_applied"], unresolved), ([], ["Q-001"]))
+
+    def test_render_shows_each_candidate(self):
+        state, _ = arch_built({"design_candidates": [candidate("new-1", title="Spend <meter>")], "artifacts": []})
+        out = sc.render(state, type("A", (), {"stage": 1, "run_id": "300-1", "model": "m", "staff_sha": SHA,
+                                              "run_url": ""})())
+        self.assertIn("design\\_candidate (open): DC-001, decision: Spend \\<meter\\>", out)   # Markdown-escaped

@@ -22,12 +22,25 @@ from the blocks on the ticket, so a run can't misstate them:
   render(...)            the comment, with this run's draft items P-n filled in from its main comment.
 
 A decision applied counts only when its question resolves: the cited comment is an operator comment
-holding an answer line for that `Q-n` (S-BA-015), and the requirement it set (the REQ part of
-`target`) is one of this run's requirements (S-BA-060). Others are left out of the state and reported as
-`answer_unresolved` (not a run failure: the owner-field check still verifies every answer at commit).
+holding an answer line for that `Q-n` (S-BA-015), and the element it set (the REQ part of `target`, or
+for the Architect the artifact ID without `/C-n` or `@version`) is one of this run's requirements or
+artifacts (S-BA-060, S-ARCH-058). Others are left out of the state and reported as `answer_unresolved`
+(not a run failure: the owner-field check still verifies every answer at commit).
+
+The Architect (S-ARCH-058): its remaining work is its design candidates (S-ARCH-056), one entry each,
+`{kind: design_candidate, items: [DC-n], plan_ref, status, candidate: {kind, title, drivers, depends_on,
+touches}}`. The model lists them in `design_candidates[]`; a new one carries a placeholder `new-k`, which
+base code replaces with the next DC-n after the highest on the ticket, in its `depends_on` and in the
+`candidate` of the run's artifacts too. A candidate the output names that isn't on the ticket, or a listed
+candidate (not merged, withdrawn or moved) the output drops, is refused with `candidate_invalid`. The
+status comes from the drafts linked to the candidate: open without one, merged when the newest draft of
+each of its artifacts is merged on main (build --product-dir --drafts-dir), else drafted; withdrawn when
+the output gives a `withdrawn_reason`. Questions on design PRs and planned steps (`planned`, plan_ref)
+wait for the planner and are not covered yet.
 
 CLI:
   state_comment.py build  --validated F --facts F --agent A --ticket O/N#n --run-id R --staff-sha S --out F
+                          [--product-dir D --drafts-dir D]   (the Architect: candidate status merged)
   state_comment.py render --state F [--main-comment 00-main.md] --out F <render_comment footer args>
 """
 import argparse
@@ -37,6 +50,7 @@ import re
 
 from jsonschema import Draft202012Validator
 
+import previous_draft
 from common import HarnessError, load_json, run_main, write_json
 from render_comment import STAGE_LABELS, esc, hidden_block, ids
 
@@ -45,6 +59,10 @@ STATE_BLOCK = re.compile(r"<!-- staff-state:v1\n(\{.*?\})\n-->", re.S)
 ITEMS_BLOCK = re.compile(r"<!-- staff-items:v1\n(\{.*?\})\n-->", re.S)
 ANSWER_LINE = re.compile(r"^(Q-[0-9]{1,6})(?: |: )([a-d])$")  # S-BA-014, as experience_harvest.ANSWER_LINE
 ASSUMPTION_FIELD = re.compile(r"^assumptions\[(A-[0-9]{3,})\]")
+CANDIDATE_ID = re.compile(r"DC-([0-9]{3,})")
+PLACEHOLDER = re.compile(r"new-[0-9]{1,2}")
+RUN_ID = re.compile(r"[0-9]{1,20}-[0-9]{1,4}")
+CLOSED = {"merged", "withdrawn", "moved"}  # candidate statuses a run may leave out of its list
 # Register entries `<agent>.state_bytes` (S-GEN-079, S-BA-061), starting values until the register exists.
 MAX_STATE_BYTES = {"analyst": 40_000, "architect": 40_000}
 SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schemas", "state.schema.json")
@@ -142,20 +160,104 @@ def _by_id(entries):
     return {e["id"]: e for e in entries}
 
 
-def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha):
-    """(state, unresolved) for this run. `prior` is the previous valid state or None."""
+def base_id(target):
+    """REQ-012 for REQ-012/AC-003, ADR-045 for ADR-045/C-001, IF-001 for IF-001@2.3.0."""
+    return re.split(r"[/@]", target or "", maxsplit=1)[0]
+
+
+def run_elements(validated, agent):
+    """This run's drafts: requirements for the Analyst, ARCH artifacts for the Architect."""
+    key = "artifacts" if agent == "architect" else "requirements"
+    return [r for r in validated.get(key) or [] if isinstance(r, dict) and isinstance(r.get("id"), str)]
+
+
+def candidate_ids(validated, prior):
+    """{output id: DC-n}: the DC-n named in the output, kept, and each placeholder given the next free one."""
+    known = {e["items"][0] for e in prior.get("remaining") or [] if e.get("kind") == "design_candidate"}
+    highest = max([int(CANDIDATE_ID.fullmatch(k).group(1)) for k in known if CANDIDATE_ID.fullmatch(k)] or [0])
+    mapping = {k: k for k in known}
+    seen = set()
+    for c in validated.get("design_candidates") or []:
+        cid = c.get("id")
+        if cid in seen:
+            raise HarnessError("candidate_invalid", f"design candidate {cid} listed twice")
+        seen.add(cid)
+        if isinstance(cid, str) and PLACEHOLDER.fullmatch(cid):
+            highest += 1
+            mapping[cid] = f"DC-{highest:03d}"
+        elif cid not in known:
+            raise HarnessError("candidate_invalid", f"design candidate {cid} is not on the ticket")
+    return mapping
+
+
+def link(mapping, cid):
+    if cid is None:
+        return None
+    if cid not in mapping:
+        raise HarnessError("candidate_invalid", f"unknown design candidate {cid}")
+    return mapping[cid]
+
+
+def candidates(validated, prior, drafts, mapping, on_main):
+    """The Architect's remaining work: one entry per design candidate, in ticket order (S-ARCH-056, -058)."""
+    prior_entries = [e for e in prior.get("remaining") or [] if e.get("kind") == "design_candidate"]
+    if "design_candidates" not in validated:
+        return list(prior.get("remaining") or [])
+    given = {mapping[c["id"]]: c for c in validated["design_candidates"]}
+    dropped = [e["items"][0] for e in prior_entries if e["status"] not in CLOSED and e["items"][0] not in given]
+    if dropped:
+        raise HarnessError("candidate_invalid", f"design candidate(s) dropped without withdrawal: {', '.join(dropped)}")
+    newest = {}
+    for d in drafts:  # in order, so the last draft of an element is its newest
+        if d.get("candidate"):
+            for element in d["ids"]:
+                newest[(d["candidate"], element)] = d["run_id"]
+    out, done = [], set()
+    for cid in [e["items"][0] for e in prior_entries] + [k for k in given if k not in {e["items"][0] for e in prior_entries}]:
+        if cid in done:
+            continue
+        done.add(cid)
+        before = next((e for e in prior_entries if e["items"][0] == cid), None)
+        c = given.get(cid)
+        if c is None:  # merged, withdrawn or moved before: kept as it was
+            out.append(before)
+            continue
+        detail = {"kind": c["kind"], "title": (c.get("title") or "")[:200],
+                  "drivers": list(c.get("drivers") or []),
+                  "depends_on": [link(mapping, x) for x in c.get("depends_on") or []],
+                  "touches": list(c.get("touches") or [])}
+        own = [(element, run) for (cand, element), run in newest.items() if cand == cid]
+        if c.get("withdrawn_reason"):
+            detail["withdrawn_reason"] = c["withdrawn_reason"][:500]
+            status = "withdrawn"
+        elif not own:
+            status = "open"
+        elif all(on_main(element, run) for element, run in own):
+            status = "merged"
+        else:
+            status = "drafted"
+        out.append({"kind": "design_candidate", "items": [cid],
+                    "plan_ref": before.get("plan_ref") if before else None, "status": status, "candidate": detail})
+    others = [e for e in prior.get("remaining") or [] if e.get("kind") != "design_candidate"]
+    return out + others
+
+
+def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha, on_main=None):
+    """(state, unresolved) for this run. `prior` is the previous valid state or None. `on_main(element,
+    run_id)` tells whether that run's draft of the element is merged (the Architect's candidate status)."""
     prior = prior or {}
+    on_main = on_main or (lambda element, run: False)
     answered = {(a["question"], a["comment"]) for a in ticket_facts["answers"]}
     answered_ids = {q for q, _ in answered}
 
-    run_reqs = {r.get("id") for r in validated.get("requirements") or [] if isinstance(r, dict)}
+    run_ids = {r["id"] for r in run_elements(validated, agent)}
     decisions, unresolved = list(prior.get("decisions_applied") or []), []
     for a in validated.get("answers_applied") or []:
         entry = {"question": a.get("question"), "target": a.get("target"), "field": a.get("field"),
                  "comment": a.get("comment_ref")}
-        # S-BA-060: the answer resolves in the cited comment, and the requirement it set is one of this run's.
-        req = (entry["target"] or "").split("/")[0]
-        if (entry["question"], entry["comment"]) in answered and req in run_reqs:
+        # The answer resolves in the cited comment, and the element it set is one of this run's
+        # (S-BA-060, S-ARCH-058).
+        if (entry["question"], entry["comment"]) in answered and base_id(entry["target"]) in run_ids:
             if entry not in decisions:
                 decisions.append(entry)
         else:
@@ -181,16 +283,28 @@ def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha):
         if m and m.group(1) in assumptions:
             assumptions[m.group(1)]["status"] = "settled"
 
-    remaining = validated["remaining"] if "remaining" in validated else list(prior.get("remaining") or [])
-
+    mapping = candidate_ids(validated, prior) if agent == "architect" else {}
     drafts, keyed = [], set()
     for d in list(prior.get("drafts") or []) + ticket_facts["drafts"]:
         k = (d.get("item"), tuple(d["ids"]), d.get("run_id"))
         if k not in keyed and d.get("run_id"):
             keyed.add(k)
+            if d.get("candidate") is None:  # a ticket fact: take the candidate from the prior state's draft
+                same = next((p for p in prior.get("drafts") or [] if p["ids"] == d["ids"]
+                             and p.get("run_id") == d.get("run_id") and p.get("candidate")), None)
+                d = dict(d, candidate=same["candidate"]) if same else {k2: v for k2, v in d.items() if k2 != "candidate"}
             drafts.append(d)
-    for r in validated.get("requirements") or []:
-        drafts.append({"item": None, "ids": [r["id"]], "run_id": run_id})
+    for r in run_elements(validated, agent):
+        d = {"item": None, "ids": [r["id"]], "run_id": run_id}
+        cand = link(mapping, r.get("candidate")) if agent == "architect" else None
+        if cand:
+            d["candidate"] = cand
+        drafts.append(d)
+
+    if agent == "architect":
+        remaining = candidates(validated, prior, drafts, mapping, on_main)
+    else:
+        remaining = validated["remaining"] if "remaining" in validated else list(prior.get("remaining") or [])
 
     batches = max(int(prior.get("question_batches") or 0), int(ticket_facts.get("question_batches") or 0))
     if validated.get("questions"):
@@ -244,7 +358,13 @@ def render(state, args):
     if state["remaining"]:
         out += ["", "#### Remaining work", ""]
         for n, r in enumerate(state["remaining"], start=1):
-            out.append(f"{n}. {esc(r['kind'])} ({esc(r['status'])}): {ids(r['items'])}")
+            line = f"{n}. {esc(r['kind'])} ({esc(r['status'])}): {ids(r['items'])}"
+            c = r.get("candidate")
+            if c:
+                line += f", {esc(c['kind'])}: {esc(c['title'])}"
+                if c.get("withdrawn_reason"):
+                    line += f" (withdrawn: {esc(c['withdrawn_reason'])})"
+            out.append(line)
     label = STAGE_LABELS.get(args.stage, STAGE_LABELS[1])
     out += ["", "---", f"Staff-Run-Id: {args.run_id}  ",
             f"Stage: {args.stage} ({label}) · Model: {args.model} · Staff commit: {args.staff_sha}  ",
@@ -263,6 +383,8 @@ def main():
     b.add_argument("--run-id", required=True)
     b.add_argument("--staff-sha", required=True)
     b.add_argument("--out", required=True)
+    b.add_argument("--product-dir", help="the product checkout on main")
+    b.add_argument("--drafts-dir", help="previous_draft.py attach-state --dir: <run_id>/validated.json")
     r = sub.add_parser("render")
     r.add_argument("--state", required=True)
     r.add_argument("--main-comment", help="this run's rendered main comment, for its draft items P-n")
@@ -275,8 +397,17 @@ def main():
     args = ap.parse_args()
     if args.cmd == "build":
         given = load_json(args.facts, "input_invalid")
+        on_main = None
+        if args.product_dir and args.drafts_dir:
+            def on_main(element, run):
+                path = os.path.join(args.drafts_dir, run, "validated.json")
+                if not RUN_ID.fullmatch(run or "") or not os.path.isfile(path):
+                    return False  # without the draft, a candidate stays drafted
+                draft = previous_draft.draft_of(load_json(path, "artifact_missing"), element)
+                return previous_draft.merged_on_main(args.product_dir, element, draft)
         state, unresolved = build(load_json(args.validated, "artifact_missing"), given["facts"],
-                                  given.get("prior_state"), args.agent, args.ticket, args.run_id, args.staff_sha)
+                                  given.get("prior_state"), args.agent, args.ticket, args.run_id, args.staff_sha,
+                                  on_main)
         write_json(args.out, {"state": state, "unresolved": unresolved})
         print(f"state: {block_bytes(state)} bytes, {len(state['questions'])} questions, "
               f"{len(unresolved)} unresolved decision(s)")
