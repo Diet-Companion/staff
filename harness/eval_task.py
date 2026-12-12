@@ -1,4 +1,4 @@
-"""Eval tasks (S-DEV-036, S-ARCH-049): load one, build the tree the agent sees, and its ticket.
+"""Eval tasks (S-DEV-036, S-ARCH-049, S-BA-040): load one, build the tree the agent sees, and its ticket.
 
 The eval runner keeps tasks in staff-evals-private. A task is one JSON file. A Developer task
 (evals/schemas/developer-task.schema.json) is a pinned product commit, a ticket, and three file layers:
@@ -9,7 +9,9 @@ The eval runner keeps tasks in staff-evals-private. A task is one JSON file. A D
 
 An Architect bundle (evals/schemas/architect-task.schema.json, `--agent architect`) has the overlay
 only, under requirements/, architecture/ and knowledge/rules/, plus the ticket's comments and the spec
-the scorer matches outputs to. `--agent developer` is the default.
+the scorer matches outputs to. An Analyst task (evals/schemas/analyst-task.schema.json, `--agent analyst`)
+is the same shape: a `ba:intake` ticket, an overlay of new rule files under knowledge/rules/ only (often empty),
+and the spec. `--agent developer` is the default.
 
 Subcommands:
 
@@ -40,10 +42,13 @@ from common import HarnessError, load_json, run_main, write_json
 
 HELDOUT_DIR = "tests/api/heldout"
 LAYERS = ("overlay", "reference", "heldout")
-AGENT_LAYERS = {"developer": LAYERS, "architect": ("overlay",)}
-AGENT_SCHEMAS = {"developer": "developer-task.schema.json", "architect": "architect-task.schema.json"}
+AGENT_LAYERS = {"developer": LAYERS, "architect": ("overlay",), "analyst": ("overlay",)}
+AGENT_SCHEMAS = {"developer": "developer-task.schema.json", "architect": "architect-task.schema.json",
+                 "analyst": "analyst-task.schema.json"}
 # What an Architect bundle may write: the artifacts the Architect reads as truth (S-ARCH-049).
 ARCH_OVERLAY = ("requirements/", "architecture/", "knowledge/rules/")
+# What an Analyst task may write: new rules, for a conflict the intake has with one (S-BA-040).
+ANALYST_OVERLAY = ("knowledge/rules/",)
 # Fixed identity and date for the one commit, so the tree's history is the same for every task.
 GIT_ENV = {"GIT_AUTHOR_NAME": "eval", "GIT_AUTHOR_EMAIL": "eval@invalid", "GIT_COMMITTER_NAME": "eval",
            "GIT_COMMITTER_EMAIL": "eval@invalid", "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z",
@@ -60,6 +65,8 @@ def load_task(path, schema_path):
         raise HarnessError("input_invalid", f"task {where} does not match the task schema")
     if task["agent"] == "architect":
         return check_architect_task(task)
+    if task["agent"] == "analyst":
+        return check_analyst_task(task)
     # A golden task names its split (visible or hidden, S-GEN-037), as an Architect golden bundle does.
     if (task["set"] == "golden") != ("split" in task):
         raise HarnessError("input_invalid", "a golden task, and only a golden task, has a split")
@@ -108,6 +115,23 @@ def check_architect_task(task):
     for f in task["overlay"]:
         if not f["path"].startswith(ARCH_OVERLAY):
             raise HarnessError("input_invalid", "an overlay path is outside requirements/, architecture/, knowledge/rules/")
+    return task
+
+
+def check_analyst_task(task):
+    """Kind and path rules of an Analyst task (S-BA-040): a gaps task plants no conflict, a conflict task exactly
+    one; each conflict names the rule it violates; the overlay holds rule files only. A golden task names its
+    split (S-GEN-037); no other task has one."""
+    spec, kind = task["spec"], task["kind"]
+    if (task["set"] == "golden") != ("split" in task):
+        raise HarnessError("input_invalid", "a golden task, and only a golden task, has a split")
+    if len(spec["conflicts"]) != (1 if kind == "conflict" else 0):
+        raise HarnessError("input_invalid", f"the spec does not fit a {kind} task")
+    if any(c["violates"] != c["rule"] for c in spec["conflicts"]):
+        raise HarnessError("input_invalid", "a conflict's violates is not its rule")
+    for f in task["overlay"]:
+        if not f["path"].startswith(ANALYST_OVERLAY) or not f["path"].endswith(".md"):
+            raise HarnessError("input_invalid", "an overlay path is outside knowledge/rules/")
     return task
 
 

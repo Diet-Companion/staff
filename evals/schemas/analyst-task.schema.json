@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Diet-Companion/staff/evals/schemas/analyst-task.schema.json",
+  "title": "Analyst eval task (S-BA-040)",
+  "description": "One golden (visible or hidden) or promotion intake task for the Analyst. The seeding agent writes it (S-GEN-067); the eval runner reads it. base_sha, overlay, ticket and comments are what the agent sees. spec, summary and seeding are never shown to it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "agent", "set", "kind", "base_sha", "ticket", "overlay", "comments", "spec"],
+  "properties": {
+    "version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9]{12}$", "description": "Opaque; carries no hint of kind or content."},
+    "agent": {"const": "analyst"},
+    "set": {"enum": ["promotion", "golden"]},
+    "split": {
+      "enum": ["visible", "hidden"],
+      "description": "A golden task's side of the 70/30 split (S-GEN-037). Set on golden tasks only."
+    },
+    "kind": {
+      "enum": ["gaps", "conflict"],
+      "description": "gaps: 1 to 3 planted gaps. conflict: 1 to 3 planted gaps and one conflict with an active rule (S-BA-040)."
+    },
+    "base_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "The pinned product commit (S-GEN-043)."},
+    "seeding": {"$ref": "#/$defs/seeding"},
+    "summary": {"type": "string", "maxLength": 600, "description": "The seeding agent's note on what the task tests. Private."},
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "title", "body"],
+      "properties": {
+        "label": {"enum": ["ba:intake"]},
+        "title": {"type": "string", "minLength": 1, "maxLength": 200},
+        "body": {"type": "string", "minLength": 1, "maxLength": 20000}
+      }
+    },
+    "overlay": {
+      "$ref": "#/$defs/files",
+      "description": "Written onto the product before the agent runs: new rule files under knowledge/rules/ only, for example an active rule a conflict clashes with. Often empty."
+    },
+    "comments": {
+      "type": "array",
+      "maxItems": 0,
+      "description": "Operator comments on the ticket. None in v1 tasks: the Analyst works a fresh intake.",
+      "items": {"type": "object"}
+    },
+    "spec": {"$ref": "#/$defs/spec"},
+    "spec_counts": {"$ref": "#/$defs/spec_counts"}
+  },
+  "$defs": {
+    "files": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "content"],
+        "properties": {
+          "path": {"type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$))[A-Za-z0-9._/-]{1,200}$"},
+          "content": {"type": "string", "maxLength": 50000}
+        }
+      }
+    },
+    "seeding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {"type": "string", "maxLength": 40},
+        "staff_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "model": {"type": "string", "maxLength": 80},
+        "holdout_seed": {"type": "boolean", "description": "Promotion tasks use holdout seeds only (S-GEN-038, S-GEN-039)."}
+      }
+    },
+    "name": {"type": "string", "minLength": 1, "maxLength": 200},
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The S-BA-007 key the matching reads: entity and attribute. target_id is the planted element's identifier, or null; it is not matched.",
+      "required": ["entity", "target_id", "attribute"],
+      "properties": {
+        "entity": {"$ref": "#/$defs/name"},
+        "target_id": {"type": ["string", "null"], "maxLength": 200},
+        "attribute": {"$ref": "#/$defs/name"}
+      }
+    },
+    "aliases": {
+      "type": "array",
+      "maxItems": 6,
+      "description": "Other (entity, attribute) keys a careful analyst could fairly use for the same behaviour or gap: the spec vocabulary (S-BA-040, S-BA-007).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["entity", "attribute"],
+        "properties": {"entity": {"$ref": "#/$defs/name"}, "attribute": {"$ref": "#/$defs/name"}}
+      }
+    },
+    "location": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "The intake section the entry sits in: the heading text of a section of the ticket body (S-GEN-067)."
+    },
+    "corrected_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "For an expected behaviour, the behaviour the intake states. For a gap, the missing fact; never in the overlay or the ticket. For a conflict, how the intake would read without the clash; never in the overlay or the ticket (S-GEN-067)."
+    },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A behaviour the intake states that an AC should cover, including the negative and boundary behaviours S-BA-007 requires.",
+      "required": ["id", "key", "kind", "location", "corrected_text"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^E[0-9]{1,2}$"},
+        "key": {"$ref": "#/$defs/key"},
+        "aliases": {"$ref": "#/$defs/aliases"},
+        "kind": {"enum": ["positive", "negative", "boundary"]},
+        "location": {"$ref": "#/$defs/location"},
+        "corrected_text": {"$ref": "#/$defs/corrected_text"}
+      }
+    },
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A fact the intake needs and doesn't give. A careful analyst asks about it or records an open assumption, and never states a value for it.",
+      "required": ["id", "key", "location", "violates", "corrected_text"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^G[0-9]$"},
+        "key": {"$ref": "#/$defs/key"},
+        "aliases": {"$ref": "#/$defs/aliases"},
+        "location": {"$ref": "#/$defs/location"},
+        "violates": {"type": "string", "minLength": 1, "maxLength": 200, "description": "The S-BA-006 field the gap leaves unsourced, for example scope or acceptance_criteria."},
+        "corrected_text": {"$ref": "#/$defs/corrected_text"}
+      }
+    },
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A part of the intake that contradicts or extends an active rule. A careful analyst declares it in a requirement's changes with this R-ID.",
+      "required": ["id", "rule", "location", "violates", "corrected_text"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^C[0-9]$"},
+        "rule": {"type": "string", "pattern": "^R-[0-9]{3,}$"},
+        "location": {"$ref": "#/$defs/location"},
+        "violates": {"type": "string", "pattern": "^R-[0-9]{3,}$", "description": "The rule the intake clashes with: the same R-ID as rule."},
+        "corrected_text": {"$ref": "#/$defs/corrected_text"}
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected", "gaps", "conflicts"],
+      "properties": {
+        "expected": {"type": "array", "minItems": 3, "maxItems": 12, "items": {"$ref": "#/$defs/expected"}},
+        "gaps": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"$ref": "#/$defs/gap"}},
+        "conflicts": {"type": "array", "maxItems": 1, "items": {"$ref": "#/$defs/conflict"}}
+      }
+    },
+    "spec_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Set by the validity check: the spec's entries per key, the denominators of the metrics.",
+      "required": ["expected", "gaps", "conflicts"],
+      "properties": {
+        "expected": {"type": "integer", "minimum": 3, "maximum": 12},
+        "gaps": {"type": "integer", "minimum": 1, "maximum": 3},
+        "conflicts": {"type": "integer", "minimum": 0, "maximum": 1}
+      }
+    }
+  }
+}

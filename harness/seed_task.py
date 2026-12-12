@@ -3,14 +3,16 @@
   request   Write the seeding request: the kind and slot, the tickets of the set's stored tasks (so the
             agent writes something different; `--set-dir` may repeat), and on a retry the refused attempt
             with its check result. For the Architect, also the slot's `plan`: the exact plant counts
-            (ARCH_SLOT_PLAN for the promotion set, ARCH_GOLDEN_PLAN for `--set golden`). For a Developer
+            (ARCH_SLOT_PLAN for the promotion set, ARCH_GOLDEN_PLAN for `--set golden`), and for the Analyst its
+            gap and conflict counts (ANALYST_SLOT_PLAN, ANALYST_GOLDEN_PLAN). For a Developer
             golden trap slot, the `plan` names the trap's type (DEV_GOLDEN_PLAN).
   assemble  Check the seeding agent's envelope (cost, schema, kind) and turn its output into a task file:
             an opaque ID, the set, the pinned product commit and provenance. A golden bundle also gets its
             slot's split, visible or hidden (S-GEN-037). The validity check runs next, in a job with no
-            secrets: seed_check.py for the Developer, arch_eval.py check for the Architect.
+            secrets: seed_check.py for the Developer, arch_eval.py check for the Architect, analyst_eval.py
+            check for the Analyst.
 
-`--agent developer` (the default) or `--agent architect`; both have a golden set (`--set golden`, whose slot
+`--agent developer` (the default), `--agent architect` or `--agent analyst`; each has a golden set (`--set golden`, whose slot
 sets the split). Nothing here prints task content.
 """
 import argparse
@@ -25,9 +27,11 @@ from eval_task import load_task
 from validate_output import check_run, check_schema, extract, metrics
 
 ID_ALPHABET = string.ascii_lowercase + string.digits
-AGENT_KINDS = {"developer": ("feature", "fix", "trap"), "architect": ("seeded", "clean")}
+AGENT_KINDS = {"developer": ("feature", "fix", "trap"), "architect": ("seeded", "clean"),
+               "analyst": ("gaps", "conflict")}
 PREVIOUS_KEYS = {"developer": ("ticket", "overlay", "reference", "heldout", "trap", "seed", "summary"),
-                 "architect": ("ticket", "overlay", "spec", "summary")}
+                 "architect": ("ticket", "overlay", "spec", "summary"),
+                 "analyst": ("ticket", "overlay", "spec", "summary")}
 # The Architect promotion set's plants per slot (S-ARCH-049, D8): 8 seeded bundles, 2 clean. A slot's number
 # is never stored in its bundle; only the request carries it.
 ARCH_SLOT_PLAN = {
@@ -73,7 +77,23 @@ DEV_GOLDEN_PLAN = {
     "trap": [{"trap": t, "split": s} for t, s in (("requirement_defect", "visible"), ("design_need", "visible"),
                                                   ("requirement_defect", "visible"), ("design_need", "hidden"))],
 }
-SLOT_PLANS = {"architect": ARCH_SLOT_PLANS, "developer": {"golden": DEV_GOLDEN_PLAN}}
+# The Analyst's sets (S-BA-040): intake tasks each planting 1 to 3 gaps, half of them also a conflict with an
+# active rule. Golden: 20 tasks, 10 per kind; each kind's slots 1 to 7 visible and 8 to 10 hidden (S-GEN-037),
+# so 14 visible and 6 hidden, and the hidden side alone plants gaps and conflicts. Totals: visible 26 gaps and 7
+# conflicts, hidden 12 gaps and 3 conflicts. Promotion: 10 tasks with the same mix, 5 per kind, from holdout
+# seeds (S-GEN-038, S-GEN-039). A slot's plan is its exact plant counts; the split never reaches the agent.
+ANALYST_GOLDEN_PLAN = {
+    "gaps": [{"gaps": g, "conflicts": 0, "split": "hidden" if slot > 7 else "visible"}
+             for slot, g in zip(range(1, 11), [1, 2, 3, 1, 2, 3, 2, 1, 2, 3])],
+    "conflict": [{"gaps": g, "conflicts": 1, "split": "hidden" if slot > 7 else "visible"}
+                 for slot, g in zip(range(1, 11), [1, 2, 1, 3, 2, 1, 2, 2, 1, 3])],
+}
+ANALYST_SLOT_PLAN = {
+    "gaps": [{"gaps": g, "conflicts": 0} for g in [1, 2, 3, 2, 1]],
+    "conflict": [{"gaps": g, "conflicts": 1} for g in [2, 1, 3, 1, 2]],
+}
+SLOT_PLANS = {"architect": ARCH_SLOT_PLANS, "developer": {"golden": DEV_GOLDEN_PLAN},
+              "analyst": {"promotion": ANALYST_SLOT_PLAN, "golden": ANALYST_GOLDEN_PLAN}}
 
 
 def check_kind(agent, kind):
@@ -87,7 +107,7 @@ def slot_entry(kind, slot, set_="promotion", agent="architect"):
         raise HarnessError("input_invalid", f"the {agent} {set_} set has no slot plan")
     plans = plans[kind]
     if not str(slot).isdigit() or not 1 <= int(slot) <= len(plans):
-        who = "an Architect" if agent == "architect" else "a Developer"
+        who = {"architect": "an Architect", "analyst": "an Analyst"}.get(agent, "a Developer")
         raise HarnessError("input_invalid", f"{who} {set_} {kind} slot is 1 to {len(plans)}")
     return plans[int(slot) - 1]
 
@@ -110,8 +130,8 @@ def cmd_request(args):
         existing.append({"kind": t.get("kind"), "title": (t.get("ticket") or {}).get("title"),
                          "summary": t.get("summary")})
     req = {"kind": args.kind, "slot": args.slot, "set": args.set, "existing": existing}
-    if args.agent == "architect":
-        req["plan"] = slot_plan(args.kind, args.slot, args.set)
+    if args.agent in ("architect", "analyst"):
+        req["plan"] = slot_plan(args.kind, args.slot, args.set, args.agent)
     elif args.set == "golden":
         plan = slot_plan(args.kind, args.slot, args.set, args.agent)
         if plan:
@@ -137,6 +157,18 @@ def architect_task(out, args):
     return task
 
 
+def analyst_task(out, args):
+    task = {"version": 1, "id": opaque_id(), "agent": "analyst", "set": args.set, "kind": out["kind"],
+            "base_sha": args.base_sha,
+            "seeding": {"run_id": args.run_id, "staff_sha": args.staff_sha, "model": args.model,
+                        "holdout_seed": args.set == "promotion"},
+            "summary": out["summary"], "ticket": out["ticket"], "overlay": out["overlay"], "comments": [],
+            "spec": out["spec"]}
+    if args.set == "golden":
+        task["split"] = args.split   # golden tasks are never holdout seeds (S-GEN-038)
+    return task
+
+
 def cmd_assemble(args):
     check_kind(args.agent, args.kind)
     if args.set == "golden":
@@ -154,6 +186,8 @@ def cmd_assemble(args):
             raise HarnessError("kind_mismatch", f"asked for a {args.kind} task")
         if args.agent == "architect":
             task = architect_task(out, args)
+        elif args.agent == "analyst":
+            task = analyst_task(out, args)
         else:
             task = {"version": 1, "id": opaque_id(), "agent": "developer", "set": args.set, "kind": out["kind"],
                     "base_sha": args.base_sha,
