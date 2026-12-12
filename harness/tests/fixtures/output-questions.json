@@ -37,5 +37,6 @@
   "assumptions": [
     {"id": "A-001", "key": {"entity": "order", "target_id": null, "attribute": "partial cancellation"}, "text": "Whole orders only; overflow from the batch limit.", "blocking": false}
   ],
+  "remaining": [{"kind": "question_batch", "items": ["Q-001"], "plan_ref": null, "status": "posted"}],
   "source_refs": ["example/shop#7", "knowledge/product-core.md"]
 }
