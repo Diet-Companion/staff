@@ -7,8 +7,18 @@ like the rest of the input (S-SEC-001), and the input is redaction-checked again
 
   find    prints `<run>-<attempt>` for the latest draft comment of the agent's own App, or nothing.
   attach  adds {run_id, truncated, files: [{path, op, content}]} from that run's validated.json.
+
+The Analyst with a state comment (S-GEN-082, S-BA-060) no longer reads its earlier drafts in the thread:
+the state names, for each draft, the run whose output holds it.
+  state-runs    prints the run ids the state's drafts need, newest draft of each element, one per line.
+  attach-state  adds `untrusted.previous_drafts` [{id, run_id, draft}] from <dir>/<run_id>/validated.json.
+                When any of them is missing (the artifact expired or the download failed), it puts the
+                whole-thread input (build_input.py --whole-out) in place instead, so the run reads the
+                thread as before; without one it fails closed with artifact_missing.
 """
 import argparse
+import json
+import os
 import re
 
 from common import HarnessError, load_json, run_main, write_json
@@ -17,6 +27,7 @@ PATCH_RE = {"developer": re.compile(r"\bdeveloper-patch-(\d{1,20}-\d{1,4})\b"),
             "qa": re.compile(r"\bqa-patch-(\d{1,20}-\d{1,4})\b")}
 APP_KINDS = {"developer": "developer_app", "qa": "qa_app"}
 MAX_BYTES = 300_000  # a previous draft larger than this is attached as paths only
+RUN_RE = re.compile(r"[0-9]{1,20}-[0-9]{1,4}")
 
 
 def find(data, prefix):
@@ -50,6 +61,39 @@ def attach(data, validated, run_id):
     return data
 
 
+def state_runs(facts):
+    """{element id: run id} of the newest draft of each element the prior state names, in first-seen order."""
+    newest = {}
+    for d in ((facts.get("prior_state") or {}).get("drafts")) or []:
+        for element in d.get("ids") or []:
+            newest[element] = d.get("run_id")
+    return {k: v for k, v in newest.items() if isinstance(v, str) and RUN_RE.fullmatch(v)}
+
+
+def attach_state(data, facts, drafts_dir, whole=None, limit=None):
+    """(data, attached?) as attach-state describes."""
+    found = []
+    for element, run_id in state_runs(facts).items():
+        path = os.path.join(drafts_dir, run_id, "validated.json")
+        draft = None
+        if os.path.isfile(path):
+            draft = next((r for r in load_json(path, "artifact_missing").get("requirements") or []
+                          if isinstance(r, dict) and r.get("id") == element), None)
+        if draft is None:
+            if whole is None:
+                raise HarnessError("artifact_missing", f"the draft of {element} from run {run_id} is gone")
+            return whole, False
+        found.append({"id": element, "run_id": run_id, "draft": draft})
+    if not isinstance(data.get("untrusted"), dict):
+        raise HarnessError("input_invalid", "the input has no untrusted section")
+    data["untrusted"]["previous_drafts"] = found
+    if limit is not None:
+        size = len((json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
+        if size > limit:
+            raise HarnessError("input_too_large", f"{size} bytes > {limit} with the earlier drafts")
+    return data, True
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -60,7 +104,27 @@ def main():
     a.add_argument("--input", required=True)
     a.add_argument("--validated", required=True)
     a.add_argument("--run-id", required=True)
+    r = sub.add_parser("state-runs")
+    r.add_argument("--facts", required=True, help="build_input.py --facts-out")
+    s = sub.add_parser("attach-state")
+    s.add_argument("--input", required=True)
+    s.add_argument("--facts", required=True)
+    s.add_argument("--dir", required=True, help="one <run_id>/validated.json per downloaded artifact")
+    s.add_argument("--whole", help="build_input.py --whole-out: the fallback input")
+    s.add_argument("--max-bytes", type=int, help="the agent's input cap (build_input.MAX_BYTES_BY_AGENT)")
     args = ap.parse_args()
+    if args.cmd == "state-runs":
+        for run_id in dict.fromkeys(state_runs(load_json(args.facts, "input_invalid")).values()):
+            print(run_id)
+        return
+    if args.cmd == "attach-state":
+        whole = load_json(args.whole, "input_invalid") if args.whole and os.path.isfile(args.whole) else None
+        data, attached = attach_state(load_json(args.input, "input_invalid"), load_json(args.facts, "input_invalid"),
+                                      args.dir, whole, args.max_bytes)
+        write_json(args.input, data)
+        print(f"earlier drafts: {len(data['untrusted'].get('previous_drafts') or [])} attached" if attached
+              else "earlier drafts: an artifact is gone; reading the whole thread instead")
+        return
     data = load_json(args.input, "input_invalid")
     if args.cmd == "find":
         run = find(data, args.prefix)
