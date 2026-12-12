@@ -150,7 +150,7 @@ class CheckArchitectTest(unittest.TestCase):
         adr = self.adr(doc)
         adr["decision"] = {"outcome": outcome, "chosen": chosen, "decided_by": ref}
         adr["status"] = outcome
-        doc["answers_applied"] = [{"target": adr["id"], "field": "decision", "comment_ref": ref}]
+        doc["answers_applied"] = [{"question": "Q-001", "target": adr["id"], "field": "decision", "comment_ref": ref}]
         return adr
 
     def test_owner_fields_need_an_operator_answer(self):
@@ -475,7 +475,7 @@ class NormaliseArchitectTest(unittest.TestCase):
         adr = self.art(doc, "adr")
         adr["decision"] = {"outcome": "rejected", "chosen": None, "decided_by": ref}
         adr["status"] = "rejected"
-        doc["answers_applied"] = [{"target": adr["id"], "field": "decision", "comment_ref": ref}]
+        doc["answers_applied"] = [{"question": "Q-001", "target": adr["id"], "field": "decision", "comment_ref": ref}]
         before = copy.deepcopy(doc)
         self.assertEqual(normalise_architect(doc, {}), {"status": 0, "revision": 0})  # answered: left to the check
         self.assertEqual(doc, before)
