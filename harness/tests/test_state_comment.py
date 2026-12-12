@@ -94,12 +94,22 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(unresolved, ["Q-001", "REQ-012"])
         self.assertEqual(state["questions"][0]["status"], "open")
 
+    def test_an_answer_that_sets_a_requirement_outside_this_run_is_left_out(self):
+        comments = [bot(1, items("100-1", ["Q-001"])), human(2, "Q-001: a")]
+        applied = [{"question": "Q-001", "target": "REQ-014/AC-002", "field": "then",
+                    "comment_ref": f"{TICKET} comment 2"}]
+        state, unresolved = built({"requirements": [{"id": "REQ-012"}], "answers_applied": applied}, comments)
+        self.assertEqual((state["decisions_applied"], unresolved), ([], ["Q-001"]))
+        state, unresolved = built({"requirements": [{"id": "REQ-014"}], "answers_applied": applied}, comments)
+        self.assertEqual((len(state["decisions_applied"]), unresolved), (1, []))   # an AC of the run's REQ counts
+
     def test_the_next_state_keeps_the_prior_and_settles_an_assumption(self):
         comments = [bot(1, items("100-1", ["Q-001"])), human(2, "Q-001: a")]
         prior, _ = built({"assumptions": [{"id": "A-004", "key": KEY, "blocking": True}],
                           "remaining": [{"kind": "question_batch", "items": ["Q-001"], "plan_ref": None,
                                          "status": "posted"}]}, comments[:1], run_id="100-1")
-        state, _ = built({"answers_applied": [{"question": "Q-001", "target": "REQ-012",
+        state, _ = built({"requirements": [{"id": "REQ-012"}],
+                          "answers_applied": [{"question": "Q-001", "target": "REQ-012",
                                                "field": "assumptions[A-004].status",
                                                "comment_ref": f"{TICKET} comment 2"}]}, comments, prior)
         self.assertEqual(state["assumptions"][0]["status"], "settled")

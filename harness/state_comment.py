@@ -22,7 +22,8 @@ from the blocks on the ticket, so a run can't misstate them:
   render(...)            the comment, with this run's draft items P-n filled in from its main comment.
 
 A decision applied counts only when its question resolves: the cited comment is an operator comment
-holding an answer line for that `Q-n` (S-BA-015). Others are left out of the state and reported as
+holding an answer line for that `Q-n` (S-BA-015), and the requirement it set (the REQ part of
+`target`) is one of this run's requirements (S-BA-060). Others are left out of the state and reported as
 `answer_unresolved` (not a run failure: the owner-field check still verifies every answer at commit).
 
 CLI:
@@ -147,11 +148,14 @@ def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha):
     answered = {(a["question"], a["comment"]) for a in ticket_facts["answers"]}
     answered_ids = {q for q, _ in answered}
 
+    run_reqs = {r.get("id") for r in validated.get("requirements") or [] if isinstance(r, dict)}
     decisions, unresolved = list(prior.get("decisions_applied") or []), []
     for a in validated.get("answers_applied") or []:
         entry = {"question": a.get("question"), "target": a.get("target"), "field": a.get("field"),
                  "comment": a.get("comment_ref")}
-        if (entry["question"], entry["comment"]) in answered:
+        # S-BA-060: the answer resolves in the cited comment, and the requirement it set is one of this run's.
+        req = (entry["target"] or "").split("/")[0]
+        if (entry["question"], entry["comment"]) in answered and req in run_reqs:
             if entry not in decisions:
                 decisions.append(entry)
         else:
