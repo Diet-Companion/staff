@@ -29,9 +29,10 @@ artifacts (S-BA-060, S-ARCH-058). Others are left out of the state and reported 
 
 The Architect (S-ARCH-058): its remaining work is its design candidates (S-ARCH-056), one entry each,
 `{kind: design_candidate, items: [DC-n], plan_ref, status, candidate: {kind, title, drivers, depends_on,
-touches}}`. The model lists them in `design_candidates[]`; a new one carries a placeholder `new-k`, which
-base code replaces with the next DC-n after the highest on the ticket, in its `depends_on` and in the
-`candidate` of the run's artifacts too. A candidate the output names that isn't on the ticket, or a listed
+touches}}`. The model lists them in `design_candidates[]`, each naming in `artifacts` the IDs this run
+drafted for it (not on the artifact itself, whose fields all go into its file). A new one carries a
+placeholder `new-k`, which base code replaces with the next DC-n after the highest on the ticket, in
+`depends_on` too. An artifact claimed by two candidates, or not one of the run's, is refused. A candidate the output names that isn't on the ticket, or a listed
 candidate (not merged, withdrawn or moved) the output drops, is refused with `candidate_invalid`. The
 status comes from the drafts linked to the candidate: open without one, merged when the newest draft of
 each of its artifacts is merged on main (build --product-dir --drafts-dir), else drafted; withdrawn when
@@ -294,11 +295,20 @@ def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha, on_m
                              and p.get("run_id") == d.get("run_id") and p.get("candidate")), None)
                 d = dict(d, candidate=same["candidate"]) if same else {k2: v for k2, v in d.items() if k2 != "candidate"}
             drafts.append(d)
-    for r in run_elements(validated, agent):
+    claimed = {}
+    for c in validated.get("design_candidates") or [] if agent == "architect" else []:
+        for element in c.get("artifacts") or []:
+            if element in claimed:
+                raise HarnessError("candidate_invalid", f"{element} is claimed by two design candidates")
+            claimed[element] = mapping[c["id"]]
+    elements = run_elements(validated, agent)
+    stray = sorted(set(claimed) - {r["id"] for r in elements})
+    if stray:
+        raise HarnessError("candidate_invalid", f"design candidate artifacts not drafted in this run: {', '.join(stray)}")
+    for r in elements:
         d = {"item": None, "ids": [r["id"]], "run_id": run_id}
-        cand = link(mapping, r.get("candidate")) if agent == "architect" else None
-        if cand:
-            d["candidate"] = cand
+        if r["id"] in claimed:
+            d["candidate"] = claimed[r["id"]]
         drafts.append(d)
 
     if agent == "architect":

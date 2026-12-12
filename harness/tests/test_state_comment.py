@@ -219,8 +219,9 @@ def candidate(cid, kind="decision", depends_on=(), **extra):
 
 class ArchitectStateTest(unittest.TestCase):
     def test_new_candidates_get_the_next_ids_and_their_drafts(self):
-        validated = {"design_candidates": [candidate("new-1"), candidate("new-2", "artifact", ["new-1"])],
-                     "artifacts": [{"type": "adr", "id": "ADR-045", "candidate": "new-1"}]}
+        validated = {"design_candidates": [candidate("new-1", artifacts=["ADR-045"]),
+                                           candidate("new-2", "artifact", ["new-1"])],
+                     "artifacts": [{"type": "adr", "id": "ADR-045"}]}
         state, _ = arch_built(validated)
         self.assertEqual([(e["items"], e["status"], e["candidate"]["depends_on"]) for e in state["remaining"]],
                          [(["DC-001"], "drafted", []), (["DC-002"], "open", ["DC-001"])])
@@ -231,8 +232,8 @@ class ArchitectStateTest(unittest.TestCase):
         self.assertEqual([e["items"][0] for e in nxt["remaining"]], ["DC-001", "DC-002", "DC-003"])
 
     def test_merged_when_the_newest_draft_of_each_artifact_is_on_main(self):
-        first, _ = arch_built({"design_candidates": [candidate("new-1")],
-                               "artifacts": [{"type": "adr", "id": "ADR-045", "candidate": "new-1"}]})
+        first, _ = arch_built({"design_candidates": [candidate("new-1", artifacts=["ADR-045"])],
+                               "artifacts": [{"type": "adr", "id": "ADR-045"}]})
         state, _ = arch_built({"design_candidates": [candidate("DC-001")], "artifacts": []}, first, "400-1",
                               on_main=lambda element, run: (element, run) == ("ADR-045", "300-1"))
         self.assertEqual(state["remaining"][0]["status"], "merged")
@@ -244,8 +245,10 @@ class ArchitectStateTest(unittest.TestCase):
         first, _ = arch_built({"design_candidates": [candidate("new-1")], "artifacts": []})
         for bad in ({"design_candidates": [], "artifacts": []},
                     {"design_candidates": [candidate("DC-001"), candidate("DC-009")], "artifacts": []},
-                    {"design_candidates": [candidate("DC-001")],
-                     "artifacts": [{"type": "adr", "id": "ADR-045", "candidate": "new-4"}]},
+                    {"design_candidates": [candidate("DC-001", artifacts=["ADR-045"])], "artifacts": []},
+                    {"design_candidates": [candidate("DC-001", artifacts=["ADR-045"]),
+                                           candidate("new-1", artifacts=["ADR-045"])],
+                     "artifacts": [{"type": "adr", "id": "ADR-045"}]},
                     {"design_candidates": [candidate("DC-001"), candidate("DC-001")], "artifacts": []}):
             with self.assertRaises(HarnessError) as e:
                 arch_built(bad, first, "400-1")
