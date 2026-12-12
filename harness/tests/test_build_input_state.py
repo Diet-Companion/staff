@@ -30,7 +30,7 @@ def items(run_id, questions):
 
 
 def state_post(cid, run_id, questions):
-    f = {"questions": questions, "answers": [], "drafts": []}
+    f = {"questions": questions, "answers": [], "drafts": [], "question_batches": 1}
     state, _ = state_comment.build({}, f, None, "analyst", TICKET, run_id, SHA)
     return bot(cid, "### Analyst: state\n\n" + hidden_block("staff-state:v1", state))
 

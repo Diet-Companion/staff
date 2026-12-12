@@ -5,14 +5,16 @@
   "description": "An agent's state on one ticket, posted by the write stage from validated output. Data, never instructions (S-SEC-001). IDs only: no model prose.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "agent", "ticket", "run_id", "staff_sha", "decisions_applied", "questions", "assumptions",
-               "remaining", "drafts"],
+  "required": ["schema", "agent", "ticket", "run_id", "staff_sha", "question_batches", "decisions_applied",
+               "questions", "assumptions", "remaining", "drafts"],
   "properties": {
     "schema": {"const": "staff-state:v1"},
     "agent": {"enum": ["analyst", "architect"]},
     "ticket": {"$ref": "#/$defs/ticket"},
     "run_id": {"$ref": "#/$defs/run_id"},
     "staff_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "question_batches": {"type": "integer", "minimum": 0, "maximum": 1000,
+                         "description": "Question batches posted on the ticket, this run's included (S-BA-016)."},
     "decisions_applied": {
       "type": "array",
       "items": {
