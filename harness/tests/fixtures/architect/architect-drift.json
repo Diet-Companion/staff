@@ -32,5 +32,6 @@
   ],
   "assumptions": [],
   "answers_applied": [],
+  "design_candidates": [],
   "source_refs": ["drift-report:orders:2026-11-21", "ADR-002", "CMP-002"]
 }

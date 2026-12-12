@@ -18,6 +18,7 @@
     "questions",
     "assumptions",
     "answers_applied",
+    "design_candidates",
     "source_refs"
   ],
   "properties": {
@@ -90,14 +91,70 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["target", "field", "comment_ref"],
+        "required": ["question", "target", "field", "comment_ref"],
         "properties": {
+          "question": {
+            "description": "The Q-n this answer settles, as the operator's answer line names it (S-ARCH-058).",
+            "$ref": "#/$defs/question_id"
+          },
           "target": { "$ref": "#/$defs/arch_id" },
           "field": {
             "description": "Path of the field inside the target, for example decision.chosen or exceptions[0].accepted_by.",
             "$ref": "#/$defs/short_text"
           },
           "comment_ref": { "$ref": "#/$defs/ref" }
+        }
+      }
+    },
+    "design_candidates": {
+      "description": "The decisions and design work the need requires (S-ARCH-056), all of them on every run of a design need: the write stage keeps them in the ticket's state comment (S-ARCH-058), and a listed candidate that is not merged or withdrawn may not be left out. Empty for drift, bootstrap and blocked runs.",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "title", "drivers", "depends_on", "touches", "artifacts"],
+        "properties": {
+          "id": {
+            "description": "The candidate's DC-n from the state, or new-1, new-2 ... for a new one; the write stage gives it the next DC-n.",
+            "type": "string",
+            "pattern": "^(DC-[0-9]{3,}|new-[0-9]{1,2})$"
+          },
+          "kind": {
+            "description": "decision: becomes one ADR. artifact: design work that needs no decision, such as a QAS or a component or interface change that follows an accepted ADR.",
+            "enum": ["decision", "artifact"]
+          },
+          "title": { "description": "For the human only.", "type": "string", "minLength": 1, "maxLength": 200 },
+          "drivers": {
+            "description": "The REQ, AC and QAS IDs it answers.",
+            "type": "array",
+            "maxItems": 50,
+            "items": { "anyOf": [{ "$ref": "#/$defs/any_req_id" }, { "$ref": "#/$defs/qas_id" }] }
+          },
+          "depends_on": {
+            "description": "The candidates whose chosen option this one must respect, by their id here.",
+            "type": "array",
+            "maxItems": 20,
+            "items": { "type": "string", "pattern": "^(DC-[0-9]{3,}|new-[0-9]{1,2})$" }
+          },
+          "touches": {
+            "description": "The existing ADR, CMP, IF and QAS IDs it may supersede or change.",
+            "type": "array",
+            "maxItems": 50,
+            "items": { "$ref": "#/$defs/arch_id" }
+          },
+          "artifacts": {
+            "description": "The IDs of this run's artifacts drafted for it. Empty when this run drafts nothing for it.",
+            "type": "array",
+            "maxItems": 10,
+            "items": { "$ref": "#/$defs/arch_id" }
+          },
+          "withdrawn_reason": {
+            "description": "Set only to withdraw the candidate: why it is no longer needed. The state comment shows it.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
         }
       }
     },
