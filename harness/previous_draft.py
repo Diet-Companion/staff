@@ -14,12 +14,18 @@ the state names, for each draft, the run whose output holds it.
   attach-state  adds `untrusted.previous_drafts` [{id, run_id, draft}] from <dir>/<run_id>/validated.json.
                 When any of them is missing (the artifact expired or the download failed), it puts the
                 whole-thread input (build_input.py --whole-out) in place instead, so the run reads the
-                thread as before; without one it fails closed with artifact_missing.
+                thread as before; without one it fails closed with artifact_missing. With --product-dir, a
+                draft already merged (its newest revision entry, by date, source and reason, is in the
+                requirement on main) is left out:
+                the run reads the merged file instead (S-BA-060, "each unmerged REQ draft").
 """
 import argparse
+import glob
 import json
 import os
 import re
+
+import yaml
 
 from common import HarnessError, load_json, run_main, write_json
 
@@ -70,7 +76,28 @@ def state_runs(facts):
     return {k: v for k, v in newest.items() if isinstance(v, str) and RUN_RE.fullmatch(v)}
 
 
-def attach_state(data, facts, drafts_dir, whole=None, limit=None):
+def merged_on_main(product_dir, element, draft):
+    """True when the draft's newest revision entry is already in the requirement file on main."""
+    if not product_dir or not isinstance(draft, dict) or not re.fullmatch(r"REQ-[0-9]{3,}", element):
+        return False
+    revisions = draft.get("revision") or []
+    if not revisions:
+        return False
+    for path in glob.glob(os.path.join(product_dir, "requirements", "*", f"{element}.md")):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                front = fh.read().split("---\n", 2)[1]
+            on_main = (yaml.safe_load(front) or {}).get("revision") or []
+        except (OSError, IndexError, yaml.YAMLError):
+            return False
+        # The change text is often edited in review before the merge, so the entry is matched on its
+        # date, source and reason, which review leaves alone.
+        key = lambda e: (str(e.get("date")), e.get("source_ref"), e.get("reason")) if isinstance(e, dict) else None
+        return key(revisions[-1]) in {key(e) for e in on_main}
+    return False
+
+
+def attach_state(data, facts, drafts_dir, whole=None, limit=None, product_dir=None):
     """(data, attached?) as attach-state describes."""
     found = []
     for element, run_id in state_runs(facts).items():
@@ -83,7 +110,8 @@ def attach_state(data, facts, drafts_dir, whole=None, limit=None):
             if whole is None:
                 raise HarnessError("artifact_missing", f"the draft of {element} from run {run_id} is gone")
             return whole, False
-        found.append({"id": element, "run_id": run_id, "draft": draft})
+        if not merged_on_main(product_dir, element, draft):
+            found.append({"id": element, "run_id": run_id, "draft": draft})
     if not isinstance(data.get("untrusted"), dict):
         raise HarnessError("input_invalid", "the input has no untrusted section")
     data["untrusted"]["previous_drafts"] = found
@@ -112,6 +140,7 @@ def main():
     s.add_argument("--dir", required=True, help="one <run_id>/validated.json per downloaded artifact")
     s.add_argument("--whole", help="build_input.py --whole-out: the fallback input")
     s.add_argument("--max-bytes", type=int, help="the agent's input cap (build_input.MAX_BYTES_BY_AGENT)")
+    s.add_argument("--product-dir", help="the product checkout on main: merged drafts are left out")
     args = ap.parse_args()
     if args.cmd == "state-runs":
         for run_id in dict.fromkeys(state_runs(load_json(args.facts, "input_invalid")).values()):
@@ -120,7 +149,7 @@ def main():
     if args.cmd == "attach-state":
         whole = load_json(args.whole, "input_invalid") if args.whole and os.path.isfile(args.whole) else None
         data, attached = attach_state(load_json(args.input, "input_invalid"), load_json(args.facts, "input_invalid"),
-                                      args.dir, whole, args.max_bytes)
+                                      args.dir, whole, args.max_bytes, args.product_dir)
         write_json(args.input, data)
         print(f"earlier drafts: {len(data['untrusted'].get('previous_drafts') or [])} attached" if attached
               else "earlier drafts: an artifact is gone; reading the whole thread instead")
