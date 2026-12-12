@@ -8,16 +8,17 @@ like the rest of the input (S-SEC-001), and the input is redaction-checked again
   find    prints `<run>-<attempt>` for the latest draft comment of the agent's own App, or nothing.
   attach  adds {run_id, truncated, files: [{path, op, content}]} from that run's validated.json.
 
-The Analyst with a state comment (S-GEN-082, S-BA-060) no longer reads its earlier drafts in the thread:
-the state names, for each draft, the run whose output holds it.
+The Analyst and the Architect with a state comment (S-GEN-082, S-BA-060, S-ARCH-058) no longer read their
+earlier drafts in the thread: the state names, for each draft, the run whose output holds it. A draft is a
+requirement (the output's `requirements`) or an ARCH artifact (its `artifacts`: ADR, CMP, IF, QAS).
   state-runs    prints the run ids the state's drafts need, newest draft of each element, one per line.
   attach-state  adds `untrusted.previous_drafts` [{id, run_id, draft}] from <dir>/<run_id>/validated.json.
                 When any of them is missing (the artifact expired or the download failed), it puts the
                 whole-thread input (build_input.py --whole-out) in place instead, so the run reads the
                 thread as before; without one it fails closed with artifact_missing. With --product-dir, a
                 draft already merged (its newest revision entry, by date, source and reason, is in the
-                requirement on main) is left out:
-                the run reads the merged file instead (S-BA-060, "each unmerged REQ draft").
+                element's file on main: requirements/<area>/ or architecture/) is left out: the run
+                reads the merged file instead (S-BA-060, "each unmerged REQ draft"; S-ARCH-058).
 """
 import argparse
 import glob
@@ -76,14 +77,35 @@ def state_runs(facts):
     return {k: v for k, v in newest.items() if isinstance(v, str) and RUN_RE.fullmatch(v)}
 
 
+REQ_ID = re.compile(r"REQ-[0-9]{3,}")
+ARCH_ID = re.compile(r"(ADR|CMP|IF|QAS)-[0-9]{3,}")
+
+
+def element_files(product_dir, element):
+    """The element's file(s) on main: requirements/<area>/REQ-n.md, or architecture/**/<ID>.md."""
+    if REQ_ID.fullmatch(element):
+        return glob.glob(os.path.join(product_dir, "requirements", "*", f"{element}.md"))
+    if ARCH_ID.fullmatch(element):
+        return glob.glob(os.path.join(product_dir, "architecture", "**", f"{element}.md"), recursive=True)
+    return []
+
+
+def draft_of(validated, element):
+    """The element's draft in one run's validated output: a requirement or an ARCH artifact, or None."""
+    for r in (validated.get("requirements") or []) + (validated.get("artifacts") or []):
+        if isinstance(r, dict) and r.get("id") == element:
+            return r
+    return None
+
+
 def merged_on_main(product_dir, element, draft):
-    """True when the draft's newest revision entry is already in the requirement file on main."""
-    if not product_dir or not isinstance(draft, dict) or not re.fullmatch(r"REQ-[0-9]{3,}", element):
+    """True when the draft's newest revision entry is already in the element's file on main."""
+    if not product_dir or not isinstance(draft, dict):
         return False
     revisions = draft.get("revision") or []
     if not revisions:
         return False
-    for path in glob.glob(os.path.join(product_dir, "requirements", "*", f"{element}.md")):
+    for path in element_files(product_dir, element)[:1]:
         try:
             with open(path, encoding="utf-8") as fh:
                 front = fh.read().split("---\n", 2)[1]
@@ -104,8 +126,7 @@ def attach_state(data, facts, drafts_dir, whole=None, limit=None, product_dir=No
         path = os.path.join(drafts_dir, run_id, "validated.json")
         draft = None
         if os.path.isfile(path):
-            draft = next((r for r in load_json(path, "artifact_missing").get("requirements") or []
-                          if isinstance(r, dict) and r.get("id") == element), None)
+            draft = draft_of(load_json(path, "artifact_missing"), element)
         if draft is None:
             if whole is None:
                 raise HarnessError("artifact_missing", f"the draft of {element} from run {run_id} is gone")

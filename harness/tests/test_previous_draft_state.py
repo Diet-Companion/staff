@@ -76,6 +76,23 @@ class StateDraftsTest(unittest.TestCase):
         data, _ = attach_state({"untrusted": {}}, f, self.dir)          # without the product checkout: both
         self.assertEqual(len(data["untrusted"]["previous_drafts"]), 2)
 
+    def test_architect_artifacts_are_drafts_too(self):
+        rev = {"date": "2026-12-02", "change": "Drafted.", "reason": "Design need.", "source_ref": "o/p#9"}
+        os.makedirs(os.path.join(self.dir, "100-1"))
+        with open(os.path.join(self.dir, "100-1", "validated.json"), "w", encoding="utf-8") as fh:
+            json.dump({"artifacts": [{"type": "adr", "id": "ADR-045", "revision": [rev]},
+                                     {"type": "component", "id": "CMP-002", "revision": [rev]}]}, fh)
+        product = tempfile.mkdtemp()
+        os.makedirs(os.path.join(product, "architecture", "system", "adr"))
+        with open(os.path.join(product, "architecture", "system", "adr", "ADR-045.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nid: ADR-045\nrevision:\n- date: '2026-12-02'\n  change: Drafted, edited.\n"
+                     "  reason: Design need.\n  source_ref: o/p#9\n---\n")
+        f = facts(("P-1", "ADR-045", "100-1"), ("P-2", "CMP-002", "100-1"))
+        data, attached = attach_state({"untrusted": {}}, f, self.dir, product_dir=product)
+        self.assertTrue(attached)
+        self.assertEqual([(d["id"], d["draft"]["type"]) for d in data["untrusted"]["previous_drafts"]],
+                         [("CMP-002", "component")])   # ADR-045 is merged; CMP-002 has no file on main here
+
     def test_cli(self):
         self.put("100-1", "REQ-012", "REQ-013")
         self.put("200-1", "REQ-012")
