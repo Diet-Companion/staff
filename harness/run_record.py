@@ -46,6 +46,7 @@ from common import OUTPUT_REFUSALS, HarnessError, load_json, run_main, write_jso
 STATUS_BY_REASON = {
     "claude_timeout": "timeout",
     "cost_cap": "cap_hit", "budget_exceeded": "cap_hit", "max_turns": "cap_hit",
+    "state_too_large": "cap_hit",  # the state comment is over its register cap (S-GEN-082)
     "redaction_hit": "redaction_dropped", "input_redaction": "redaction_dropped",
 }
 # A whole-output refusal always ends the run `crashed` (S-GEN-029).
