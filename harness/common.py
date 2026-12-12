@@ -48,6 +48,8 @@ REASONS = {
     "handoff_key_missing", "handoff_invalid", "handoff_too_large", "record_dropped",
     # experience harvest (experience_harvest.py; S-DEVOPS-061)
     "window_invalid",
+    # agent state on tickets (state_comment.py; S-GEN-082)
+    "state_question_missing", "state_too_large",
 }
 
 

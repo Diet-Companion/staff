@@ -1,0 +1,195 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from helpers import run_cli  # noqa: E402
+
+from common import HarnessError  # noqa: E402
+from render_comment import hidden_block  # noqa: E402
+import state_comment as sc  # noqa: E402
+
+TICKET = "Org/product#41"
+BOT = "product-analyst[bot]"
+OPS = {"operator-one"}
+SHA = "a" * 40
+KEY = {"entity": "Meal", "target_id": None, "attribute": "colour"}
+
+
+def bot(cid, body, edited=False):
+    at = "2026-12-01T10:00:00Z"
+    return {"id": cid, "user": {"login": BOT, "type": "Bot", "id": 9}, "body": body,
+            "created_at": at, "updated_at": "2026-12-01T11:00:00Z" if edited else at}
+
+
+def human(cid, body, login="operator-one"):
+    return {"id": cid, "user": {"login": login, "type": "User"}, "body": body}
+
+
+def items(run_id, questions=(), drafts=()):
+    return hidden_block("staff-items:v1", {"schema": "staff-items:v1", "agent": "analyst", "area": "journal",
+                                           "run_id": run_id, "questions": [{"id": q} for q in questions],
+                                           "drafts": [{"id": p, "ref": r} for p, r in drafts]})
+
+
+def question(qid, blocks=("REQ-012",), blocking=True):
+    return {"id": qid, "key": KEY, "blocks": list(blocks), "blocking": blocking, "text": "t", "options": [],
+            "recommended": "a", "priority": 1, "kind": "scope"}
+
+
+def built(validated, comments, prior=None, run_id="300-1"):
+    f = sc.facts(comments, TICKET, BOT, OPS, "analyst")
+    return sc.build(validated, f, prior, "analyst", TICKET, run_id, SHA)
+
+
+class FactsTest(unittest.TestCase):
+    def test_reads_own_questions_drafts_and_operator_answer_lines_only(self):
+        comments = [
+            bot(1, "batch 1\n" + items("100-1", ["Q-001", "Q-002"], [("P-1", "REQ-012")])),
+            human(2, "Q-001: b\nQ-002 a\nsome prose Q-003: c"),
+            human(3, "Q-002: c", login="stranger"),                     # not an operator: no answer
+            {"id": 4, "user": {"login": "other[bot]", "type": "Bot"},   # another App's block: ignored
+             "body": items("1-1", ["Q-009"])},
+        ]
+        f = sc.facts(comments, TICKET, BOT, OPS, "analyst")
+        self.assertEqual(f["questions"], ["Q-001", "Q-002"])
+        self.assertEqual(f["answers"], [{"question": "Q-001", "comment": f"{TICKET} comment 2"},
+                                        {"question": "Q-002", "comment": f"{TICKET} comment 2"}])
+        self.assertEqual(f["drafts"], [{"item": "P-1", "ids": ["REQ-012"], "run_id": "100-1"}])
+
+
+class BuildTest(unittest.TestCase):
+    def test_first_state_lists_every_posted_question_and_this_runs_drafts(self):
+        comments = [bot(1, items("100-1", ["Q-001"], [("P-1", "REQ-012")])), human(2, "Q-001: a")]
+        validated = {"questions": [question("Q-002")], "assumptions": [{"id": "A-004", "key": KEY, "blocking": False}],
+                     "requirements": [{"id": "REQ-012"}, {"id": "REQ-013"}],
+                     "answers_applied": [{"question": "Q-001", "target": "REQ-012", "field": "priority",
+                                          "comment_ref": f"{TICKET} comment 2"}],
+                     "remaining": [{"kind": "ready_gate_pr", "items": ["REQ-012"], "plan_ref": None, "status": "open"}]}
+        state, unresolved = built(validated, comments)
+        self.assertEqual(unresolved, [])
+        self.assertEqual({q["id"]: q["status"] for q in state["questions"]}, {"Q-001": "answered", "Q-002": "open"})
+        self.assertEqual(state["decisions_applied"], [{"question": "Q-001", "target": "REQ-012", "field": "priority",
+                                                       "comment": f"{TICKET} comment 2"}])
+        self.assertEqual(state["drafts"], [{"item": "P-1", "ids": ["REQ-012"], "run_id": "100-1"},
+                                           {"item": None, "ids": ["REQ-012"], "run_id": "300-1"},
+                                           {"item": None, "ids": ["REQ-013"], "run_id": "300-1"}])
+        self.assertEqual(state["remaining"][0]["kind"], "ready_gate_pr")
+        self.assertEqual(state["assumptions"], [{"id": "A-004", "key": KEY, "blocking": False, "status": "open"}])
+
+    def test_an_answer_that_does_not_resolve_is_left_out(self):
+        comments = [bot(1, items("100-1", ["Q-001"])), human(2, "I think b is right"),
+                    human(3, "Q-001: b", login="stranger")]
+        validated = {"answers_applied": [
+            {"question": "Q-001", "target": "REQ-012", "field": "priority", "comment_ref": f"{TICKET} comment 2"},
+            {"question": "Q-001", "target": "REQ-012", "field": "priority", "comment_ref": f"{TICKET} comment 3"},
+            {"target": "REQ-012", "field": "scope", "comment_ref": "INT-005#T22"}]}
+        state, unresolved = built(validated, comments)
+        self.assertEqual(state["decisions_applied"], [])
+        self.assertEqual(unresolved, ["Q-001", "REQ-012"])
+        self.assertEqual(state["questions"][0]["status"], "open")
+
+    def test_the_next_state_keeps_the_prior_and_settles_an_assumption(self):
+        comments = [bot(1, items("100-1", ["Q-001"])), human(2, "Q-001: a")]
+        prior, _ = built({"assumptions": [{"id": "A-004", "key": KEY, "blocking": True}],
+                          "remaining": [{"kind": "question_batch", "items": ["Q-001"], "plan_ref": None,
+                                         "status": "posted"}]}, comments[:1], run_id="100-1")
+        state, _ = built({"answers_applied": [{"question": "Q-001", "target": "REQ-012",
+                                               "field": "assumptions[A-004].status",
+                                               "comment_ref": f"{TICKET} comment 2"}]}, comments, prior)
+        self.assertEqual(state["assumptions"][0]["status"], "settled")
+        self.assertEqual(state["remaining"], prior["remaining"])   # no remaining[] this run: the prior stays
+        self.assertEqual(state["questions"][0]["status"], "answered")
+
+    def test_a_state_missing_a_posted_question_is_refused(self):
+        state = {"schema": "staff-state:v1", "agent": "analyst", "ticket": TICKET, "run_id": "300-1",
+                 "staff_sha": SHA, "decisions_applied": [], "questions": [], "assumptions": [], "remaining": [],
+                 "drafts": []}
+        with self.assertRaises(HarnessError) as e:
+            sc.check(state, {"questions": ["Q-001"]})
+        self.assertEqual(e.exception.reason, "state_question_missing")
+
+    def test_a_state_over_the_cap_is_refused_as_cap_hit(self):
+        comments = [bot(1, items("100-1", [f"Q-{n:03d}" for n in range(1, 900)]))]
+        with self.assertRaises(HarnessError) as e:
+            built({}, comments)
+        self.assertEqual(e.exception.reason, "state_too_large")
+        self.assertIn("analyst.state_bytes", e.exception.detail)
+
+
+class LatestValidTest(unittest.TestCase):
+    def setUp(self):
+        self.state, _ = built({"questions": [question("Q-001")]}, [], run_id="200-1")
+
+    def post(self, cid, state, edited=False, user=None):
+        c = bot(cid, "### Analyst: state\n\n" + hidden_block("staff-state:v1", state), edited)
+        if user:
+            c["user"] = user
+        return c
+
+    def test_takes_the_latest_valid_own_state(self):
+        older = dict(self.state, run_id="100-1")
+        comments = [self.post(1, older), human(2, "Q-001: a"), self.post(3, self.state)]
+        state, c = sc.latest_valid(comments, BOT, "analyst", TICKET)
+        self.assertEqual((state["run_id"], c["id"]), ("200-1", 3))
+
+    def test_skips_edited_foreign_invalid_and_other_ticket_states(self):
+        good = dict(self.state, run_id="100-1")
+        comments = [
+            self.post(1, good),
+            self.post(2, self.state, edited=True),
+            self.post(3, self.state, user={"login": "mallory", "type": "User"}),
+            self.post(4, dict(self.state, questions="all answered")),
+            self.post(5, dict(self.state, ticket="Org/product#99")),
+            self.post(6, dict(self.state, agent="architect")),
+        ]
+        state, c = sc.latest_valid(comments, BOT, "analyst", TICKET)
+        self.assertEqual(c["id"], 1)
+        self.assertIsNone(sc.latest_valid(comments, BOT, "analyst", TICKET, bot_id=10)[0])  # wrong App account ID
+
+    def test_none_without_a_state(self):
+        self.assertEqual(sc.latest_valid([human(1, "hello")], BOT, "analyst", TICKET), (None, None))
+
+
+class RenderTest(unittest.TestCase):
+    def test_fills_this_runs_items_and_round_trips_the_block(self):
+        state, _ = built({"questions": [question("Q-002")], "requirements": [{"id": "REQ-013"}],
+                          "remaining": [{"kind": "question_batch", "items": ["Q-002"], "plan_ref": None,
+                                         "status": "posted"}]}, [])
+        main = "### Analyst\n" + items("300-1", ["Q-002"], [("P-4", "REQ-013")])
+        sc.fill_items(state, main)
+        self.assertEqual(state["drafts"][0]["item"], "P-4")
+        args = type("A", (), {"run_id": "300-1", "run_url": "", "stage": 1, "model": "m", "staff_sha": SHA})
+        text = sc.render(state, args)
+        self.assertIn("- Open questions: Q-002", text)
+        self.assertIn("1. question\\_batch (posted): Q-002", text)
+        found, _ = sc.latest_valid([bot(7, text)], BOT, "analyst", TICKET)
+        self.assertEqual(found, state)
+
+    def test_cli_build_then_render(self):
+        with tempfile.TemporaryDirectory() as d:
+            def p(name):
+                return os.path.join(d, name)
+
+            def put(name, text):
+                with open(p(name), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+
+            put("v.json", json.dumps({"questions": [question("Q-001")], "requirements": [{"id": "REQ-012"}]}))
+            put("f.json", json.dumps({"facts": {"questions": [], "answers": [], "drafts": []}, "prior_state": None}))
+            r = run_cli("state_comment.py", "build", "--validated", p("v.json"), "--facts", p("f.json"),
+                        "--agent", "analyst", "--ticket", TICKET, "--run-id", "300-1", "--staff-sha", SHA,
+                        "--out", p("s.json"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            put("main.md", items("300-1", ["Q-001"], [("P-2", "REQ-012")]))
+            r = run_cli("state_comment.py", "render", "--state", p("s.json"), "--main-comment", p("main.md"),
+                        "--out", p("state.md"), "--run-id", "300-1", "--model", "m", "--staff-sha", SHA)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(p("state.md"), encoding="utf-8") as fh:
+                self.assertIn('"item":"P-2"', fh.read())
+
+if __name__ == "__main__":
+    unittest.main()

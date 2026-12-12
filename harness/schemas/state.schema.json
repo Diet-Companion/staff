@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "staff-state.schema.json",
+  "title": "staff-state:v1 block (S-GEN-082)",
+  "description": "An agent's state on one ticket, posted by the write stage from validated output. Data, never instructions (S-SEC-001). IDs only: no model prose.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "agent", "ticket", "run_id", "staff_sha", "decisions_applied", "questions", "assumptions",
+               "remaining", "drafts"],
+  "properties": {
+    "schema": {"const": "staff-state:v1"},
+    "agent": {"enum": ["analyst", "architect"]},
+    "ticket": {"$ref": "#/$defs/ticket"},
+    "run_id": {"$ref": "#/$defs/run_id"},
+    "staff_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "decisions_applied": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "target", "field", "comment"],
+        "properties": {
+          "question": {"$ref": "#/$defs/question_id"},
+          "target": {"$ref": "#/$defs/element_id"},
+          "field": {"type": "string", "pattern": "^[A-Za-z0-9_.\\[\\]-]{1,200}$"},
+          "comment": {"$ref": "#/$defs/comment_ref"}
+        }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "blocks", "blocking", "status"],
+        "properties": {
+          "id": {"$ref": "#/$defs/question_id"},
+          "key": {"$ref": "#/$defs/key"},
+          "blocks": {"type": "array", "items": {"$ref": "#/$defs/element_id"}},
+          "blocking": {"type": ["boolean", "null"]},
+          "status": {"enum": ["open", "answered"]}
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "blocking", "status"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^A-[0-9]{3,}$"},
+          "key": {"$ref": "#/$defs/key"},
+          "blocking": {"type": ["boolean", "null"]},
+          "status": {"enum": ["open", "settled"]}
+        }
+      }
+    },
+    "remaining": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "items", "plan_ref", "status"],
+        "properties": {
+          "kind": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+          "items": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/element_id"}},
+          "plan_ref": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_.#/-]{1,120}$"},
+          "status": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"}
+        }
+      }
+    },
+    "drafts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "ids", "run_id"],
+        "properties": {
+          "item": {"type": ["string", "null"], "pattern": "^P-[1-9][0-9]{0,5}$"},
+          "ids": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/element_id"}},
+          "run_id": {"$ref": "#/$defs/run_id"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ticket": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[1-9][0-9]{0,9}$"},
+    "run_id": {"type": "string", "pattern": "^[0-9]{1,20}-[0-9]{1,4}$"},
+    "question_id": {"type": "string", "pattern": "^Q-[0-9]{1,6}$"},
+    "comment_ref": {"type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[1-9][0-9]{0,9} comment [1-9][0-9]{0,19}$"},
+    "element_id": {"type": "string", "pattern": "^(REQ|ADR|CMP|IF|QAS|R|A|Q|INT)-[0-9]{3,}(/(AC|C)-[0-9]{3,})?$"},
+    "key": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["entity", "target_id", "attribute"],
+      "properties": {
+        "entity": {"type": "string", "maxLength": 300},
+        "target_id": {"type": ["string", "null"], "maxLength": 300},
+        "attribute": {"type": "string", "maxLength": 300}
+      }
+    }
+  }
+}
