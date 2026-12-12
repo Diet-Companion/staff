@@ -14,6 +14,7 @@
     "requirements",
     "questions",
     "assumptions",
+    "remaining",
     "source_refs"
   ],
   "properties": {
@@ -82,8 +83,13 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["target", "field", "comment_ref"],
+        "required": ["question", "target", "field", "comment_ref"],
         "properties": {
+          "question": {
+            "description": "The Q-n this answer settles, as the operator's answer line names it (S-BA-060). null for a human turn in a merged transcript, which has no Q-n.",
+            "type": ["string", "null"],
+            "pattern": "^Q-[0-9]{3,}$"
+          },
           "target": { "$ref": "#/$defs/any_req_id" },
           "field": {
             "description": "Path of the field inside the target, for example priority or assumptions[A-002].status.",
@@ -92,6 +98,32 @@
             "maxLength": 200
           },
           "comment_ref": { "$ref": "#/$defs/ref" }
+        }
+      }
+    },
+    "remaining": {
+      "description": "The work left on this intake after this run, in order (S-BA-060, S-GEN-082). IDs only. The write stage puts it in the ticket's state comment, which the next run reads instead of the whole thread.",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "items", "plan_ref", "status"],
+        "properties": {
+          "kind": { "enum": ["question_batch", "requirements_pr", "ready_gate_pr", "test_condition_pr"] },
+          "items": {
+            "description": "The REQ or AC IDs the piece covers, or for a question batch its Q-n.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": { "type": "string", "pattern": "^(REQ-[0-9]{3,}(/AC-[0-9]{3,})?|Q-[0-9]{3,})$" }
+          },
+          "plan_ref": {
+            "description": "The approved plan step that covers it, or null without a plan.",
+            "type": ["string", "null"],
+            "pattern": "^[A-Za-z0-9_.#/-]{1,120}$"
+          },
+          "status": { "enum": ["open", "posted", "pr_open", "merged", "waiting_plan"] }
         }
       }
     },

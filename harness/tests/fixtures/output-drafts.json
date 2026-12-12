@@ -391,11 +391,13 @@
   ],
   "answers_applied": [
     {
+      "question": null,
       "target": "REQ-002",
       "field": "assumptions[A-002].status",
       "comment_ref": "example/shop#7 comment 1001"
     }
   ],
+  "remaining": [],
   "source_refs": [
     "example/shop#7",
     "example/shop#7 comment 1001"
