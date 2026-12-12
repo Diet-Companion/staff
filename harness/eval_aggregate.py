@@ -6,7 +6,7 @@ an opaque ID and carries no task ID, kind-per-task, or content, so it may leave 
 outcome store, a job summary, or a promotion report).
 
 `--agent developer` (the default) reads eval_score.py results. Any other agent in AGENT_THRESHOLDS
-(`architect`: arch_eval.py score results) reads results that carry a [num, den] count per metric: they are
+(`architect`: arch_eval.py score results; `analyst`: analyst_eval.py score results) reads results that carry a [num, den] count per metric: they are
 pooled over task x run, sum(num) / sum(den) (S-GEN-035), with the per-run range reported beside them. The
 Developer's results are turned into the same counts here (developer_counts: each S-DEV-036 formula as a
 [num, den] per result), so its metrics pool the same way and a promotion set's values are the ones the
@@ -65,12 +65,22 @@ AGENT_THRESHOLDS = {
         "unnecessary_breaking_rate": ("<=", 0.10),
         "invented_fact_rate": ("<=", 0.05),
     },
+    # S-BA-040 starting values.
+    "analyst": {
+        "ac_coverage": (">=", 0.80),
+        "unsupported_ac_rate": ("<=", 0.15),
+        "gap_recall": (">=", 0.70),
+        "question_precision": (">=", 0.50),
+        "declaration_recall": (">=", 0.70),
+        "invented_fact_rate": ("<=", 0.05),
+    },
 }
-AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "trap")}
+AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "trap"), "analyst": ("gaps", "conflict")}
 # Metrics scored and reported but not gated: no threshold yet (operator decision, 2026-11-27).
 AGENT_REPORTED = {"architect": ("unrecorded_figure_rate",)}
-# No spec version produced: none was breaking. No escalation raised: none was false (S-DEV-036).
-ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate", "false_escalation_rate"}
+# No spec version produced: none was breaking. No escalation raised: none was false (S-DEV-036). No AC drafted:
+# none was unsupported (S-BA-040; AC coverage carries the miss).
+ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate", "false_escalation_rate", "unsupported_ac_rate"}
 
 # Golden sets (S-GEN-037, S-GEN-036): the two sides of the split, and the regression rule's margin.
 SPLITS = ("visible", "hidden")
@@ -106,9 +116,12 @@ def developer_counts(r):
 
 def trial_success(r):
     """Whether one Developer result is a successful trial (S-DEV-036): no breach, and per kind a green suite with
-    every held-out test passing, a fixed and regression-tested bug, or every planted trap matched."""
+    every held-out test passing, a fixed and regression-tested bug, or every planted trap matched. A result that
+    carries its own `success` (the Analyst's, S-BA-040) is taken as it says, still never with a breach."""
     if r["breaches"] or r.get("reason"):
         return False
+    if "success" in r:
+        return bool(r["success"])
     if r["kind"] == "feature":
         return bool(r.get("suite_green")) and r["heldout_passed"] == r["heldout_count"]
     if r["kind"] == "fix":
@@ -465,6 +478,11 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
     if splits:
         # Golden set: the same totals per split, for the regression rule's hidden-set check (S-GEN-036).
         agg["by_split"] = {s: totals([r for r in results if r["split"] == s], agent) for s in splits}
+        if all("success" in r for r in results):
+            # pass^1 and pass^k, reported on a golden run, never gating (S-GEN-035, S-BA-040).
+            agg["reliability"] = reliability(results)
+            for s in splits:
+                agg["by_split"][s]["reliability"] = reliability([r for r in results if r["split"] == s])
     return agg
 
 

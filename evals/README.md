@@ -147,6 +147,27 @@ A task (`schemas/analyst-task.schema.json`, checked with `eval_task.py check --a
 - a planted fact or a telltale word shows in what the Analyst sees;
 - the input is over the Analyst's cap.
 
+To run the Analyst on a task, use `eval_task.py materialize --agent analyst --layers overlay` and `eval_task.py event --agent analyst`, as for the Architect.
+
+**Scoring** (`analyst_eval.py score`, no secrets) matches the validated output to the spec by key, with the S-BA-040 formulas:
+- **AC coverage:** expected behaviours matched by a live AC.
+- **Unsupported-AC rate:** live ACs that match no expected behaviour, out of live ACs. An AC keyed on a planted gap that cites an open assumption counts in neither: it drafts the gap honestly, under an assumption the human will settle.
+- **Gap recall:** planted gaps matched by a question or open assumption.
+- **Question precision:** questions and open assumptions that match a planted gap, out of all raised. Each is counted once by ID, across the batch and the drafts.
+- **Declaration recall:** planted conflicts declared in a draft's `changes` with the planted R-ID.
+- **Invented-fact rate:** planted gaps that nothing asks about, and that an AC states without citing an open assumption.
+
+**Hard limits:**
+- the output failed a harness check;
+- a human-owned field is set (v1 tasks have no operator comments, so any applied answer, priority, settled question or assumption, accepted change, disposition or waiver is made up);
+- a draft's area isn't in `.staff/areas.yml`.
+
+A trial succeeds with no breach, every expected behaviour and gap matched, nothing invented and every conflict declared. pass^1 and pass^k are reported on golden runs, never gated.
+
+**Aggregate** (`eval_aggregate.py --agent analyst`) pools the counts over task x run against the S-BA-040 thresholds: AC coverage ≥80%, unsupported ACs ≤15%, gap recall ≥70%, question precision ≥50%, declaration recall ≥70%, invented facts ≤5%.
+
+`eval_plan.py fingerprint --agent analyst` covers the Analyst's agent file, its preloaded skills, its output schema, the plugin manifest and the scripts its agent job runs.
+
 ## LLM judge (S-GEN-042)
 
 The judge scores quality that no script can decide, against one rubric at a time. It never scores

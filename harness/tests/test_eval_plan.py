@@ -98,7 +98,7 @@ class FingerprintTest(unittest.TestCase):
 
     def test_refusals(self):
         with self.assertRaises(HarnessError):
-            fingerprint(self.staff, "analyst", "m", ENV)                        # not in the table
+            fingerprint(self.staff, "reviewer", "m", ENV)                       # not in the table
         staff = staff_copy()
         try:
             os.remove(os.path.join(staff, "harness", "run_record.py"))    # an entry script

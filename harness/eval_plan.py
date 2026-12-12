@@ -57,6 +57,18 @@ AGENT_INPUTS = {
                           "validate_output.py", "run_record.py"),
         "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS"),
     },
+    # The Analyst's agent job in eval-analyst.yml (S-BA-040): its agent file and preloaded skills, its output
+    # schema, the plugin manifest, and the scripts the job runs; the bot login goes into build_input.py's input.
+    # The scorer (analyst_eval.py) runs in the score job and is not an input.
+    "analyst": {
+        "agent_file": "plugins/staff-product/agents/analyst.md",
+        "extra_skills": (),
+        "paths": ("plugins/staff-product/schemas/analyst-output.schema.json", "plugins/staff-product/.claude-plugin",
+                  "harness/requirements.txt"),
+        "entry_scripts": ("eval_task.py", "contract.py", "build_input.py", "redact_check.py", "prepare_agent.py",
+                          "validate_output.py", "run_record.py"),
+        "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "ANALYST_BOT_LOGIN"),
+    },
     # The Developer's agent job in eval.yml, for its golden set (S-DEV-036; the eval cost controls are an operator
     # decision, 2026-12-04): its agent file and preloaded skills, the two schemas the job reads (its output schema,
     # and the code-map schema dev_bundle.py checks the area's entry against), the plugin manifest, and the scripts
