@@ -8,7 +8,8 @@ The model supplies only `answers_applied[]`, `assumptions[]` and `remaining[]`; 
 from the blocks on the ticket, so a run can't misstate them:
 
   facts(comments, ...)   what the ticket shows: every question the agent posted (its staff-items
-                         blocks), every operator answer line, every draft item P-n with its run.
+                         blocks), every operator answer line, every draft item P-n with its run, and
+                         how many question batches were posted (S-BA-016 counts them).
   latest_valid(...)      the state comment that counts: the latest one by the agent's own App that
                          carries the marker, names the agent, validates, fits the cap and was never
                          edited. An edit makes it invalid here; honouring an operator's edit
@@ -94,13 +95,15 @@ def facts(comments, ticket, bot_login, operators, agent, bot_id=None):
     """What the ticket shows, as IDs. `questions`: every Q-n in the agent's own staff-items blocks, in
     posting order. `answers`: (Q-n, comment ref) for every operator answer line. `drafts`: every P-n the
     agent posted, with the element it holds and the block's run."""
-    questions, answers, drafts, seen = [], [], [], set()
+    questions, answers, drafts, seen, batches = [], [], [], set(), set()
     for c in comments:
         body = c.get("body") or ""
         if is_own(c, bot_login, bot_id):
             for block in _json(ITEMS_BLOCK, body):
                 if block.get("agent") != agent:
                     continue
+                if block.get("questions"):
+                    batches.add(block.get("run_id"))  # one question batch per run that posted questions
                 for q in block.get("questions") or []:
                     qid = q.get("id") if isinstance(q, dict) else None
                     if isinstance(qid, str) and re.fullmatch(r"Q-[0-9]{1,6}", qid) and qid not in seen:
@@ -114,7 +117,7 @@ def facts(comments, ticket, bot_login, operators, agent, bot_id=None):
                 m = ANSWER_LINE.match(line.strip())
                 if m:
                     answers.append({"question": m.group(1), "comment": comment_ref(ticket, c)})
-    return {"questions": questions, "answers": answers, "drafts": drafts}
+    return {"questions": questions, "answers": answers, "drafts": drafts, "question_batches": len(batches)}
 
 
 def latest_valid(comments, bot_login, agent, ticket, bot_id=None):
@@ -185,7 +188,11 @@ def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha):
     for r in validated.get("requirements") or []:
         drafts.append({"item": None, "ids": [r["id"]], "run_id": run_id})
 
+    batches = max(int(prior.get("question_batches") or 0), int(ticket_facts.get("question_batches") or 0))
+    if validated.get("questions"):
+        batches += 1  # this run's batch, not yet posted
     state = {"schema": STATE_TAG, "agent": agent, "ticket": ticket, "run_id": run_id, "staff_sha": staff_sha,
+             "question_batches": batches,
              "decisions_applied": decisions, "questions": list(questions.values()),
              "assumptions": list(assumptions.values()), "remaining": remaining, "drafts": drafts}
     check(state, ticket_facts)
@@ -228,7 +235,8 @@ def render(state, args):
            f"- Decisions applied: {len(state['decisions_applied'])}",
            f"- Open questions: {ids(open_q)}",
            f"- Open assumptions: {ids(open_a)}",
-           f"- Drafts: {len(state['drafts'])}"]
+           f"- Drafts: {len(state['drafts'])}",
+           f"- Question batches posted: {state['question_batches']}"]
     if state["remaining"]:
         out += ["", "#### Remaining work", ""]
         for n, r in enumerate(state["remaining"], start=1):

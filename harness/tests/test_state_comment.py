@@ -59,6 +59,7 @@ class FactsTest(unittest.TestCase):
         self.assertEqual(f["answers"], [{"question": "Q-001", "comment": f"{TICKET} comment 2"},
                                         {"question": "Q-002", "comment": f"{TICKET} comment 2"}])
         self.assertEqual(f["drafts"], [{"item": "P-1", "ids": ["REQ-012"], "run_id": "100-1"}])
+        self.assertEqual(f["question_batches"], 1)
 
 
 class BuildTest(unittest.TestCase):
@@ -79,6 +80,7 @@ class BuildTest(unittest.TestCase):
                                            {"item": None, "ids": ["REQ-013"], "run_id": "300-1"}])
         self.assertEqual(state["remaining"][0]["kind"], "ready_gate_pr")
         self.assertEqual(state["assumptions"], [{"id": "A-004", "key": KEY, "blocking": False, "status": "open"}])
+        self.assertEqual(state["question_batches"], 2)   # one posted before, this run's batch
 
     def test_an_answer_that_does_not_resolve_is_left_out(self):
         comments = [bot(1, items("100-1", ["Q-001"])), human(2, "I think b is right"),
@@ -106,7 +108,7 @@ class BuildTest(unittest.TestCase):
 
     def test_a_state_missing_a_posted_question_is_refused(self):
         state = {"schema": "staff-state:v1", "agent": "analyst", "ticket": TICKET, "run_id": "300-1",
-                 "staff_sha": SHA, "decisions_applied": [], "questions": [], "assumptions": [], "remaining": [],
+                 "staff_sha": SHA, "question_batches": 0, "decisions_applied": [], "questions": [], "assumptions": [], "remaining": [],
                  "drafts": []}
         with self.assertRaises(HarnessError) as e:
             sc.check(state, {"questions": ["Q-001"]})

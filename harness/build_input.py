@@ -172,6 +172,17 @@ def build(event, comments, operators, areas, bot_login, run_id, product_core, pr
     }
 
 
+def write_input(path, data, limit):
+    """Writes the input file; fails closed over the size cap. Returns the size in bytes."""
+    text = json.dumps(data, indent=1, ensure_ascii=False) + "\n"
+    size = len(text.encode("utf-8"))
+    if size > limit:
+        raise HarnessError("input_too_large", f"{size} bytes > {limit}")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return size
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--event", required=True, help="the GitHub event payload (GITHUB_EVENT_PATH)")
@@ -188,6 +199,8 @@ def main():
                     help="read the latest valid state comment and the comments after it (analyst, architect)")
     ap.add_argument("--bot-id", type=int, help="the agent App's bot account ID, checked on state comments")
     ap.add_argument("--facts-out", help="with --state: write {facts, prior_state, state_ref} for state_comment.py")
+    ap.add_argument("--whole-out", help="with --state and a valid state: also write the whole-thread input here, "
+                                        "the fallback when an earlier draft's artifact is gone (previous_draft.py)")
     ap.add_argument("--max-bytes", type=int, default=None,
                     help=f"default {DEFAULT_MAX_BYTES}, or the agent's entry in MAX_BYTES_BY_AGENT")
     args = ap.parse_args()
@@ -212,13 +225,16 @@ def main():
                                         "state_ref": f"{ref} comment {state_obj['id']}" if state_obj else None})
     data = build(event, comments, operators, areas, args.bot_login, args.run_id,
                  args.product_core, args.product_core_exists == "true", args.agent, args.state, state, state_obj)
-    text = json.dumps(data, indent=1, ensure_ascii=False) + "\n"
-    size = len(text.encode("utf-8"))
     limit = args.max_bytes or MAX_BYTES_BY_AGENT.get(args.agent, DEFAULT_MAX_BYTES)
-    if size > limit:
-        raise HarnessError("input_too_large", f"{size} bytes > {limit}")
-    with open(args.out, "w", encoding="utf-8") as fh:
-        fh.write(text)
+    size = write_input(args.out, data, limit)
+    if args.whole_out and state_obj is not None:
+        whole = build(event, comments, operators, areas, args.bot_login, args.run_id,
+                      args.product_core, args.product_core_exists == "true", args.agent, True)
+        whole["run"]["thread_fallback"] = "artifact_missing"
+        try:
+            write_input(args.whole_out, whole, limit)
+        except HarnessError:
+            pass  # no whole-thread fallback fits: a missing artifact then fails the run (previous_draft.py)
     print(f"input: {size} bytes, {len(data['untrusted']['comments'])} comments kept, "
           f"{data['dropped_comments']} dropped, thread {data['run'].get('thread', 'whole')}")
 

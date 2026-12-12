@@ -30,7 +30,7 @@ def items(run_id, questions):
 
 
 def state_post(cid, run_id, questions):
-    f = {"questions": questions, "answers": [], "drafts": []}
+    f = {"questions": questions, "answers": [], "drafts": [], "question_batches": 1}
     state, _ = state_comment.build({}, f, None, "analyst", TICKET, run_id, SHA)
     return bot(cid, "### Analyst: state\n\n" + hidden_block("staff-state:v1", state))
 
@@ -105,6 +105,23 @@ class StateInputTest(unittest.TestCase):
         self.assertEqual(given["state_ref"], f"{TICKET} comment 3")
         self.assertEqual(given["prior_state"]["run_id"], "100-1")
         self.assertEqual(given["facts"]["questions"], ["Q-001", "Q-002"])
+
+    def test_cli_writes_the_whole_thread_fallback_beside_a_state_input(self):
+        d = tempfile.mkdtemp()
+        comments = os.path.join(d, "comments.json")
+        with open(comments, "w", encoding="utf-8") as fh:
+            json.dump(thread(), fh)
+        out, whole = os.path.join(d, "input.json"), os.path.join(d, "whole.json")
+        proc = run_cli("build_input.py", "--event", fixture("event-comment.json"),
+                       "--operators", fixture("operators.yml"), "--areas", fixture("areas.yml"),
+                       "--bot-login", BOT, "--run-id", "200-1", "--out", out, "--comments-file", comments,
+                       "--state", "--whole-out", whole)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(whole, encoding="utf-8") as fh:
+            data = json.load(fh)
+        self.assertEqual(data["run"]["thread"], "whole")
+        self.assertEqual(data["run"]["thread_fallback"], "artifact_missing")
+        self.assertEqual(len(data["untrusted"]["comments"]), 4)
 
     def test_cli_refuses_state_mode_for_an_agent_that_keeps_none(self):
         out = os.path.join(tempfile.mkdtemp(), "input.json")
