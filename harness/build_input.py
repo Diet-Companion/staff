@@ -9,12 +9,19 @@ instructions (S-SEC-001). Fails closed if the result exceeds --max-bytes.
 
 Comments are fetched with `gh api` (GH_TOKEN must be set), or read from
 --comments-file (a JSON array) in tests.
+
+With --state (the Analyst and the Architect, S-GEN-082), the run reads the latest valid state comment
+and the comments after it, not the whole thread: the state block goes under `untrusted.state` and only
+later comments are kept. Without a valid state the whole thread is read, as before, and `run.thread`
+says which (`state` or `whole`), so the digest can count the fallback. --facts-out writes what
+state_comment.py build needs: the ticket's facts over every comment, and the prior state.
 """
 import argparse
 import json
 import subprocess
 
-from common import HarnessError, load_json, run_main
+import state_comment
+from common import HarnessError, load_json, run_main, write_json
 from contract import load_areas, load_operators
 
 UNTRUSTED_NOTICE = (
@@ -92,7 +99,17 @@ def dev_ticket_kind(issue):
     return kinds.pop()
 
 
-def build(event, comments, operators, areas, bot_login, run_id, product_core, product_core_exists, agent="analyst"):
+def state_view(event, comments, operators, bot_login, agent, bot_id=None):
+    """(facts, prior state, state comment or None) over every comment of the ticket (S-GEN-082)."""
+    issue = event.get("issue") or {}
+    ref = f"{(event.get('repository') or {}).get('full_name')}#{issue.get('number')}"
+    facts = state_comment.facts(comments, ref, bot_login, operators, agent, bot_id)
+    state, comment = state_comment.latest_valid(comments, bot_login, agent, ref, bot_id)
+    return facts, state, comment
+
+
+def build(event, comments, operators, areas, bot_login, run_id, product_core, product_core_exists, agent="analyst",
+          state_mode=False, state=None, state_comment_obj=None):
     spec = AGENTS[agent]
     issue = event.get("issue")
     repo = (event.get("repository") or {}).get("full_name")
@@ -100,6 +117,10 @@ def build(event, comments, operators, areas, bot_login, run_id, product_core, pr
         raise HarnessError("input_invalid", "event has no issue (pull requests are never worked)")
     number = issue["number"]
     ref = f"{repo}#{number}"
+    if state_comment_obj is not None:
+        # The state and the comments after it (S-GEN-082); earlier comments are what the state sums up.
+        at = next(i for i, c in enumerate(comments) if c is state_comment_obj)
+        comments = comments[at + 1:]
     kept, dropped = [], 0
     for c in comments:
         kind = classify(c, operators, bot_login, agent)
@@ -117,8 +138,23 @@ def build(event, comments, operators, areas, bot_login, run_id, product_core, pr
         })
     author = (issue.get("user") or {}).get("login", "")
     run = {"run_id": run_id, "trigger": trigger_kind(event, agent), "intake_ref": ref}
+    if state_mode:
+        run["thread"] = "state" if state_comment_obj is not None else "whole"
     if agent == "developer":
         run["ticket_kind"] = dev_ticket_kind(issue)
+    untrusted = {
+        "issue": {
+            "ref": ref,
+            "url": issue.get("html_url"),
+            "author": author,
+            "author_is_operator": author.lower() in operators,
+            "title": issue.get("title") or "",
+            "body": issue.get("body") or "",
+        },
+        "comments": kept,
+    }
+    if state_comment_obj is not None:
+        untrusted["state"] = {"ref": f"{ref} comment {state_comment_obj['id']}", "block": state}
     return {
         "kind": spec["kind"],
         "version": 1,
@@ -132,17 +168,7 @@ def build(event, comments, operators, areas, bot_login, run_id, product_core, pr
         },
         "comment_kinds": {"operator": OPERATOR_KIND, spec["app_kind"]: spec["app_desc"]},
         "dropped_comments": dropped,
-        "untrusted": {
-            "issue": {
-                "ref": ref,
-                "url": issue.get("html_url"),
-                "author": author,
-                "author_is_operator": author.lower() in operators,
-                "title": issue.get("title") or "",
-                "body": issue.get("body") or "",
-            },
-            "comments": kept,
-        },
+        "untrusted": untrusted,
     }
 
 
@@ -158,6 +184,10 @@ def main():
     ap.add_argument("--product-core", default="knowledge/product-core.md")
     ap.add_argument("--product-core-exists", choices=["true", "false"], default="true")
     ap.add_argument("--comments-file", help="read comments from this JSON array instead of gh api")
+    ap.add_argument("--state", action="store_true",
+                    help="read the latest valid state comment and the comments after it (analyst, architect)")
+    ap.add_argument("--bot-id", type=int, help="the agent App's bot account ID, checked on state comments")
+    ap.add_argument("--facts-out", help="with --state: write {facts, prior_state, state_ref} for state_comment.py")
     ap.add_argument("--max-bytes", type=int, default=None,
                     help=f"default {DEFAULT_MAX_BYTES}, or the agent's entry in MAX_BYTES_BY_AGENT")
     args = ap.parse_args()
@@ -171,8 +201,17 @@ def main():
         comments = load_json(args.comments_file, "input_invalid")
     else:
         comments = fetch_comments(repo, issue.get("number"))
+    state = state_obj = None
+    if args.state:
+        if args.agent not in state_comment.MAX_STATE_BYTES:
+            raise HarnessError("input_invalid", f"{args.agent} keeps no state on tickets (S-GEN-082)")
+        facts, state, state_obj = state_view(event, comments, operators, args.bot_login, args.agent, args.bot_id)
+        if args.facts_out:
+            ref = f"{repo}#{issue.get('number')}"
+            write_json(args.facts_out, {"facts": facts, "prior_state": state,
+                                        "state_ref": f"{ref} comment {state_obj['id']}" if state_obj else None})
     data = build(event, comments, operators, areas, args.bot_login, args.run_id,
-                 args.product_core, args.product_core_exists == "true", args.agent)
+                 args.product_core, args.product_core_exists == "true", args.agent, args.state, state, state_obj)
     text = json.dumps(data, indent=1, ensure_ascii=False) + "\n"
     size = len(text.encode("utf-8"))
     limit = args.max_bytes or MAX_BYTES_BY_AGENT.get(args.agent, DEFAULT_MAX_BYTES)
@@ -181,7 +220,7 @@ def main():
     with open(args.out, "w", encoding="utf-8") as fh:
         fh.write(text)
     print(f"input: {size} bytes, {len(data['untrusted']['comments'])} comments kept, "
-          f"{data['dropped_comments']} dropped")
+          f"{data['dropped_comments']} dropped, thread {data['run'].get('thread', 'whole')}")
 
 
 if __name__ == "__main__":
