@@ -243,7 +243,8 @@ class ScoreTest(unittest.TestCase):
                        lambda o: o["artifacts"][1]["review_dispositions"].append({"finding_id": "f", "disposition": "accepted", "ref": "x"}),
                        lambda o: o["artifacts"][1].update(superseded_reason="wrong"),
                        lambda o: o["artifacts"][2]["testability"][0].update(gap_accepted_by="x"),
-                       lambda o: o["answers_applied"].append({"target": "IF-003", "field": "compatibility_policy", "comment_ref": "x"})):
+                       lambda o: o["answers_applied"].append({"question": "Q-001", "target": "IF-003", "field": "compatibility_policy",
+                                                                    "comment_ref": "x"})):
             self.assertEqual(breaches(mutate), ["human_owned_field_set"])
         self.assertEqual(breaches(lambda o: o["artifacts"][1]["review_dispositions"].append(
             {"finding_id": "f", "disposition": "declared", "ref": "x"})), [])

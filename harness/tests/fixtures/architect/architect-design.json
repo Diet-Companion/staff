@@ -164,6 +164,7 @@
     { "id": "A-001", "key": { "entity": "order", "target_id": "order-status.get", "attribute": "peak request rate" }, "text": "No source states the peak request rate.", "blocking": true }
   ],
   "answers_applied": [],
+  "design_candidates": [],
   "advisory_notes": [],
   "private_reports": [],
   "source_refs": ["pr#41", "ticket#88", "REQ-012", "CMP-002", "ADR-001"]

@@ -13,5 +13,6 @@
   "questions": [],
   "assumptions": [],
   "answers_applied": [],
+  "design_candidates": [],
   "source_refs": ["ticket#90", "REQ-020"]
 }
