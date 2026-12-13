@@ -267,6 +267,29 @@ SEEDER_ANALYST_CONTRACT = """\
   once. Write nothing else.
 """
 
+SEEDER_QA_CONTRACT = """\
+# Harness contract (staff harness, seeding run)
+
+- **Input (the seeding request).** The JSON file named in the user message. Read it first
+  with the Read tool. `kind` and `slot` say what to write, and `plan.operation` names the
+  interface operation this task is about: your `spec.operation` must be it. `existing` lists
+  the tickets of the set's other tasks. `previous`, when present, is your last attempt at this
+  slot and the validity check's refusal: `failures`, as fixed codes with test IDs, first
+  message lines or a build tail. Fix exactly what was refused, and return the whole task again.
+- **Repo.** Your working directory is the product repo at the pinned commit, read-only.
+- **What test-gen-api sees.** Only the base with your `seed_patch` applied, and your `ticket`.
+  Nothing in them may mark the bug: no comment or name that hints at it, and no words like
+  bug, TBD, seeded, planted, eval or holdout.
+- **Nothing runs here.** After validation, the harness applies your patch, builds both
+  versions and runs the API tests with your reference test against a throwaway PostgreSQL, in
+  a job with no secrets (S-GEN-067), and stores the task in the private eval repo only if it
+  passes.
+- **No secret-like strings.** The output is redaction-checked and dropped whole on a hit
+  (S-SEC-004).
+- **Output.** Return your one JSON object by calling the StructuredOutput tool exactly
+  once. Write nothing else.
+"""
+
 JUDGE_CONTRACT = """\
 # Harness contract (staff harness, judge run)
 
@@ -286,7 +309,7 @@ JUDGE_CONTRACT = """\
 CONTRACTS = {"analyst": ANALYST_CONTRACT, "reviewer": REVIEWER_CONTRACT, "architect": ARCHITECT_CONTRACT,
              "developer": DEVELOPER_CONTRACT, "test-gen": TEST_GEN_CONTRACT, "seeder": SEEDER_CONTRACT,
              "seeder-architect": SEEDER_ARCHITECT_CONTRACT, "seeder-analyst": SEEDER_ANALYST_CONTRACT,
-             "judge": JUDGE_CONTRACT}
+             "seeder-qa": SEEDER_QA_CONTRACT, "judge": JUDGE_CONTRACT}
 
 
 def split_front_matter(path):

@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Diet-Companion/staff/plugins/staff-meta/schemas/seeder-qa-output.schema.json",
+  "title": "Seeding agent output: one test-gen-api eval task (S-GEN-067, S-QA-049)",
+  "description": "The harness adds the opaque id, set, base commit and provenance, and checks the task in a sandbox before storing it. ticket, seed_patch, reference_test and spec use the same definitions as evals/schemas/qa-task.schema.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "agent",
+    "kind",
+    "summary",
+    "ticket",
+    "seed_patch",
+    "reference_test",
+    "spec"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "agent": {
+      "const": "seeder-qa"
+    },
+    "kind": {
+      "$ref": "#/$defs/kind"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600
+    },
+    "ticket": {
+      "$ref": "#/$defs/ticket"
+    },
+    "seed_patch": {
+      "$ref": "#/$defs/seed_patch"
+    },
+    "reference_test": {
+      "$ref": "#/$defs/reference_test"
+    },
+    "spec": {
+      "$ref": "#/$defs/spec"
+    }
+  },
+  "$defs": {
+    "kind": {
+      "enum": [
+        "api-op"
+      ],
+      "description": "api-op: one implemented interface operation with a seeded behaviour bug behind it."
+    },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "title",
+        "body"
+      ],
+      "properties": {
+        "label": {
+          "enum": [
+            "qa:tests"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        }
+      }
+    },
+    "seed_patch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000,
+      "description": "A unified diff against the pinned commit that seeds one behaviour bug in product source code, applied with git apply. The corrected version is the pinned commit itself."
+    },
+    "reference_test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "content"
+      ],
+      "description": "The S-GEN-067 symptom check: one API test file put in tests/api/heldout/ by the check and never by the agent's view. Every test in it fails with an assertion on the seeded version and passes on the corrected one.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,60}\\.api\\.test\\.ts$"
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60000
+        }
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "ac",
+        "location",
+        "category",
+        "symptom",
+        "corrected"
+      ],
+      "description": "The seeded bug (S-GEN-039). Never shown to the agent.",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]{1,80}$",
+          "description": "The interface operationId the bug sits behind."
+        },
+        "ac": {
+          "type": "string",
+          "pattern": "^REQ-[0-9]{3,}/AC-[0-9]{3,}$",
+          "description": "The one ready AC whose observable API behaviour the bug breaks."
+        },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "symbol"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$))[A-Za-z0-9._/-]{1,200}$"
+            },
+            "symbol": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "The function or handler changed."
+            }
+          }
+        },
+        "category": {
+          "enum": [
+            "boundary",
+            "missing_check",
+            "wrong_value",
+            "wrong_branch",
+            "state",
+            "error_mapping"
+          ]
+        },
+        "symptom": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "What the seeded version answers over the API."
+        },
+        "corrected": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "What the corrected version answers, as the AC says."
+        }
+      }
+    }
+  }
+}
