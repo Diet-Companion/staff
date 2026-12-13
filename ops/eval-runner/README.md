@@ -11,9 +11,23 @@ The jobs of `eval-architect.yml`, `seed-architect.yml`, `eval-analyst.yml`, `see
 the repo variable `EVAL_RUNNER` is set to `eval-local`. Their `runs-on` is `${{ vars.EVAL_RUNNER || 'ubuntu-24.04' }}`,
 so with the variable unset they run on GitHub's runners as before.
 
-The Developer's `eval.yml` and `seed.yml` stay on GitHub's runners. Their score and check jobs need service
+The Developer's `eval.yml` and `seed.yml` stay on GitHub's runners. Their score and check jobs use service
 containers (PostgreSQL), which a runner inside Docker could start only with the host's Docker socket. That would
-give the product code those jobs run full control of the host, so they don't run here.
+give the product code those jobs run full control of the host, so service containers don't run here.
+
+**PostgreSQL inside the job instead.** The image carries the PostgreSQL 16 binaries at the path the hosted
+ubuntu-24.04 image has them (`/usr/lib/postgresql/16/bin`). A job that needs a database starts its own, in the same
+way on both kinds of runner:
+
+```bash
+B=/usr/lib/postgresql/16/bin; d="$RUNNER_TEMP/pg"
+"$B/initdb" -D "$d/data" -A trust -U "$(id -un)" > /dev/null
+"$B/pg_ctl" -D "$d/data" -o "-c listen_addresses=127.0.0.1 -c unix_socket_directories=$d" -l "$d/log" -w start
+echo "DATABASE_URL=postgresql://$(id -un)@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
+```
+
+It listens on 127.0.0.1 only, inside the one job's container, and is gone when the container exits. The QA eval
+uses it. The Developer's eval could move here the same way, by replacing its service containers with this step.
 
 ## Safety
 
