@@ -13,6 +13,7 @@ import analyst_eval
 from analyst_eval import check_task, headings
 from eval_task import load_task
 from common import HarnessError
+from prepare_agent import CONTRACTS
 from seed_task import ANALYST_GOLDEN_PLAN, ANALYST_SLOT_PLAN, slot_plan
 from test_eval import product_repo, write
 from test_ready_gate import RULE
@@ -243,6 +244,76 @@ class PlanTest(unittest.TestCase):
         for set_, kind, slot in (("promotion", "gaps", "6"), ("golden", "conflict", "11"), ("golden", "seeded", "1")):
             res = run_cli(*base, "--set", set_, "--kind", kind, "--slot", slot)
             self.assertIn("input_invalid", res.stderr, (set_, kind, slot))
+
+
+SEEDER_SCHEMA = os.path.join(STAFF, "plugins", "staff-meta", "schemas", "seeder-analyst-output.schema.json")
+
+
+class AssembleTest(unittest.TestCase):
+    def output(self, kind="conflict", gaps=1):
+        t = task(kind, gaps)
+        return {"schema_version": 1, "agent": "seeder-analyst", "kind": kind, "summary": "s",
+                **{k: t[k] for k in ("ticket", "overlay", "spec")}}
+
+    def assemble(self, out, kind="conflict", set_="promotion", extra=()):
+        d = tempfile.mkdtemp()
+        env = {"type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 1.0, "num_turns": 9,
+               "structured_output": out}
+        res = run_cli("seed_task.py", "assemble", "--agent", "analyst", "--envelope", write(d, "env.json", env),
+                      "--max-run-usd", "4", "--kind", kind, "--set", set_, "--base-sha", "a" * 40, "--run-id", "1-1",
+                      "--staff-sha", "b" * 40, "--model", "m", "--out", os.path.join(d, "task.json"),
+                      "--result", os.path.join(d, "result.json"), *extra)
+        if not os.path.exists(os.path.join(d, "result.json")):
+            return {"reason": "input_invalid" if "input_invalid" in res.stderr else None}, None
+        with open(os.path.join(d, "result.json")) as fh:
+            result = json.load(fh)
+        t = None
+        if res.returncode == 0:
+            with open(os.path.join(d, "task.json")) as fh:
+                t = json.load(fh)
+        return result, t
+
+    def test_assemble(self):
+        result, t = self.assemble(self.output())
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((t["agent"], t["kind"], t["set"], t["comments"], t["seeding"]["holdout_seed"]),
+                         ("analyst", "conflict", "promotion", [], True))       # promotion tasks are holdout seeds
+        self.assertNotIn("split", t)
+        self.assertNotIn("slot", json.dumps(t))
+        for slot, split in (("1", "visible"), ("7", "visible"), ("8", "hidden"), ("10", "hidden")):
+            result, t = self.assemble(self.output("gaps"), kind="gaps", set_="golden", extra=("--slot", slot))
+            self.assertTrue(result["ok"], result)
+            self.assertEqual((t["split"], t["seeding"]["holdout_seed"]), (split, False))
+
+    def test_refusals(self):
+        self.assertEqual(self.assemble(self.output(), kind="gaps")[0]["reason"], "kind_mismatch")
+        self.assertEqual(self.assemble(dict(self.output(), extra=1))[0]["reason"], "schema_invalid")
+        self.assertEqual(self.assemble(dict(self.output(), agent="seeder-architect"))[0]["reason"], "schema_invalid")
+        outside = dict(self.output(), overlay=[{"path": "requirements/shopping/REQ-001.md", "content": "x"}])
+        self.assertEqual(self.assemble(outside)[0]["reason"], "input_invalid")         # load_task's path rule
+        two = self.output()
+        two["spec"]["conflicts"].append(dict(two["spec"]["conflicts"][0], id="C2"))
+        self.assertEqual(self.assemble(two)[0]["reason"], "schema_invalid")            # at most one conflict
+        self.assertEqual(self.assemble(self.output(), set_="golden")[0]["reason"], "input_invalid")   # no slot
+        self.assertEqual(self.assemble(self.output(), set_="golden", extra=("--slot", "11"))[0]["reason"],
+                         "input_invalid")
+        self.assertEqual(self.assemble(self.output(), kind="seeded")[0]["reason"], "input_invalid")
+
+    def test_schemas_and_contract(self):
+        with open(SEEDER_SCHEMA) as fh:
+            seeder = json.load(fh)
+        with open(TASK_SCHEMA) as fh:
+            task_schema = json.load(fh)
+        for name, d in seeder["$defs"].items():
+            self.assertEqual(d, task_schema["$defs"][name], name)
+        for key in ("kind", "ticket"):
+            self.assertEqual(seeder["properties"][key], task_schema["properties"][key])
+        self.assertIn("`plan`", CONTRACTS["seeder-analyst"])
+        self.assertNotEqual(CONTRACTS["seeder-architect"], CONTRACTS["seeder-analyst"])
+        with open(os.path.join(STAFF, "plugins", "staff-meta", "agents", "seeder-analyst.md")) as fh:
+            agent = fh.read()
+        for code in ("location", "entity", "key or an alias", "active", "corrected_text", "size cap"):
+            self.assertIn(code, agent)                     # the prompt states every point of the check
 
 
 if __name__ == "__main__":
