@@ -1,4 +1,4 @@
-"""Validity check of a seeded Developer task (S-GEN-067), in a job with no secrets: it runs the task's code.
+"""Validity check of a seeded Developer or QA task (S-GEN-067), in a job with no secrets: it runs the task's code.
 
 A task is stored only when every check passes:
   - the ticket passes the Developer's readiness check (S-DEV-007) on base + overlay, with an Area line;
@@ -11,17 +11,38 @@ A task is stored only when every check passes:
 On a pass the task is written back with `heldout_count`, the AC pass rate's denominator. On a refusal,
 check.json lists fixed failure codes with test IDs, first message lines or a build tail: the seeding agent's
 retry reads them. Nothing here prints task content.
+
+`--agent qa`: a test-gen-api task (S-QA-049), with the API layer's sandbox commands from the base's
+.staff/tests.yml (no `--sandbox`) and DATABASE_URL from the job. The ticket is ready, with `Area:` and `Layer: api`
+lines, and names the spec's AC and operation; the operation is the golden slot's and in an interface spec; the
+seed patch stays in the code map's non-test `source`, at most MAX_SEED_LINES lines, shows no telltale word and
+applies; both versions build and pass the existing API tests (an existing test that catches the bug leaves
+nothing for new tests to find); every reference test passes on the base and fails with an assertion, not a crash,
+on the seeded version. The failure codes are in qa_static() and qa_check().
+On a pass the task is written back with `reference_count`.
 """
 import argparse
+import glob
 import os
+import re
 
+import yaml
+
+from code_map import classify
 from common import HarnessError, load_json, run_main, write_json
-from dev_bundle import AREA_RE, live_acs, load_truth, readiness
+from dev_bundle import AC_RE, AREA_RE, live_acs, load_truth, readiness
 from eval_score import build_tree, is_heldout, run_cmds, run_tests
-from eval_task import load_task, write_heldout
+from eval_task import HELDOUT_DIR, apply_patch, load_task, patch_paths, write_heldout
+from qa_bundle import LAYER_RE
+from qa_eval import api_outcomes, api_sandbox, build_side
 from work_sandbox import junit_messages, output_tail
 
 MAX_IDS = 20
+MAX_SEED_LINES = 40       # "a small patch": changed lines, + and - together
+OUT_OF_SEED = ("unit_tests", "generated", "protected", "dependency_files", "verification_config")
+TELLTALE = re.compile(r"\b(tbd|todo|fixme|xxx|bug|buggy|seeded|seeding|planted|injected|eval|evals|holdout|held-out|"
+                      r"trap|mutant)\b", re.I)
+OPERATION_ID_RE = re.compile(r"""["']?operationId["']?\s*:\s*["']?([A-Za-z][A-Za-z0-9]*)""")
 
 
 def side(root, sandbox, log):
@@ -123,19 +144,132 @@ def check(args):
     return task, failures
 
 
+def interface_operations(root):
+    """Every operationId in an OpenAPI file under the tree's architecture/."""
+    ops = set()
+    for path in glob.glob(os.path.join(root, "architecture", "**", "openapi*.*"), recursive=True):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            ops.update(OPERATION_ID_RE.findall(fh.read()))
+    return ops
+
+
+def patch_changes(patch):
+    """(changed lines, added lines) of a unified diff, headers left out."""
+    lines = [x for x in patch.splitlines() if x[:1] in "+-" and not x.startswith(("+++ ", "--- "))]
+    return len(lines), [x[1:] for x in lines if x.startswith("+")]
+
+
+def code_entry(root, area):
+    try:
+        with open(os.path.join(root, ".staff", "code.yml"), encoding="utf-8") as fh:
+            data = yaml.safe_load(fh) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    return (data.get("areas") or {}).get(area) or {}
+
+
+def qa_static(task, base, plan):
+    """The checks that run no product code: ticket, plan, interface and seed patch."""
+    body, spec, failures = task["ticket"]["body"], task["spec"], []
+    m = AREA_RE.search(body)
+    area = m.group(1) if m else None
+    if area is None:
+        failures.append({"code": "no_area_line"})
+    layer = LAYER_RE.search(body)
+    if not layer or layer.group(1) != "api":
+        failures.append({"code": "no_layer_line"})
+    status, details = readiness(load_truth(base), "implement", body, True)
+    if status != "ready":
+        failures.append({"code": "not_ready", "blockers": details["blockers"][:10]})
+    if spec["ac"] not in AC_RE.findall(body):
+        failures.append({"code": "ac_not_in_ticket", "ac": spec["ac"]})
+    if not re.search(rf"\b{re.escape(spec['operation'])}\b", body):
+        failures.append({"code": "operation_not_in_ticket", "operation": spec["operation"]})
+    want = (plan or {}).get("operation")
+    if want and spec["operation"] != want:
+        failures.append({"code": "plan_mismatch", "want": {"operation": want}, "got": {"operation": spec["operation"]}})
+    if spec["operation"] not in interface_operations(base):
+        failures.append({"code": "operation_unknown", "operation": spec["operation"]})
+    entry = code_entry(base, area)
+    outside = [p for p in patch_paths(task["seed_patch"])
+               if "source" not in classify(p, entry) or classify(p, entry) & set(OUT_OF_SEED)]
+    if outside:
+        failures.append({"code": "patch_out_of_scope", "paths": outside[:MAX_IDS]})
+    changed, added = patch_changes(task["seed_patch"])
+    if changed > MAX_SEED_LINES:
+        failures.append({"code": "patch_too_large", "lines": changed, "max": MAX_SEED_LINES})
+    if TELLTALE.search(body) or any(TELLTALE.search(x) for x in added):
+        failures.append({"code": "telltale"})
+    return area, failures
+
+
+def qa_check(args):
+    """The validity check of a QA task (S-GEN-067, S-QA-049): (task, failures)."""
+    task = load_task(args.task, args.schema)
+    request = load_json(args.request, "input_invalid") if getattr(args, "request", None) else {}
+    os.makedirs(args.work, exist_ok=True)
+    log = os.path.join(args.work, "check.log")
+    base, seeded = os.path.join(args.work, "base"), os.path.join(args.work, "seeded")
+    build_tree(args.product, task, [], base)
+    build_tree(args.product, task, [], seeded)
+    try:
+        apply_patch(seeded, task["seed_patch"])
+    except HarnessError:   # the trees are built, so this is the patch
+        seeded = None
+    area, failures = qa_static(task, base, request.get("plan"))
+    if seeded is None:
+        failures.append({"code": "patch_does_not_apply"})
+    if seeded is None or any(f["code"] == "patch_out_of_scope" for f in failures):
+        return task, failures
+    sb = api_sandbox(base, area)
+    ref = f"{HELDOUT_DIR}/{task['reference_test']['name']}"
+    results = {}
+    for name, tree in (("base", base), ("seeded", seeded)):
+        tail = build_side(tree, sb, log)
+        if tail is not None:
+            failures.append(failure(f"{name}_build_failed", tail=tail))
+            return task, failures
+        write_heldout(tree, {"heldout": [task["reference_test"]]})   # after the build, as eval_score.py does
+        results[name] = api_outcomes(tree, sb, log)
+    report = lambda name: os.path.join(base if name == "base" else seeded, sb["report"])
+    for name, code in (("base", "base_tests_failing"), ("seeded", "existing_tests_fail_on_seeded")):
+        red = [t for t, o in results[name].items() if not is_heldout(t) and o != "pass"]
+        if red:
+            failures.append(failure(code, red, report(name)))
+    on_base = {t: o for t, o in results["base"].items() if t.split("::", 1)[0] == ref}
+    on_seeded = {t: o for t, o in results["seeded"].items() if t.split("::", 1)[0] == ref}
+    for name, got in (("base", on_base), ("seeded", on_seeded)):
+        if not got:
+            failures.append({"code": "reference_not_run", "side": name})
+    bad = [t for t, o in on_base.items() if o != "pass"]
+    if bad:
+        failures.append(failure("reference_fails_on_base", bad, report("base")))
+    for code, outcome in (("reference_passes_on_seeded", "pass"), ("reference_errors_on_seeded", "error")):
+        ids = [t for t, o in on_seeded.items() if o == outcome]
+        if ids:
+            failures.append(failure(code, ids, report("seeded") if outcome == "error" else None))
+    task["reference_count"] = sum(1 for o in on_base.values() if o == "pass")
+    return task, failures
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     staff = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ap.add_argument("--agent", choices=["developer", "qa"], default="developer")
     ap.add_argument("--task", required=True)
-    ap.add_argument("--schema", default=os.path.join(staff, "evals", "schemas", "developer-task.schema.json"))
+    ap.add_argument("--schema", help="default: the agent's task schema")
     ap.add_argument("--product", required=True, help="product checkout at the task's base_sha")
-    ap.add_argument("--sandbox", required=True, help="eval_task.py sandbox output")
+    ap.add_argument("--sandbox", help="eval_task.py sandbox output; required for --agent developer")
     ap.add_argument("--request", help="the seeding request, for a golden slot's plan (seed_task.py request)")
     ap.add_argument("--work", required=True)
     ap.add_argument("--out", required=True, help="check.json")
-    ap.add_argument("--out-task", required=True, help="the task with heldout_count, written only on a pass")
+    ap.add_argument("--out-task", required=True,
+                    help="the task with heldout_count (reference_count for qa), written only on a pass")
     args = ap.parse_args()
-    task, failures = check(args)
+    args.schema = args.schema or os.path.join(staff, "evals", "schemas", f"{args.agent}-task.schema.json")
+    if args.agent == "developer" and not args.sandbox:
+        raise HarnessError("input_invalid", "--sandbox is required for a Developer task")
+    task, failures = (qa_check if args.agent == "qa" else check)(args)
     write_json(args.out, {"version": 1, "ok": not failures, "failures": failures})
     if failures:
         print("refused: " + ", ".join(f["code"] for f in failures))

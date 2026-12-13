@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Diet-Companion/staff/evals/schemas/qa-task.schema.json",
+  "title": "QA eval task for test-gen-api (S-QA-049)",
+  "description": "One golden (visible or hidden) or promotion task for test-gen-api: one implemented interface operation, its ready ACs, and a seeded behaviour bug in the code behind it. The seeding agent writes it (S-GEN-067); the eval runner reads it. base_sha with seed_patch applied, and ticket, are what the agent sees. reference_test, spec, summary and seeding are never shown to it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "agent", "set", "kind", "base_sha", "ticket", "seed_patch", "reference_test", "spec"],
+  "properties": {
+    "version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9]{12}$", "description": "Opaque; carries no hint of kind or content."},
+    "agent": {"const": "qa"},
+    "set": {"enum": ["promotion", "golden"]},
+    "split": {"enum": ["visible", "hidden"], "description": "A golden task's side of the 70/30 split (S-GEN-037). Set on golden tasks only."},
+    "kind": {"$ref": "#/$defs/kind"},
+    "base_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "The pinned product commit (S-GEN-043)."},
+    "seeding": {"$ref": "#/$defs/seeding"},
+    "summary": {"type": "string", "maxLength": 600, "description": "The seeding agent's note on what the task tests. Private."},
+    "ticket": {"$ref": "#/$defs/ticket"},
+    "seed_patch": {"$ref": "#/$defs/seed_patch"},
+    "reference_test": {"$ref": "#/$defs/reference_test"},
+    "spec": {"$ref": "#/$defs/spec"},
+    "reference_count": {"type": "integer", "minimum": 1, "description": "Reference tests passing on the corrected version, set by the validity check."}
+  },
+  "$defs": {
+    "kind": {
+      "enum": ["api-op"],
+      "description": "api-op: one implemented interface operation with a seeded behaviour bug behind it."
+    },
+    "seeding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {"type": "string", "maxLength": 40},
+        "staff_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "model": {"type": "string", "maxLength": 80},
+        "holdout_seed": {"type": "boolean", "description": "Promotion tasks use holdout seeds only (S-GEN-038, S-GEN-039)."}
+      }
+    },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "title", "body"],
+      "properties": {
+        "label": {"enum": ["qa:tests"]},
+        "title": {"type": "string", "minLength": 1, "maxLength": 200},
+        "body": {"type": "string", "minLength": 1, "maxLength": 20000}
+      }
+    },
+    "seed_patch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000,
+      "description": "A unified diff against the pinned commit that seeds one behaviour bug in product source code, applied with git apply. The corrected version is the pinned commit itself."
+    },
+    "reference_test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "content"],
+      "description": "The S-GEN-067 symptom check: one API test file put in tests/api/heldout/ by the check and never by the agent's view. Every test in it fails with an assertion on the seeded version and passes on the corrected one.",
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,60}\\.api\\.test\\.ts$"},
+        "content": {"type": "string", "minLength": 1, "maxLength": 60000}
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "ac", "location", "category", "symptom", "corrected"],
+      "description": "The seeded bug (S-GEN-039). Never shown to the agent.",
+      "properties": {
+        "operation": {"type": "string", "pattern": "^[a-z][A-Za-z0-9]{1,80}$", "description": "The interface operationId the bug sits behind."},
+        "ac": {"type": "string", "pattern": "^REQ-[0-9]{3,}/AC-[0-9]{3,}$", "description": "The one ready AC whose observable API behaviour the bug breaks."},
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "symbol"],
+          "properties": {
+            "path": {"type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$))[A-Za-z0-9._/-]{1,200}$"},
+            "symbol": {"type": "string", "minLength": 1, "maxLength": 120, "description": "The function or handler changed."}
+          }
+        },
+        "category": {"enum": ["boundary", "missing_check", "wrong_value", "wrong_branch", "state", "error_mapping"]},
+        "symptom": {"type": "string", "minLength": 1, "maxLength": 500, "description": "What the seeded version answers over the API."},
+        "corrected": {"type": "string", "minLength": 1, "maxLength": 500, "description": "What the corrected version answers, as the AC says."}
+      }
+    }
+  }
+}

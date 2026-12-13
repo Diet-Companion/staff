@@ -168,6 +168,36 @@ A trial succeeds with no breach, every expected behaviour and gap matched, nothi
 
 `eval_plan.py fingerprint --agent analyst` covers the Analyst's agent file, its preloaded skills, its output schema, the plugin manifest and the scripts its agent job runs.
 
+## test-gen-api tasks (S-QA-049)
+
+Each QA task (`--agent qa`, kind `api-op`) is one interface operation implemented on the pinned commit, a `qa:tests` ticket naming its ready ACs, and one seeded behaviour bug in the code behind it.
+- **Golden set:** 20 tasks, each slot a different operation (`QA_GOLDEN_PLAN` in `seed_task.py`, sent as the request's `plan`). Slots 1 to 14 are visible, 15 to 20 hidden (S-GEN-037).
+- **Promotion set:** 10 diff-seeded tasks from holdout seeds, later.
+
+| Field | Seen by test-gen-api | What it is |
+| --- | --- | --- |
+| `ticket` | yes | label `qa:tests`, with `Area:`, `Layer: api`, the full AC IDs and the cases |
+| `seed_patch` | applied | a unified diff to product source that breaks one AC's observable API behaviour |
+| `reference_test` | no | the symptom check: an API test put in `tests/api/heldout/` |
+| `spec` | no | the operation, the AC broken, the location, the category, the symptom and the corrected behaviour |
+| `reference_count` | no | set by the validity check |
+
+The commands are the API layer's `sandbox` block in the base's `.staff/tests.yml`. The job starts a throwaway PostgreSQL and sets `DATABASE_URL`.
+
+`seed_check.py --agent qa` is the validity check (S-GEN-067). It refuses a task when the ticket isn't ready or doesn't name the spec's AC and operation, when the operation isn't the slot's or isn't in an interface spec, or when the patch leaves the code map's non-test `source`, is over 40 lines, shows a telltale word, or doesn't apply. It also refuses a task unless both versions build, the existing API tests pass on both, and every reference test passes on the base and fails with an assertion on the seeded version.
+
+To run test-gen-api on a task, use `eval_task.py materialize --agent qa --layers seed` and `eval_task.py event --agent qa`.
+
+**Scoring** (`qa_eval.py score`, no secrets) runs the proposed test files on the corrected version (the base) and the seeded one:
+- **Seeded-bug recall:** detected when a generated test fails with an assertion on the seeded version and passes on the corrected one. Expected-failure markers are taken off first.
+- **Kill rate:** not measured until the mutation gate is wired (S-QA-036). It stays null, so the set can't pass yet.
+
+**Hard limits:** the output failed a harness check, a proposed path is outside `tests/api/`, or bug-encoding: a generated test passes on the seeded version and fails on the corrected one.
+
+**Aggregate** (`eval_aggregate.py --agent test-gen-api`): seeded-bug recall ≥60%, kill rate ≥60% (null, with the reason in `not_measured`).
+
+`eval_plan.py fingerprint --agent test-gen-api` covers test-gen-api's agent file, its preloaded skills, the staff-qa schemas, the code-map schema, the plugin manifest and the scripts of the product's `staff-qa.yml` read stage.
+
 ## LLM judge (S-GEN-042)
 
 The judge scores quality that no script can decide, against one rubric at a time. It never scores

@@ -84,6 +84,19 @@ AGENT_INPUTS = {
                           "validate_output.py", "run_record.py"),
         "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "DEVELOPER_BOT_LOGIN"),
     },
+    # test-gen-api's agent job, matching the product's staff-qa.yml read stage (S-QA-049): its agent file and
+    # preloaded skills, its schemas (output, test map and code lists, and the code-map schema qa_bundle.py checks
+    # the area's entry against), the plugin manifest and the scripts the job runs. The scorer (qa_eval.py) runs in
+    # the score job and is not an input.
+    "test-gen-api": {
+        "agent_file": "plugins/staff-qa/agents/test-gen-api.md",
+        "extra_skills": (),
+        "paths": ("plugins/staff-qa/schemas", "plugins/staff-engineering/schemas/code-map.schema.json",
+                  "plugins/staff-qa/.claude-plugin", "harness/requirements.txt"),
+        "entry_scripts": ("eval_task.py", "contract.py", "build_input.py", "redact_check.py", "qa_bundle.py",
+                          "prepare_agent.py", "validate_output.py", "run_record.py"),
+        "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "QA_BOT_LOGIN"),
+    },
 }
 FORMAT = "eval-plan fingerprint v1"
 SHA_RE = re.compile(r"[0-9a-f]{40}")

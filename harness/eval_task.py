@@ -11,7 +11,9 @@ An Architect bundle (evals/schemas/architect-task.schema.json, `--agent architec
 only, under requirements/, architecture/ and knowledge/rules/, plus the ticket's comments and the spec
 the scorer matches outputs to. An Analyst task (evals/schemas/analyst-task.schema.json, `--agent analyst`)
 is the same shape: a `ba:intake` ticket, an overlay of new rule files under knowledge/rules/ only (often empty),
-and the spec. `--agent developer` is the default.
+and the spec. A QA task for test-gen-api (evals/schemas/qa-task.schema.json, `--agent qa`) is a `qa:tests`
+ticket, a `seed_patch` (a unified diff seeding one bug in product source; the agent sees it applied, layer
+`seed`), the hidden `reference_test` (the symptom check) and the spec. `--agent developer` is the default.
 
 Subcommands:
 
@@ -29,6 +31,7 @@ Nothing here prints task content: run logs of the private repo may be read by pe
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -42,9 +45,10 @@ from common import HarnessError, load_json, run_main, write_json
 
 HELDOUT_DIR = "tests/api/heldout"
 LAYERS = ("overlay", "reference", "heldout")
-AGENT_LAYERS = {"developer": LAYERS, "architect": ("overlay",), "analyst": ("overlay",)}
+AGENT_LAYERS = {"developer": LAYERS, "architect": ("overlay",), "analyst": ("overlay",), "qa": ("seed",)}
 AGENT_SCHEMAS = {"developer": "developer-task.schema.json", "architect": "architect-task.schema.json",
-                 "analyst": "analyst-task.schema.json"}
+                 "analyst": "analyst-task.schema.json", "qa": "qa-task.schema.json"}
+PATCH_PATH_RE = re.compile(r"^(?:---|\+\+\+) (?:[ab]/)?(\S+)", re.M)
 # What an Architect bundle may write: the artifacts the Architect reads as truth (S-ARCH-049).
 ARCH_OVERLAY = ("requirements/", "architecture/", "knowledge/rules/")
 # What an Analyst task may write: new rules, for a conflict the intake has with one (S-BA-040).
@@ -67,6 +71,8 @@ def load_task(path, schema_path):
         return check_architect_task(task)
     if task["agent"] == "analyst":
         return check_analyst_task(task)
+    if task["agent"] == "qa":
+        return check_qa_task(task)
     # A golden task names its split (visible or hidden, S-GEN-037), as an Architect golden bundle does.
     if (task["set"] == "golden") != ("split" in task):
         raise HarnessError("input_invalid", "a golden task, and only a golden task, has a split")
@@ -135,6 +141,40 @@ def check_analyst_task(task):
     return task
 
 
+def patch_paths(patch):
+    """The repo paths a unified diff names (old and new sides, /dev/null left out)."""
+    return sorted({p for p in PATCH_PATH_RE.findall(patch) if p != "/dev/null"})
+
+
+def check_qa_task(task):
+    """Path rules of a QA task (S-QA-049): the seed patch names files and changes only product code, never tests,
+    requirements, architecture or harness files, and the spec's location is one of them. A golden task names its
+    split (S-GEN-037); no other task has one. The code-map class of each path is checked by seed_check.py."""
+    if (task["set"] == "golden") != ("split" in task):
+        raise HarnessError("input_invalid", "a golden task, and only a golden task, has a split")
+    paths = patch_paths(task["seed_patch"])
+    if not paths:
+        raise HarnessError("input_invalid", "the seed patch names no file")
+    for p in paths:
+        if (p.startswith(("/", "tests/", ".git/") + FORBIDDEN) or p in FORBIDDEN_FILES or ".." in p.split("/")
+                or ".test." in os.path.basename(p)):
+            raise HarnessError("input_invalid", "a seed patch path is outside product code")
+    if task["spec"]["location"]["path"] not in paths:
+        raise HarnessError("input_invalid", "the spec's location is not a file the seed patch changes")
+    return task
+
+
+def apply_patch(root, patch):
+    """Apply a unified diff to a tree with git apply; the tree becomes its own repo first, so an enclosing
+    checkout never decides the paths. HarnessError(input_invalid) when it doesn't apply cleanly."""
+    if not os.path.isdir(os.path.join(root, ".git")):
+        subprocess.run(["git", "-C", root, "init", "-q", "-b", "main"], check=True, capture_output=True)
+    res = subprocess.run(["git", "-C", root, "apply", "--whitespace=nowarn", "-"], input=patch, text=True,
+                         capture_output=True)
+    if res.returncode != 0:
+        raise HarnessError("input_invalid", "the seed patch does not apply to the base")
+
+
 def write_layer(root, files):
     for f in files:
         target = os.path.realpath(os.path.join(root, f["path"]))
@@ -180,14 +220,16 @@ def cmd_materialize(args):
     task = load_task(args.task, args.schema)
     layers = [x for x in args.layers.split(",") if x]
     allowed = AGENT_LAYERS[task["agent"]]
-    if layers[:1] != ["overlay"] or any(x not in allowed for x in layers):
-        raise HarnessError("input_invalid", f"layers start with overlay and name only {', '.join(allowed)}")
+    if layers[:1] != [allowed[0]] or any(x not in allowed for x in layers):
+        raise HarnessError("input_invalid", f"layers start with {allowed[0]} and name only {', '.join(allowed)}")
     if os.path.exists(args.out):
         shutil.rmtree(args.out)
     os.makedirs(args.out)
     export_commit(args.product, task["base_sha"], args.out)
     for layer in layers:
-        if layer == "heldout":
+        if layer == "seed":
+            apply_patch(args.out, task["seed_patch"])
+        elif layer == "heldout":
             write_heldout(args.out, task)
         else:
             write_layer(args.out, task[layer])
@@ -252,7 +294,7 @@ def main():
                        help="the task schema to check against, unless --schema names one")
         p.add_argument("--schema")
     m.add_argument("--product", required=True, help="product checkout at the task's base_sha")
-    m.add_argument("--layers", required=True, help="overlay[,reference][,heldout]")
+    m.add_argument("--layers", required=True, help="overlay[,reference][,heldout]; seed for a QA task")
     m.add_argument("--out", required=True)
     e.add_argument("--operator", required=True, help="an operator login: the synthetic ticket's author")
     e.add_argument("--repo", required=True)
