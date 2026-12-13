@@ -45,7 +45,7 @@ gh variable delete EVAL_RUNNER -R Diet-Companion/staff-evals-private   # back to
   for up to a day.
 - **The machine must stay awake during an eval.** A sleeping machine stalls its jobs. A cancelled or failed cell
   is an infrastructure failure, so a golden run's `complete_run` runs it again.
-- **Loop logs** are in `~/.eval-runner/loop-N.log`: container start and exit times only.
+- **Loop logs** are in `~/.eval-runner/loop-N.log`: container start and exit times, plus the runner's own status lines (registration, "Listening for Jobs", job names and results). No step output or task content: that stays in each job's log on GitHub.
 
 ## Upkeep
 
