@@ -540,6 +540,10 @@ def summary_counts(agg):
                     (agg.get("not_measured") or {}).items()),
               "Hard-limit breaches: " + (", ".join(f"{k} {v}" for k, v in sorted(b.items())) if b else "none") + ".",
               "Statuses: " + ", ".join(f"{k} {v}" for k, v in agg["statuses"].items() if v) + "."]
+    flat = {k: v for k, v in (agg.get("diagnostics") or {}).items() if isinstance(v, (int, float))}
+    if flat:   # totals over the set, not scored (S-GEN-065)
+        lines.append("Diagnostics, not scored: " + ", ".join(f"{k.replace('_', ' ')} {v}"
+                                                            for k, v in sorted(flat.items())) + ".")
     if agg["previous_passed"] is not None:
         lines.append(f"Previous run of this set passed: {'yes' if agg['previous_passed'] else 'no'}; "
                      f"consecutive: {'yes' if agg['consecutive'] else 'no'}.")

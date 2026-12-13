@@ -110,6 +110,24 @@ class ScoreTest(unittest.TestCase):
         r = self.score(output(questions=[], assumptions=[]))
         self.assertEqual((r["counts"]["gap_recall"], r["counts"]["question_precision"]), ([0, 2], [0, 0]))
 
+    def test_near_miss_diagnostics(self):
+        good = self.score()["diagnostics"]
+        self.assertEqual([good[k] for k in ("expected_missed_entity_named", "gaps_missed_entity_named",
+                                            "unsupported_acs_entity_named", "asked_unmatched_entity_named")],
+                         [0, 0, 0, 0])
+        # Same entities, other attributes: every miss is a near miss, and none of it is scored as a match.
+        acs = [ac(1, key("shopping lists", "sharing")), ac(2, key("item", "helper ticks")), ac(3, key("weather", "x"))]
+        out = output(acs, questions=[{"id": "Q-001", "key": key("shopping list", "how many items")}],
+                     assumptions=[{"id": "A-001", "key": key("helper", "deleting")}])
+        r = self.score(out)
+        self.assertEqual((r["counts"]["ac_coverage"], r["counts"]["gap_recall"]), ([0, 3], [0, 2]))
+        d = r["diagnostics"]
+        self.assertEqual((d["expected_missed_entity_named"], d["gaps_missed_entity_named"],
+                          d["unsupported_acs_entity_named"], d["asked_unmatched_entity_named"]), (2, 2, 2, 2))
+        # They reach the summary as totals.
+        agg = aggregate_counts([r], "s1", "analyst", "abc", "m")
+        self.assertIn("expected missed entity named 2", summary_counts(agg))
+
     def test_aliases(self):
         t = copy.deepcopy(TASK)
         t["spec"]["gaps"][0]["aliases"] = [{"entity": "list", "attribute": "maximum items"}]
