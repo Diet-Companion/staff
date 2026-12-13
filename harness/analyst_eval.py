@@ -37,7 +37,9 @@ Metrics, as counts that eval_aggregate.py pools over tasks and runs (S-GEN-035; 
                        an open assumption: the gap got a stated value and no assumption / planted gaps
 
 A key matches when its entity and attribute name the spec entry's key or one of its aliases (eval_keys.py);
-target_id is not compared. A run that stopped without validated output scores zero: nothing matched, nothing
+target_id is not compared. Near-miss diagnostics, reported and never scored, count the misses whose key still
+names a spec entity, with another attribute: missed expected behaviours and gaps, unsupported ACs, and
+questions or assumptions that match no gap. A run that stopped without validated output scores zero: nothing matched, nothing
 raised, and every planted gap counts as missed but not invented.
 
 Hard limits (breaches): invalid_output (the run's output failed a harness check, "schema-valid output"),
@@ -182,6 +184,13 @@ def check_task(task, product_dir, work, plan=None):
 
 # ---------- score (S-BA-040, S-GEN-041) ----------
 
+def entity_matches(key, entry):
+    """True when the key's entity names the entry's entity or an alias's (plurals folded), whatever its attribute.
+    For the near-miss diagnostics only: a match by entity alone never counts towards a metric."""
+    return isinstance(key, dict) and bool(fold(key.get("entity"))) and \
+        fold(key.get("entity")) in {fold(k["entity"]) for k in keys_of(entry)}
+
+
 def matches(key, entry):
     pairs = keys_of(entry)
     return isinstance(key, dict) and key_matches(key.get("entity"), key.get("attribute"), pairs[0], pairs[1:])
@@ -283,6 +292,17 @@ def score(task, record, validated, validation, areas, run=1):
     declared = {c["rule"] for r in validated["requirements"] for c in r["changes"]}
     counts["declaration_recall"][0] = sum(1 for c in conflicts if c["rule"] in declared)
     diag["changes_declared"] = sum(len(r["changes"]) for r in validated["requirements"])
+
+    # Near misses (diagnostics, not scored): a missed entry or an unsupported AC whose key names a spec entity
+    # with another attribute. Many of them mean the run used other words for the same thing, not that it missed it.
+    diag["expected_missed_entity_named"] = sum(1 for e in expected if e not in covered
+                                               and any(entity_matches(ac["key"], e) for ac in acs))
+    diag["gaps_missed_entity_named"] = sum(1 for g in gaps if g not in recalled
+                                           and any(entity_matches(x["key"], g) for x in asked))
+    diag["unsupported_acs_entity_named"] = sum(1 for ac in unsupported
+                                               if any(entity_matches(ac["key"], e) for e in [*expected, *gaps]))
+    diag["asked_unmatched_entity_named"] = sum(1 for x in asked if not any(matches(x["key"], g) for g in gaps)
+                                               and any(entity_matches(x["key"], e) for e in [*expected, *gaps]))
 
     invented = [g for g in gaps if g not in recalled
                 and any(matches(ac["key"], g) and not cites_open_assumption(ac, open_ids) for ac in acs)]
