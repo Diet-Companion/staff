@@ -259,6 +259,19 @@ class ArchitectStateTest(unittest.TestCase):
         gone, _ = arch_built({"design_candidates": [], "artifacts": []}, withdrawn, "500-1")   # withdrawn: may go
         self.assertEqual(gone["remaining"][0]["status"], "withdrawn")
 
+    def test_a_spec_version_drafted_in_the_run_is_claimed_through_its_interface(self):
+        drafted = {"design_candidates": [candidate("new-1", artifacts=["IF-001@2.4.0"])],
+                   "artifacts": [{"type": "interface", "id": "IF-001"}],
+                   "spec_versions": [{"if_id": "IF-001", "version": "2.4.0", "format": "openapi", "document": "x"}]}
+        state, _ = arch_built(drafted)
+        self.assertEqual([d["ids"] for d in state["drafts"]], [["IF-001"]])
+        self.assertEqual(state["drafts"][0]["candidate"], state["remaining"][0]["items"][0])
+        # A version that this run didn't draft, or whose interface record it didn't draft, is still refused.
+        for bad in (dict(drafted, spec_versions=[]), dict(drafted, artifacts=[])):
+            with self.assertRaises(HarnessError) as e:
+                arch_built(bad)
+            self.assertEqual(e.exception.reason, "candidate_invalid")
+
     def test_a_decision_counts_for_one_of_the_runs_artifacts(self):
         comments = [bot(1, items("100-1", ["Q-001"])), human(2, "Q-001: a")]
         applied = [{"question": "Q-001", "target": "ADR-045/C-001", "field": "decision.chosen",

@@ -296,8 +296,14 @@ def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha, on_m
                 d = dict(d, candidate=same["candidate"]) if same else {k2: v for k2, v in d.items() if k2 != "candidate"}
             drafts.append(d)
     claimed = {}
+    # A spec version drafted in this run (IF-n@x.y.z in spec_versions) is claimed through its interface record IF-n,
+    # which the run drafts with it: the schema's arch_id allows the version, but drafts are tracked per artifact.
+    versions = {f"{v.get('if_id')}@{v.get('version')}" for v in validated.get("spec_versions") or []
+                if isinstance(v, dict)} if agent == "architect" else set()
     for c in validated.get("design_candidates") or [] if agent == "architect" else []:
         for element in c.get("artifacts") or []:
+            if element in versions:
+                element = base_id(element)
             if element in claimed:
                 raise HarnessError("candidate_invalid", f"{element} is claimed by two design candidates")
             claimed[element] = mapping[c["id"]]
