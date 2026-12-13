@@ -28,8 +28,8 @@ A run of the visible split alone (`split: visible`) has no hidden results, so th
 compared with the baseline's visible split under the same margins and marked `scope: visible_only`, a tuning
 check that is never the S-GEN-036 rule.
 
-A result whose cell failed for an infrastructure reason (INFRA_REASONS: the usage limit hit before the model
-ran, or the agent job cancelled) says nothing about the agent: a run holding any is invalid. `--reused-from`
+A result whose cell failed for an infrastructure reason (infra_failed: the usage limit hit before the model
+ran, the agent job cancelled, or the job failed before the model took a turn) says nothing about the agent: a run holding any is invalid. `--reused-from`
 names the earlier run a targeted re-run completed: its agent outputs were reused for `--reused-cells` cells
 and re-scored here, and only the infrastructure failures ran again. `--fingerprint` stores the agent-input
 fingerprint (eval_plan.py), so a later run with nothing changed can be refused.
@@ -98,6 +98,13 @@ MARGIN_POINTS = 5   # "more than 5 percentage points"
 # Reasons a cell fails that say nothing about the agent: the run is invalid, and a targeted re-run runs the cell
 # again (eval_plan.py reuse). `job_cancelled` is written by the eval workflow's run-record step only.
 INFRA_REASONS = ("usage_limit", "job_cancelled")
+
+
+def infra_failed(reason, num_turns, cost_usd):
+    """True for an infrastructure failure: an INFRA_REASONS reason, or a job that failed before the model took a
+    turn (`read_job_failed` with no turns and no cost, such as a checkout that couldn't reach GitHub). Such a cell
+    says nothing about the agent. A failure after the model ran keeps counting as the agent's."""
+    return reason in INFRA_REASONS or (reason == "read_job_failed" and not num_turns and not cost_usd)
 
 
 def metric_thresholds(agent):
@@ -317,7 +324,7 @@ def infra_failures(results):
     """Results whose cell failed for an infrastructure reason (INFRA_REASONS): the account's usage limit hit
     before the model ran, or the agent job cancelled. They say nothing about the agent, so a run holding any is
     invalid: neither a pass nor a fail, and not an attempt."""
-    return sum(1 for r in results if r.get("reason") in INFRA_REASONS)
+    return sum(1 for r in results if infra_failed(r.get("reason"), r.get("num_turns"), r.get("cost_usd")))
 
 
 def tallies(results):

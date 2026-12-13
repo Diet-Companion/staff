@@ -251,6 +251,9 @@ class ReuseTest(unittest.TestCase):
             (record(staff_sha=SHA_B), True),                                    # re-pinned, same agent inputs
             (record(reason="usage_limit"), False),
             (record(reason="job_cancelled"), False),
+            (record(reason="read_job_failed"), False),                          # failed before the model ran
+            (dict(record(reason="read_job_failed"), num_turns=0, cost_usd=0), False),
+            (dict(record(reason="read_job_failed"), num_turns=9, cost_usd=0.8), True),   # after: the agent's
             (None, False),                                                      # no artifact
             ("{not json", False),                                               # unreadable record
             (record(model="other"), False),
@@ -268,7 +271,7 @@ class ReuseTest(unittest.TestCase):
         for cell, (rec, want) in zip(cells, cases):
             self.assertEqual(cell["id"] in reused, want, rec)
         self.assertEqual(len(plan["run"]["include"]) + len(plan["reuse"]["include"]), len(cells))
-        self.assertEqual(plan["counts"], {"cells": 15, "reuse": 6, "run": 9, "no_record": 2, "infra": 2,
+        self.assertEqual(plan["counts"], {"cells": 18, "reuse": 7, "run": 11, "no_record": 2, "infra": 4,
                                           "other_model": 1, "other_cell": 2, "other_inputs": 2})
 
     def test_earlier_params(self):

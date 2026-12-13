@@ -10,7 +10,7 @@ A golden eval costs a model run per cell. Two controls keep that to the runs tha
                input: a scorer-only change calls for a re-score, not a model run. The eval workflow stores the fingerprint in the aggregate and refuses
                a new run when a valid earlier run of the same set has the same one.
   reuse        A targeted re-run completes an earlier run: a cell keeps that run's agent output when its run
-               record is readable, failed for no infrastructure reason (eval_aggregate.INFRA_REASONS), names the
+               record is readable, failed for no infrastructure reason (eval_aggregate.infra_failed), names the
                same agent, product commit and model, and its staff commit gives the same fingerprint. Every
                other cell runs. An agent-caused failure is reused as it is, never run again, so a re-run can't
                hide a real failure. The reused outputs are re-scored by the current scorer.
@@ -38,7 +38,7 @@ import sys
 import yaml
 
 from common import HarnessError, load_json, run_main, write_json
-from eval_aggregate import INFRA_REASONS
+from eval_aggregate import infra_failed
 from prepare_agent import front_matter_list, split_front_matter
 
 # What each agent's eval job reads, relative to the staff root. Add an agent here to fingerprint it.
@@ -224,7 +224,8 @@ def plan_reuse(matrix, agents_dir, agent, current_fp, model, staff_at, earlier_e
         cause = None
         if record is None:
             cause = "no_record"
-        elif (record.get("validation") or {}).get("reason") in INFRA_REASONS:
+        elif infra_failed((record.get("validation") or {}).get("reason"), record.get("num_turns"),
+                          record.get("cost_usd")):
             cause = "infra"
         elif record.get("model") != model:
             cause = "other_model"

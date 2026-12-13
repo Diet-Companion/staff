@@ -451,6 +451,15 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual((agg["valid"], agg["infra_failures"], agg["passed"]), (False, 1, False))
         self.assertIn("**invalid**", summary(agg))
 
+    def test_a_job_that_failed_before_the_model_ran_makes_the_run_invalid(self):
+        results = self.promotion()
+        results[0] = result("feature", status="crashed", reason="read_job_failed", cost_usd=None, heldout_count=5)
+        agg = aggregate(results, "set-1", "developer", "0" * 40, "m")
+        self.assertEqual((agg["valid"], agg["infra_failures"]), (False, 1))
+        results[0] = result("feature", status="crashed", reason="read_job_failed", num_turns=7, heldout_count=5)
+        agg = aggregate(results, "set-1", "developer", "0" * 40, "m")   # cost 1.0: the model ran, so it's the agent's
+        self.assertEqual((agg["valid"], agg["infra_failures"]), (True, 0))
+
     def test_stray_escalation_breakdown(self):
         rs = self.promotion()
         rs[0] = result("feature", heldout_passed=4, heldout_count=5, escalations=1, false_escalations=1)
