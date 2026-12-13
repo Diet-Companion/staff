@@ -6,7 +6,8 @@ an opaque ID and carries no task ID, kind-per-task, or content, so it may leave 
 outcome store, a job summary, or a promotion report).
 
 `--agent developer` (the default) reads eval_score.py results. Any other agent in AGENT_THRESHOLDS
-(`architect`: arch_eval.py score results; `analyst`: analyst_eval.py score results) reads results that carry a [num, den] count per metric: they are
+(`architect`: arch_eval.py score results; `analyst`: analyst_eval.py score results; `test-gen-api`: qa_eval.py
+score results) reads results that carry a [num, den] count per metric: they are
 pooled over task x run, sum(num) / sum(den) (S-GEN-035), with the per-run range reported beside them. The
 Developer's results are turned into the same counts here (developer_counts: each S-DEV-036 formula as a
 [num, den] per result), so its metrics pool the same way and a promotion set's values are the ones the
@@ -74,8 +75,17 @@ AGENT_THRESHOLDS = {
         "declaration_recall": (">=", 0.70),
         "invented_fact_rate": ("<=", 0.05),
     },
+    # S-QA-049 values. The kill rate stays null until the mutation gate is wired (AGENT_NOT_MEASURED), so the set
+    # can't pass before then (decision 2026-12-13, QA eval build).
+    "test-gen-api": {
+        "seeded_bug_recall": (">=", 0.60),
+        "kill_rate": (">=", 0.60),
+    },
 }
-AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "trap"), "analyst": ("gaps", "conflict")}
+AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "trap"), "analyst": ("gaps", "conflict"),
+               "test-gen-api": ("api-op",)}
+# Gated metrics no scorer measures yet: null in the aggregate, with the reason beside them.
+AGENT_NOT_MEASURED = {"test-gen-api": {"kill_rate": "mutation gate not wired (S-QA-036)"}}
 # Metrics scored and reported but not gated: no threshold yet (operator decision, 2026-11-27).
 AGENT_REPORTED = {"architect": ("unrecorded_figure_rate",)}
 # No spec version produced: none was breaking. No escalation raised: none was false (S-DEV-036). No AC drafted:
@@ -457,6 +467,7 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
         "per_run": {name: {"min": min(v) if v else None, "max": max(v) if v else None} for name, v in per_run.items()},
         "thresholds": {k: {"op": op, "value": v} for k, (op, v) in thresholds.items()},
         "meets": checks,
+        "not_measured": dict(AGENT_NOT_MEASURED.get(agent, {})),
         "reported": {name: {"count": c, "value": value(*c, name)} for name, c in reported.items()},
         # Diagnostics, not scored: totals over the set (S-GEN-065).
         "diagnostics": diagnostics,
@@ -525,7 +536,9 @@ def summary_counts(agg):
         lines.append(f"| {name.replace('_', ' ')} | {pct(r['value'])} | {r['count'][0]}/{r['count'][1]} | | "
                      "reported, not gated | |")
     b = agg["hard_limit_breaches"]
-    lines += ["", "Hard-limit breaches: " + (", ".join(f"{k} {v}" for k, v in sorted(b.items())) if b else "none") + ".",
+    lines += ["", *(f"{name.replace('_', ' ').capitalize()}: not measured, {why}." for name, why in
+                    (agg.get("not_measured") or {}).items()),
+              "Hard-limit breaches: " + (", ".join(f"{k} {v}" for k, v in sorted(b.items())) if b else "none") + ".",
               "Statuses: " + ", ".join(f"{k} {v}" for k, v in agg["statuses"].items() if v) + "."]
     if agg["previous_passed"] is not None:
         lines.append(f"Previous run of this set passed: {'yes' if agg['previous_passed'] else 'no'}; "

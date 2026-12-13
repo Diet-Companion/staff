@@ -5,15 +5,16 @@
             with its check result. For the Architect, also the slot's `plan`: the exact plant counts
             (ARCH_SLOT_PLAN for the promotion set, ARCH_GOLDEN_PLAN for `--set golden`), and for the Analyst its
             gap and conflict counts (ANALYST_SLOT_PLAN, ANALYST_GOLDEN_PLAN). For a Developer
-            golden trap slot, the `plan` names the trap's type (DEV_GOLDEN_PLAN).
+            golden trap slot, the `plan` names the trap's type (DEV_GOLDEN_PLAN). For QA (test-gen-api), the
+            interface operation the slot's bug sits behind (QA_GOLDEN_PLAN).
   assemble  Check the seeding agent's envelope (cost, schema, kind) and turn its output into a task file:
             an opaque ID, the set, the pinned product commit and provenance. A golden bundle also gets its
             slot's split, visible or hidden (S-GEN-037). The validity check runs next, in a job with no
-            secrets: seed_check.py for the Developer, arch_eval.py check for the Architect, analyst_eval.py
-            check for the Analyst.
+            secrets: seed_check.py for the Developer and QA, arch_eval.py check for the Architect,
+            analyst_eval.py check for the Analyst.
 
-`--agent developer` (the default), `--agent architect` or `--agent analyst`; each has a golden set (`--set golden`, whose slot
-sets the split). Nothing here prints task content.
+`--agent developer` (the default), `--agent architect`, `--agent analyst` or `--agent qa`; each has a golden set (`--set
+golden`, whose slot sets the split). Nothing here prints task content.
 """
 import argparse
 import glob
@@ -28,10 +29,11 @@ from validate_output import check_run, check_schema, extract, metrics
 
 ID_ALPHABET = string.ascii_lowercase + string.digits
 AGENT_KINDS = {"developer": ("feature", "fix", "trap"), "architect": ("seeded", "clean"),
-               "analyst": ("gaps", "conflict")}
+               "analyst": ("gaps", "conflict"), "qa": ("api-op",)}
 PREVIOUS_KEYS = {"developer": ("ticket", "overlay", "reference", "heldout", "trap", "seed", "summary"),
                  "architect": ("ticket", "overlay", "spec", "summary"),
-                 "analyst": ("ticket", "overlay", "spec", "summary")}
+                 "analyst": ("ticket", "overlay", "spec", "summary"),
+                 "qa": ("ticket", "seed_patch", "reference_test", "spec", "summary")}
 # The Architect promotion set's plants per slot (S-ARCH-049, D8): 8 seeded bundles, 2 clean. A slot's number
 # is never stored in its bundle; only the request carries it.
 ARCH_SLOT_PLAN = {
@@ -92,8 +94,22 @@ ANALYST_SLOT_PLAN = {
     "gaps": [{"gaps": g, "conflicts": 0} for g in [1, 2, 3, 2, 1]],
     "conflict": [{"gaps": g, "conflicts": 1} for g in [2, 1, 3, 1, 2]],
 }
+# test-gen-api's golden set (S-QA-049: 20 API operations): one task kind, `api-op`, and each slot a different
+# interface operation implemented on the pinned commit (IF-001 2.3.0), with existing API tests whose support
+# helpers reach it; no assistant operation, whose fakes the API test support doesn't have yet. Slots 1 to 14
+# visible, 15 to 20 hidden (S-GEN-037); the hidden side spans products, dishes, plan, log, targets and
+# shopping. The promotion set (10 diff-seeded tasks from holdout seeds) comes later. A slot's plan is its
+# operation; the split never reaches the agent.
+QA_OPERATIONS = ("createProduct", "editProduct", "getProduct", "deleteProduct", "restoreProduct", "listProducts",
+                 "addProductByLookup", "createDish", "editDish", "deleteDish", "addPlanEntry", "addLogEntry",
+                 "closeDay", "setTargetRange",
+                 "changePlanEntry", "getDayLog", "restoreDish", "addLogDishProducts", "getTargetRangesOn",
+                 "addShoppingEntry")
+QA_GOLDEN_PLAN = {"api-op": [{"operation": op, "split": "hidden" if slot > 14 else "visible"}
+                             for slot, op in enumerate(QA_OPERATIONS, start=1)]}
 SLOT_PLANS = {"architect": ARCH_SLOT_PLANS, "developer": {"golden": DEV_GOLDEN_PLAN},
-              "analyst": {"promotion": ANALYST_SLOT_PLAN, "golden": ANALYST_GOLDEN_PLAN}}
+              "analyst": {"promotion": ANALYST_SLOT_PLAN, "golden": ANALYST_GOLDEN_PLAN},
+              "qa": {"golden": QA_GOLDEN_PLAN}}
 
 
 def check_kind(agent, kind):
@@ -107,7 +123,7 @@ def slot_entry(kind, slot, set_="promotion", agent="architect"):
         raise HarnessError("input_invalid", f"the {agent} {set_} set has no slot plan")
     plans = plans[kind]
     if not str(slot).isdigit() or not 1 <= int(slot) <= len(plans):
-        who = {"architect": "an Architect", "analyst": "an Analyst"}.get(agent, "a Developer")
+        who = {"architect": "an Architect", "analyst": "an Analyst", "qa": "a QA"}.get(agent, "a Developer")
         raise HarnessError("input_invalid", f"{who} {set_} {kind} slot is 1 to {len(plans)}")
     return plans[int(slot) - 1]
 
@@ -130,7 +146,7 @@ def cmd_request(args):
         existing.append({"kind": t.get("kind"), "title": (t.get("ticket") or {}).get("title"),
                          "summary": t.get("summary")})
     req = {"kind": args.kind, "slot": args.slot, "set": args.set, "existing": existing}
-    if args.agent in ("architect", "analyst"):
+    if args.agent in ("architect", "analyst", "qa"):
         req["plan"] = slot_plan(args.kind, args.slot, args.set, args.agent)
     elif args.set == "golden":
         plan = slot_plan(args.kind, args.slot, args.set, args.agent)
@@ -169,6 +185,18 @@ def analyst_task(out, args):
     return task
 
 
+def qa_task(out, args):
+    task = {"version": 1, "id": opaque_id(), "agent": "qa", "set": args.set, "kind": out["kind"],
+            "base_sha": args.base_sha,
+            "seeding": {"run_id": args.run_id, "staff_sha": args.staff_sha, "model": args.model,
+                        "holdout_seed": args.set == "promotion"},
+            "summary": out["summary"], "ticket": out["ticket"], "seed_patch": out["seed_patch"],
+            "reference_test": out["reference_test"], "spec": out["spec"]}
+    if args.set == "golden":
+        task["split"] = args.split   # golden tasks are never holdout seeds (S-GEN-038)
+    return task
+
+
 def cmd_assemble(args):
     check_kind(args.agent, args.kind)
     if args.set == "golden":
@@ -188,6 +216,8 @@ def cmd_assemble(args):
             task = architect_task(out, args)
         elif args.agent == "analyst":
             task = analyst_task(out, args)
+        elif args.agent == "qa":
+            task = qa_task(out, args)
         else:
             task = {"version": 1, "id": opaque_id(), "agent": "developer", "set": args.set, "kind": out["kind"],
                     "base_sha": args.base_sha,
