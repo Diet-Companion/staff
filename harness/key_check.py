@@ -20,6 +20,7 @@ A file the PR creates counts every AC as added.
   check_keys(base_reqs, head_reqs, glossary_terms)   -> [finding]
   check_acs(base_reqs, head_reqs)                     -> [finding]
   glossary_terms(product_core_text)                   -> [term]
+  replacement_for(req, old_ac_id)                     -> new AC ID or None (S-QA-059 pairing)
 A finding is {"code", "path", "id", "message", "blocking"}.
 """
 import re
@@ -106,6 +107,28 @@ def check_keys(base_reqs, head_reqs, glossary):
                 out.append(finding("key.rule_uncited", path, item_id,
                                    f"AC {item_id}: key.rule {key['rule']} is not in its cites (S-BA-064)"))
     return out
+
+
+def replacement_for(req, old):
+    """The AC that replaces retired AC `old`, by the S-QA-059 pairing, or None (fail-safe).
+
+    The retiring entry is the one revision entry whose acs.retired lists `old`; none, or more than one,
+    names no replacement, as does an entry without `acs` (every entry before key v2). One retired and
+    one added pair; otherwise `old` must be the only AC of its `kind` in acs.retired, and the replacement
+    the only one of that kind in acs.added. Never by key, which several ACs may share (S-BA-064)."""
+    entries = [r for r in req.get("revision") or []
+               if isinstance(r, dict) and isinstance(r.get("acs"), dict) and old in (r["acs"].get("retired") or [])]
+    if len(entries) != 1:
+        return None
+    retired, added = entries[0]["acs"].get("retired") or [], entries[0]["acs"].get("added") or []
+    if len(retired) == 1 and len(added) == 1:
+        return added[0]
+    kinds = {ac.get("id"): ac.get("kind") for ac in req.get("acceptance_criteria") or [] if isinstance(ac, dict)}
+    kind = kinds.get(old)
+    if kind is None or sum(kinds.get(i) == kind for i in retired) != 1:
+        return None
+    same = [i for i in added if kinds.get(i) == kind]
+    return same[0] if len(same) == 1 else None
 
 
 def _ac_status(req):
