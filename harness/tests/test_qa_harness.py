@@ -78,6 +78,7 @@ class BundleTest(unittest.TestCase):
         self.assertEqual((qa["area"], qa["layer"], qa["readiness"]["status"]), ("system", "api", "ready"))
         self.assertEqual(qa["readiness"]["acs"], ["REQ-012/AC-001", "REQ-012/AC-002"])
         self.assertIn("sandbox", qa["test_map_entry"])
+        self.assertEqual(qa["replacements"], {})
 
     def test_waiting(self):
         for body, hint in (("Area: `orders`\nREQ-012/AC-001", "no api entry"), ("Area: `system`\nLayer: ui\nREQ-012/AC-001", "ui layer"),

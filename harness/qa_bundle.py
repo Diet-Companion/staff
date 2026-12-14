@@ -8,7 +8,9 @@ default branch (truth). Writes the input back with a `qa` section:
   references in the body, so QA cites only ready ACs and approved versions (S-QA-010);
 - the area's layer entry from `.staff/tests.yml` (S-QA-005), and the area's code-map entry for its
   guard patterns and generators. Without the test-map entry the run fails closed: readiness is
-  `waiting` with that blocker (S-QA-005).
+  `waiting` with that blocker (S-QA-005);
+- `replacements`: for each AC the body names that is retired on main, the AC that replaces it by the
+  S-QA-059 pairing of `revision[].acs`, or null when no replacement is recorded (S-QA-025). Never by key.
 """
 import argparse
 import os
@@ -16,11 +18,23 @@ import re
 
 from code_map import load_code_map
 from common import HarnessError, load_json, run_main, write_json
-from dev_bundle import AREA_RE, load_truth, readiness
+from dev_bundle import AC_RE, AREA_RE, load_truth, readiness
+from key_check import replacement_for
 from test_map import LAYERS, layer_entry, load_test_map
 
 LAYER_RE = re.compile(r"(?im)^[\s>*_-]*layer[\s*_]*:[\s*_]*`?(unit|api|ui)`?")
 AGENT_LAYER = {"test-gen-api": "api"}
+
+
+def replacements(truth, body):
+    """{retired AC the body names: its replacement or None} (S-QA-025, S-QA-059)."""
+    out = {}
+    for ac in sorted(set(AC_RE.findall(body))):
+        req = truth["reqs"].get(ac.split("/")[0]) or {}
+        status = {a.get("id"): a.get("status") for a in req.get("acceptance_criteria") or [] if isinstance(a, dict)}
+        if status.get(ac) == "retired":
+            out[ac] = replacement_for(req, ac)
+    return out
 
 
 def bundle(data, product_dir, test_map, code_map, areas, agent="test-gen-api"):
@@ -31,7 +45,8 @@ def bundle(data, product_dir, test_map, code_map, areas, agent="test-gen-api"):
     area = m.group(1) if m else None
     lm = LAYER_RE.search(body)
     layer = lm.group(1) if lm else AGENT_LAYER[agent]
-    status, details = readiness(load_truth(product_dir), "implement", body, operator)
+    truth = load_truth(product_dir)
+    status, details = readiness(truth, "implement", body, operator)
     details.pop("work", None)
     entry = layer_entry(test_map, area, layer) if area else None
     if area is None or area not in areas:
@@ -50,6 +65,7 @@ def bundle(data, product_dir, test_map, code_map, areas, agent="test-gen-api"):
         "test_map_entry": entry,
         "test_map_path": ".staff/tests.yml",
         "code_map_entry": (code_map["areas"].get(area) if area else None),
+        "replacements": replacements(truth, body),
     }
     return data
 

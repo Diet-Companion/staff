@@ -8,7 +8,8 @@ import unittest
 import yaml
 
 from helpers import SCHEMA
-from key_check import check_acs, check_keys, glossary_terms
+from key_check import check_acs, check_keys, glossary_terms, replacement_for
+from qa_bundle import replacements
 from ready_gate import load_merge_base
 from test_ready_gate import GateCase, requirement
 
@@ -147,6 +148,52 @@ class AcsTest(unittest.TestCase):
     def test_old_entries_are_never_read(self):
         old = [rev({"retired": ["REQ-003/AC-001"], "added": []}, change="old")]
         self.assertEqual(self.run_check([ac(1, V1)], [ac(1, V1)], [], base_revision=old), [])
+
+
+class ReplacementTest(unittest.TestCase):
+    """S-QA-059: a retired AC's replacement comes from the one revision entry that retires it."""
+    def req(self, acs_list, kinds):
+        return {"id": "REQ-003",
+                "acceptance_criteria": [{"id": f"REQ-003/AC-{n:03d}", "kind": k, "status": s}
+                                        for n, (k, s) in kinds.items()],
+                "revision": [rev(change="initial")] + [rev(a, change=f"c{i}") for i, a in enumerate(acs_list)]}
+
+    def test_one_for_one(self):
+        r = self.req([{"retired": ["REQ-003/AC-001"], "added": ["REQ-003/AC-002"]}],
+                     {1: ("negative", "retired"), 2: ("boundary", "active")})
+        self.assertEqual(replacement_for(r, "REQ-003/AC-001"), "REQ-003/AC-002")
+
+    def test_by_kind_when_several(self):
+        r = self.req([{"retired": ["REQ-003/AC-001", "REQ-003/AC-002"], "added": ["REQ-003/AC-003", "REQ-003/AC-004"]}],
+                     {1: ("positive", "retired"), 2: ("negative", "retired"),
+                      3: ("negative", "active"), 4: ("positive", "active")})
+        self.assertEqual(replacement_for(r, "REQ-003/AC-001"), "REQ-003/AC-004")
+        self.assertEqual(replacement_for(r, "REQ-003/AC-002"), "REQ-003/AC-003")
+
+    def test_fail_safe(self):
+        kinds = {1: ("positive", "retired"), 2: ("positive", "retired"), 3: ("positive", "active"),
+                 4: ("positive", "active")}
+        cases = {
+            "two retired of one kind": [{"retired": ["REQ-003/AC-001", "REQ-003/AC-002"], "added": ["REQ-003/AC-003"]}],
+            "two added of its kind": [{"retired": ["REQ-003/AC-001"], "added": ["REQ-003/AC-003", "REQ-003/AC-004"]}],
+            "two entries retire it": [{"retired": ["REQ-003/AC-001"], "added": ["REQ-003/AC-003"]},
+                                      {"retired": ["REQ-003/AC-001"], "added": ["REQ-003/AC-004"]}],
+            "no entry retires it": [{"retired": [], "added": ["REQ-003/AC-003"]}],
+            "retired, nothing added": [{"retired": ["REQ-003/AC-001"], "added": []}],
+        }
+        for name, acs_list in cases.items():
+            with self.subTest(name):
+                self.assertIsNone(replacement_for(self.req(acs_list, kinds), "REQ-003/AC-001"))
+        no_acs = self.req([], kinds)
+        no_acs["revision"].append(rev(change="before key v2"))
+        self.assertIsNone(replacement_for(no_acs, "REQ-003/AC-001"))
+
+    def test_qa_bundle_names_replacements_of_retired_acs_only(self):
+        r = self.req([{"retired": ["REQ-003/AC-001"], "added": ["REQ-003/AC-002"]}],
+                     {1: ("negative", "retired"), 2: ("negative", "active"), 3: ("positive", "retired")})
+        truth = {"reqs": {"REQ-003": r}}
+        body = "Regenerate REQ-003/AC-001, REQ-003/AC-002 and REQ-003/AC-003; REQ-009/AC-001 is unknown."
+        self.assertEqual(replacements(truth, body), {"REQ-003/AC-001": "REQ-003/AC-002", "REQ-003/AC-003": None})
 
 
 class GateKeyV2Test(GateCase):
