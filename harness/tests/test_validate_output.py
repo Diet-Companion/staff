@@ -7,7 +7,8 @@ import unittest
 from helpers import SCHEMA, fixture, load, run_cli
 
 from common import HarnessError
-from validate_output import check_harness, check_run, check_schema, extract, normalise_analyst, turn_limit
+from validate_output import (check_analyst_keys, check_harness, check_run, check_schema, extract, normalise_analyst,
+                             product_glossary, turn_limit)
 
 AREAS = ["orders", "billing"]
 
@@ -173,6 +174,69 @@ class ValidateTest(unittest.TestCase):
         req["revision"] = list(req["revision"][1:])
         self.assertReason("revision_rewritten", check_harness, out, AREAS, 1, truth)
         check_harness(out, AREAS, 1)  # a requirement that isn't on main has no history to keep
+
+    def v2_output(self):
+        """The drafts fixture with every key in v2 and `order` in the glossary."""
+        out = copy.deepcopy(load("output-drafts.json"))
+        for r in out["requirements"]:
+            for ac in r["acceptance_criteria"]:
+                ac["key"] = {"entity": "orders", "aspect": "state", "target_id": "cancel-order"}
+            for q in r["questions"]:
+                q["key"] = {"entity": "order", "aspect": "refusal"}
+            for a in r["assumptions"]:
+                a["key"] = {"entity": "order", "aspect": "edit"}
+        out["questions"][0]["key"] = {"entity": "order", "aspect": "refusal"}
+        out["assumptions"][0]["key"] = {"entity": "order", "aspect": "edit"}
+        return out
+
+    def test_key_check_on_the_output(self):
+        out = self.v2_output()
+        check_schema(out, self.schema)
+        self.assertEqual(check_analyst_keys(out, {}, ["Order"]), [])
+        # an AC whose entity is not defined is refused; the detail names the code and the ID only
+        out["requirements"][1]["acceptance_criteria"][0]["key"]["entity"] = "parcel"
+        err = self.assertReason("key_invalid", check_analyst_keys, out, {}, ["Order"])
+        self.assertEqual(err.detail, "key.unknown_entity at REQ-002/AC-001")
+        # a v1 key added by the run is refused
+        out = self.v2_output()
+        out["requirements"][1]["assumptions"][0]["key"] = {"entity": "order", "target_id": None, "attribute": "p"}
+        self.assertReason("key_invalid", check_analyst_keys, out, {}, ["Order"])
+
+    def test_key_check_passes_a_pending_question_entity_once(self):
+        out = self.v2_output()
+        for q in [out["questions"][0]] + [r["questions"][0] for r in out["requirements"]]:
+            q["key"] = {"entity": "refund", "aspect": "refusal"}
+        found = check_analyst_keys(out, {}, ["Order"])
+        self.assertEqual([(f["code"], f["id"]) for f in found], [("key.entity_pending", "Q-001")])
+
+    def test_key_check_leaves_v1_acs_on_main_alone(self):
+        out = self.v2_output()
+        req = out["requirements"][1]
+        on_main = {"id": req["id"], "acceptance_criteria": [
+            {"id": "REQ-002/AC-001", "key": {"entity": "order", "target_id": "cancel-order", "attribute": "status"}}]}
+        req["acceptance_criteria"][0]["key"] = on_main["acceptance_criteria"][0]["key"]
+        self.assertEqual(check_analyst_keys(out, {req["id"]: on_main}, ["Order"]), [])
+
+    def test_key_check_cli_flag(self):
+        out = self.v2_output()
+        out["requirements"][1]["acceptance_criteria"][0]["key"]["entity"] = "parcel"
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "product", "knowledge"))
+            with open(os.path.join(d, "product", "knowledge", "product-core.md"), "w", encoding="utf-8") as fh:
+                fh.write("# Product core\n\n## Glossary\n- **Order**: a placed order.\n")
+            self.assertEqual(product_glossary(os.path.join(d, "product")), ["Order"])
+            areas = fixture("areas.yml")
+            env = os.path.join(d, "env.json")
+            with open(env, "w", encoding="utf-8") as fh:
+                json.dump(envelope(out), fh)
+            common = ["--envelope", env, "--schema", SCHEMA, "--areas", areas, "--max-run-usd", "5",
+                      "--product-dir", os.path.join(d, "product"), "--out", os.path.join(d, "out.json"),
+                      "--result", os.path.join(d, "result.json")]
+            self.assertEqual(run_cli("validate_output.py", *common).returncode, 0)  # off by default
+            res = run_cli("validate_output.py", *common, "--key-v2")
+            self.assertNotEqual(res.returncode, 0)
+            with open(os.path.join(d, "result.json"), encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["reason"], "key_invalid")
 
     def test_normalise_sets_stage_1_status_and_main_revision(self):
         out = copy.deepcopy(load("output-drafts.json"))

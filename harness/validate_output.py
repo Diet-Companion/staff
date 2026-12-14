@@ -24,6 +24,7 @@ from code_map import FLAGGED, classify, forbidden
 from common import HarnessError, load_json, run_main, write_json
 from contract import load_areas
 from dev_bundle import live_acs, load_truth
+from key_check import check_keys, glossary_terms
 from ready_gate import COMMENT_REF, INT_REF, ISSUE_REF, LOCAL_REF, REQ_REF, RULE_REF
 from test_map import is_test_file, writable
 
@@ -310,6 +311,37 @@ ARCH_VERSION_STATUSES = {"draft", "approved", "deprecated", "retired"}
 def _plain(value):
     """Front matter as JSON values: YAML reads a date as a date object, the output carries its ISO text."""
     return json.loads(json.dumps(value, default=str))
+
+
+def check_analyst_keys(out, truth, glossary):
+    """The key check (S-BA-064) on an Analyst output, run with --key-v2 once the product's Analyst writes v2.
+
+    The requirements on main are the base; the output's requirements replace theirs at the head. The run's
+    own questions and assumptions are all new. A blocking finding refuses the output with key_invalid
+    (code list ba.key_invalid); key.entity_pending only passes. The detail names codes and IDs, never the
+    model's entity text. Returns the findings."""
+    head = dict(truth or {})
+    head.update({r["id"]: r for r in out["requirements"]})
+    head[" run"] = {"questions": out.get("questions") or [], "assumptions": out.get("assumptions") or []}
+    seen, findings = set(), []
+    for f in check_keys(truth or {}, head, glossary):  # a requirement's question is also the run's
+        if (f["code"], f["id"]) not in seen:
+            seen.add((f["code"], f["id"]))
+            findings.append(f)
+    failing = [f for f in findings if f["blocking"]]
+    if failing:
+        raise HarnessError("key_invalid", "; ".join(f"{f['code']} at {f['id']}" for f in failing[:10])
+                           + (f"; and {len(failing) - 10} more" if len(failing) > 10 else ""))
+    return findings
+
+
+def product_glossary(product_dir):
+    """The product-core glossary terms (S-BA-064), or none when the product has no product core."""
+    path = os.path.join(product_dir or "", "knowledge", "product-core.md")
+    if not product_dir or not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return glossary_terms(fh.read())
 
 
 def normalise_analyst(out, truth, stage=1):
@@ -842,6 +874,8 @@ def main():
                     help="rewrite an absolute checkout prefix in the output, e.g. /w/head/=head: (reviewer)")
     ap.add_argument("--max-run-usd", type=float, required=True)
     ap.add_argument("--stage", type=int, default=1)
+    ap.add_argument("--key-v2", action="store_true",
+                    help="run the key check on the output (analyst; S-BA-064), once the product's Analyst writes v2")
     ap.add_argument("--out", required=True, help="validated output, written only on success")
     ap.add_argument("--result", required=True, help="validation result for the run record")
     args = ap.parse_args()
@@ -891,6 +925,9 @@ def main():
             result["normalised"] = normalise_analyst(out, truth, args.stage)
             check_schema(out, schema)  # entries copied from main still fit the schema
             check_harness(out, load_areas(args.areas), args.stage, truth, args.product_dir)
+            if args.key_v2:
+                found = check_analyst_keys(out, truth, product_glossary(args.product_dir))
+                result["key_pending"] = sum(1 for f in found if f["code"] == "key.entity_pending")
     except HarnessError as err:
         result.update(reason=err.reason, detail=err.detail)
         write_json(args.result, result)

@@ -20,7 +20,7 @@ _REVIEWER = _ENVELOPE + _QUESTIONS + (
 RAISES = {
     "analyst": _ENVELOPE + _QUESTIONS + (
         "unknown_area", "duplicate_id", "ac_id_mismatch", "multiple_epics", "parent_mismatch", "stage_violation",
-        "revision_rewritten", "unknown_reference"),
+        "revision_rewritten", "unknown_reference", "key_invalid"),
     "architect": _ENVELOPE + _QUESTIONS + (
         "trigger_mismatch", "unknown_area", "constraint_id_mismatch", "option_mismatch", "duplicate_id",
         "assumption_id_used", "owner_field_set", "revision_rewritten", "stage_violation", "unknown_reference",
@@ -36,8 +36,9 @@ RAISES = {
 
 # Reasons a role's code list names differently. Everything else is staff-core's common code.
 ROLE_CODES = {
-    # S-BA-058: one epic per run is a run-dependent limit (S-BA-037, -049).
-    "analyst": {"multiple_epics": "ba.over_limit"},
+    # S-BA-058: one epic per run is a run-dependent limit (S-BA-037, -049). S-BA-064: a key the key
+    # check fails.
+    "analyst": {"multiple_epics": "ba.over_limit", "key_invalid": "ba.key_invalid"},
     # S-ARCH-055: an allocated ID that already exists; a cited ID missing at the base; a state the
     # agent can't set (S-ARCH-011).
     "architect": {"duplicate_id": "id_duplicate", "assumption_id_used": "id_duplicate",
