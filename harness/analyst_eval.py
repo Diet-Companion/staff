@@ -58,6 +58,11 @@ output and spec aspect, separately for ACs (aspect_pairs_ac) and for questions a
 (aspect_pairs_asked); an output without an aspect counts as `none`. Pairs name aspects only, from the
 schema's list, never an entity or any task text. A run that stopped without validated output scores zero:
 nothing matched, nothing raised, and every planted gap counts as missed but not invented.
+Entity agreement (v2 only, reported and never scored), to tell a naming miss from a behaviour miss:
+unmatched ACs and unmatched questions or assumptions whose entity names no spec entry or alias
+(unmatched_acs_entity_unknown, unmatched_asked_entity_unknown); missed expected entries whose entity no AC
+names (missed_expected_entity_unnamed); missed gaps whose entity no output names (missed_gaps_entity_unnamed),
+or that only ACs name, with no question or assumption on that entity (missed_gaps_entity_in_acs_only).
 What-if totals (v2 only, reported and never scored): the key-matched metrics computed again with the aspect
 ignored (`whatif_no_aspect`: an output and an entry with any aspects, or none, compare equal on it) and with
 aspects compared by group (`whatif_aspect_group`: ASPECT_GROUP), as `<metric>_num`/`_den` counts plus the
@@ -427,6 +432,28 @@ def _match_v2(counts, diag, expected, gaps, acs, asked, open_ids):
             mine = aspect_name((out.get("key") or {}).get("aspect")) if wants else None
             for want in sorted(wants):
                 pairs[f"{want}>{mine}"] = pairs.get(f"{want}>{mine}", 0) + 1
+
+    # Entity agreement (reported, never scored): is a miss one of naming or of behaviour? An unmatched output
+    # whose entity names no spec entry at all, and a missed entry whose entity no output names.
+    def names(e):
+        return entity_names(e["key"], e.get("aliases") or ())
+
+    def out_entity(x):
+        return fold((x.get("key") or {}).get("entity")) if isinstance(x.get("key"), dict) else ""
+
+    spec_names = set().union(*(names(e) for e in entries)) if entries else set()
+    ac_names = {out_entity(ac) for ac in acs} - {""}
+    asked_names = {out_entity(x) for x in asked} - {""}
+    covered_ids = {e["id"] for e in covered}
+    recalled_set = {g["id"] for g in recalled}
+    diag["unmatched_acs_entity_unknown"] = sum(1 for ac, m in ac_m if m is None and out_entity(ac) not in spec_names)
+    diag["unmatched_asked_entity_unknown"] = sum(1 for x, m in asked_m if m is None and out_entity(x) not in spec_names)
+    diag["missed_expected_entity_unnamed"] = sum(1 for e in expected if e["id"] not in covered_ids
+                                                 and not names(e) & ac_names)
+    diag["missed_gaps_entity_unnamed"] = sum(1 for g in gaps if g["id"] not in recalled_set
+                                             and not names(g) & (ac_names | asked_names))
+    diag["missed_gaps_entity_in_acs_only"] = sum(1 for g in gaps if g["id"] not in recalled_set
+                                                 and names(g) & ac_names and not names(g) & asked_names)
 
     recalled_ids = {g["id"] for g in recalled}
     invented = [g for g in gaps if g["id"] not in recalled_ids

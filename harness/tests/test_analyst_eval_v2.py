@@ -140,6 +140,19 @@ class ScoreV2Test(unittest.TestCase):
                                 "state > edit 4, create > display 2, limit > display 2."])
         self.assertNotIn("questions and assumptions (spec", summary_counts(agg))   # none asked: no line
 
+    def test_entity_agreement(self):
+        acs = [ac(1, k2("widget", "create")),            # unmatched, an entity the spec doesn't have
+               ac(2, k2("Shopping-Lists", "create")),    # matches E1
+               ac(3, k2("item", "edit"))]                # unmatched, a spec entity
+        asked = ([{"id": "Q-001", "key": k2("gadget", "limit")}],          # unmatched, unknown entity
+                 [{"id": "A-001", "key": k2("item", "permission")}])      # matches the item gap
+        d = self.score(output(acs, *asked))["diagnostics"]
+        self.assertEqual((d["unmatched_acs_entity_unknown"], d["unmatched_asked_entity_unknown"]), (1, 1))
+        # E2 (item) is missed but an AC names item; E3 (product, alias catalog entry) is named by no AC.
+        self.assertEqual(d["missed_expected_entity_unnamed"], 1)
+        # The shopping-list gap is missed; an AC names shopping list, no question or assumption does.
+        self.assertEqual((d["missed_gaps_entity_unnamed"], d["missed_gaps_entity_in_acs_only"]), (0, 1))
+
     def test_whatif_aspect_ignored_and_grouped(self):
         acs = [ac(1, k2("product", "limit", rule="R-002"), "negative"),   # E3 is validation: same group
                ac(2, k2("item", "edit"))]                                 # E2 state (change), gap permission
