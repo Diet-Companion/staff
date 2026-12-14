@@ -15,8 +15,10 @@
             defect_target_not_live              a defect (or excused) target isn't a live overlay REQ or AC,
                                                 or a defect sits on a driver
             need_target_mismatch, need_already_met
-                                                an interface need's AC isn't live, or keys another target_id,
-                                                or its IF doesn't exist; an approved version defines it already
+                                                an interface need's AC isn't live, or the bundle doesn't show
+                                                its name (the AC's key.target_id, else the design ticket:
+                                                S-ARCH-049, a v2 AC may carry none or an error's), or its IF
+                                                doesn't exist; an approved version defines it already
             figure_stated, figure_already_assumed
                                                 a line of requirements/, architecture/, knowledge/ or the ticket
                                                 has a figure term and a number; an assumption has its key
@@ -540,12 +542,15 @@ def check_bundle(task, product_dir, work, plan=None, req_schema=None):
         failures += [{"code": "defect_target_not_live", "id": t} for t in [d["target"], *(d.get("also") or [])]
                      if not live(truth, t, new_reqs) or t.split("/")[0] in drivers]
 
-    # 6. Interface needs: a live AC keyed to the target, an existing IF, not defined by an approved version yet.
+    # 6. Interface needs: a live AC, the name shown in the AC's key.target_id or else in the design ticket
+    # (S-ARCH-049; the scorer takes the name from the spec, never from an AC key), an existing IF, not
+    # defined by an approved version yet.
     for n in spec["interface_needs"]:
         req = truth["reqs"].get(n["ac"].split("/")[0]) or {}
         ac = next((a for a in req.get("acceptance_criteria") or [] if isinstance(a, dict) and a.get("id") == n["ac"]), {})
-        if not live(truth, n["ac"]) or (ac.get("key") or {}).get("target_id") != n["target_id"] \
-                or n["if_id"] not in truth["arch"]:
+        shown = (ac.get("key") or {}).get("target_id") == n["target_id"] or \
+            re.search(rf"(?<![\w-]){re.escape(n['target_id'])}(?![\w-])", ticket) is not None
+        if not live(truth, n["ac"]) or not shown or n["if_id"] not in truth["arch"]:
             failures.append({"code": "need_target_mismatch", "id": n["ac"]})
         elif defined_already(view, truth["arch"], n):
             failures.append({"code": "need_already_met", "id": n["ac"]})

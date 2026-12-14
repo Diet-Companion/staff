@@ -269,10 +269,18 @@ def compare_visible(agg, baseline):
     }
 
 
+def spec_format(agg):
+    """An aggregate's spec format; one from before formats were named is on the agent's first."""
+    return agg.get("spec_format") or 1
+
+
 def compare(agg, baseline):
     """The S-GEN-036 regression rule of a golden aggregate against an earlier one of the same agent; for a run of
     the visible split alone, the visible-only tuning check instead. Against a baseline on another model, the same
     figures are a cross-model comparison: no regression or improvement verdict (S-GEN-036; decision 2026-12-10)."""
+    if spec_format(agg) != spec_format(baseline):
+        raise HarnessError("input_invalid", f"the baseline is on spec format {spec_format(baseline)}, this run on "
+                                            f"{spec_format(agg)}: no comparison across formats (S-GEN-036)")
     result = compare_same_model(agg, baseline)
     if baseline.get("model") != agg.get("model"):
         result["scope"] = "cross_model"
@@ -451,6 +459,9 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
             elif isinstance(v, (int, float)) and not isinstance(v, bool):
                 diagnostics[k] = diagnostics.get(k, 0) + v
     infra = infra_failures(results)
+    formats = {r["key_format"] for r in results if "key_format" in r}
+    if len(formats) > 1:
+        raise HarnessError("input_invalid", "the results mix spec formats (S-GEN-036)")
     passed = all(checks.values()) and not breaches and not infra
     same = previous is not None and all(previous.get(k) == v for k, v in (
         ("agent", agent), ("set_id", set_id), ("staff_sha", staff_sha), ("model", model)))
@@ -469,6 +480,8 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
         "runs": len(runs),
         "results": len(results),
         "tasks_by_kind": {k: len({r["task_id"] for r in results if r["kind"] == k}) for k in AGENT_KINDS[agent]},
+        # The spec format the set's tasks use (S-GEN-036, S-BA-064), when the scorer names one.
+        "spec_format": formats.pop() if formats else None,
         "counts": counts,
         "metrics": metrics,
         "per_run": {name: {"min": min(v) if v else None, "max": max(v) if v else None} for name, v in per_run.items()},
@@ -529,7 +542,10 @@ def summary_counts(agg):
         title += f" (re-score of run {agg['rescore_of']}: a diagnostic, not a promotion attempt)"
     if set(agg.get("by_split") or ()) == {"visible"}:
         title += " (visible split only: a tuning check)"
-    lines = [title, "", *infra_line(agg), *reuse_line(agg),
+    fmt = ([f"Spec format: v{agg['spec_format']}." + ("" if agg.get("regression") or "by_split" not in agg else
+             " No baseline given, so no regression verdict: on a format with no baseline yet, the complete run of "
+             "the merged skill version sets it (S-GEN-036)."), ""] if agg.get("spec_format") else [])
+    lines = [title, "", *infra_line(agg), *reuse_line(agg), *fmt,
              f"{agg['tasks']} tasks ({', '.join(f'{n} {k}' for k, n in agg['tasks_by_kind'].items())}), "
              f"{agg['runs']} run(s) each, cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.", "",
              "| Metric | Value | Count | Per-run range | Threshold | Met |", "| --- | --- | --- | --- | --- | --- |"]

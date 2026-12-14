@@ -5,7 +5,7 @@ import unittest
 
 from helpers import fixture, load, run_cli
 
-from render_comment import WJ, esc, render, render_failure
+from render_comment import WJ, esc, key_text, render, render_failure
 
 ARGS = argparse.Namespace(run_id="100-1", stage=1, model="claude-sonnet-5-5",
                           staff_sha="0123456789abcdef0123456789abcdef01234567",
@@ -50,6 +50,14 @@ class RenderTest(unittest.TestCase):
         self.assertIn("Staff-Run-Id: 100-1", main)
         self.assertIn("Model: claude-sonnet-5-5", main)
         self.assertIn("Staff commit: 0123456789abcdef0123456789abcdef01234567", main)
+
+    def test_key_text_v1_and_v2(self):
+        self.assertEqual(key_text({"entity": "order", "target_id": None, "attribute": "refund method"}),
+                         "order / no target / refund method")
+        self.assertEqual(key_text({"entity": "order", "aspect": "limit", "target_id": "cancel-order", "rule": "R-002"}),
+                         "order / limit / cancel-order / R-002")
+        self.assertEqual(key_text({"entity": "order"}), "order / no aspect")   # a scope question (S-BA-064)
+        self.assertEqual(key_text({"entity": "<b>", "aspect": "edit"}), f"{esc('<b>')} / edit")
 
     def test_model_text_is_neutralised(self):
         text = esc("Ping @someone, see ![x](https://e.invalid/p.png) <img src=x> #12 `code` | t |")

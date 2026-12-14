@@ -154,6 +154,12 @@ class CheckTest(unittest.TestCase):
         t = bundle()
         t["spec"]["interface_needs"][0]["target_id"] = "getOther"                       # the AC keys getLabel
         self.assertEqual(self.codes(t), ["need_target_mismatch"])
+        t["ticket"]["body"] += "\nThe reader calls getOtherThing."                     # not the whole name
+        self.assertEqual(self.codes(t), ["need_target_mismatch"])
+        t["ticket"]["body"] += "\nThe reader calls getOther."                          # a v2 AC: the ticket shows it
+        self.assertEqual(self.codes(t), [])
+        t = bundle()
+        t["spec"]["interface_needs"][0]["target_id"] = "getOther"
         t["spec"]["interface_needs"][0]["if_id"] = "IF-009"
         self.assertEqual(self.codes(t), ["need_target_mismatch"])
         met = story()

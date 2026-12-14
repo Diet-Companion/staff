@@ -82,6 +82,20 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state["assumptions"], [{"id": "A-004", "key": KEY, "blocking": False, "status": "open"}])
         self.assertEqual(state["question_batches"], 2)   # one posted before, this run's batch
 
+    def test_v2_keys_are_kept(self):
+        """S-BA-064: a v2 question key (aspect left out for a scope question) and a v2 assumption key."""
+        q = question("Q-002")
+        q["key"] = {"entity": "Meal"}
+        a_key = {"entity": "Meal", "aspect": "limit", "rule": "R-004"}
+        validated = {"questions": [q], "assumptions": [{"id": "A-004", "key": a_key, "blocking": False}],
+                     "requirements": [], "answers_applied": [], "remaining": []}
+        state, _ = built(validated, [])
+        self.assertEqual([x["key"] for x in state["questions"]], [{"entity": "Meal"}])
+        self.assertEqual([x["key"] for x in state["assumptions"]], [a_key])
+        self.assertEqual(list(sc.validator().iter_errors(state)), [])
+        bad = dict(state, assumptions=[dict(state["assumptions"][0], key={"entity": "Meal", "attribute": "x"})])
+        self.assertNotEqual(list(sc.validator().iter_errors(bad)), [])  # half v1, half v2
+
     def test_an_answer_that_does_not_resolve_is_left_out(self):
         comments = [bot(1, items("100-1", ["Q-001"])), human(2, "I think b is right"),
                     human(3, "Q-001: b", login="stranger")]

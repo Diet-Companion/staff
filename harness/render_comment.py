@@ -72,6 +72,10 @@ def ids(values):
 
 
 def key_text(key):
+    """v1 `entity / target / attribute`; v2 (S-BA-064) `entity / aspect`, then target and rule when set."""
+    if "attribute" not in key:
+        parts = [key["entity"], key.get("aspect") or "no aspect"] + [key[k] for k in ("target_id", "rule") if key.get(k)]
+        return " / ".join(esc(p) for p in parts)
     target = esc(key["target_id"]) if key.get("target_id") else "no target"
     return f"{esc(key['entity'])} / {target} / {esc(key['attribute'])}"
 
