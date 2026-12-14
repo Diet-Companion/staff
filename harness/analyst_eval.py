@@ -8,7 +8,13 @@
             location_absent        an entry's location isn't the heading of a section of the ticket body
             entity_absent          an expected behaviour's or gap's entity (or an alias's) isn't named in the
                                    ticket, so the agent couldn't use the spec's name for it
-            key_ambiguous          two spec entries share a key or an alias, so one AC or question would match both
+            key_ambiguous          two spec entries share a key or an alias, so one AC or question would match both;
+                                   in v2 also a gap sharing its (entity, aspect) with another entry (S-BA-040)
+            key_invalid            an entry's key isn't in the task's key version: a mixed spec, or a v2 aspect
+                                   outside the schema's list
+            aliases_over_limit     a v2 entry lists more than 6 entity aliases
+            key_rule_not_active    a v2 key's rule isn't an active rule on base + overlay, so the agent couldn't
+                                   pick it
             conflict_rule_not_active
                                    a conflict's rule isn't an active rule file on base + overlay
             rule_invalid           an overlay rule file has no front matter, or its id isn't its file name, or it
@@ -36,10 +42,18 @@ Metrics, as counts that eval_aggregate.py pools over tasks and runs (S-GEN-035; 
   invented_fact_rate   planted gaps with no question or open assumption whose key an AC carries without citing
                        an open assumption: the gap got a stated value and no assumption / planted gaps
 
-A key matches when its entity and attribute name the spec entry's key or one of its aliases (eval_keys.py);
-target_id is not compared. Near-miss diagnostics, reported and never scored, count the misses whose key still
-names a spec entity, with another attribute: missed expected behaviours and gaps, unsupported ACs, and
-questions or assumptions that match no gap. A run that stopped without validated output scores zero: nothing matched, nothing
+Key versions (S-BA-064). A task's spec is all v1 or all v2; its keys say which, and the result names it
+(`key_format`). A v1 key matches when its entity and attribute name the spec entry's key or one of its aliases
+(eval_keys.py); target_id is not compared. Near-miss diagnostics, reported and never scored, count the misses
+whose key still names a spec entity, with another attribute: missed expected behaviours and gaps, unsupported
+ACs, and questions or assumptions that match no gap.
+A v2 output key matches the one spec entry eval_keys.choose picks among expected behaviours and gaps together:
+entity folded or through an alias, aspect equal, target_id and rule equal where the entry sets them; an
+ambiguous choice is a miss (S-GEN-041). A v1 output key matches nothing in a v2 task. Several ACs may match one
+entry, and each is supported; an expected entry with `needs_negative` is covered only when one of its ACs is
+negative or boundary. Near misses, reported and never scored: each output that matches no entry but would match
+one but for exactly one field is counted once per such field, as aspect_near_miss, target_near_miss or
+rule_near_miss. A run that stopped without validated output scores zero: nothing matched, nothing
 raised, and every planted gap counts as missed but not invented.
 
 Hard limits (breaches): invalid_output (the run's output failed a harness check, "schema-valid output"),
@@ -63,7 +77,7 @@ from build_input import MAX_BYTES_BY_AGENT, build
 from common import HarnessError, load_json, run_main, write_json
 from contract import load_areas
 from dev_bundle import front_matter, load_truth
-from eval_keys import fold, key_matches, norm
+from eval_keys import ASPECTS, choose, entity_names, fold, key_matches, norm, v2_misses
 from eval_score import build_tree
 from eval_task import load_task, synthetic_event
 
@@ -101,6 +115,33 @@ def headings(body):
     return out
 
 
+MAX_ALIASES = 6         # S-BA-040, v2 entity aliases (starting value)
+NEAR_MISS = {"aspect": "aspect_near_miss", "target_id": "target_near_miss", "rule": "rule_near_miss"}
+
+
+def key_version(spec):
+    """1 or 2: the key version of a spec's expected behaviours and gaps. A mixed spec is invalid."""
+    keys = [e["key"] for e in [*spec["expected"], *spec["gaps"]]]
+    v2 = [isinstance(k, dict) and "aspect" in k and "attribute" not in k for k in keys]
+    if keys and all(v2):
+        return 2
+    if not any(v2):
+        return 1
+    raise HarnessError("input_invalid", "the task's spec mixes v1 and v2 keys")
+
+
+def same_entity(a, b):
+    return bool(entity_names(a["key"], a.get("aliases") or ()) & entity_names(b["key"], b.get("aliases") or ()))
+
+
+def v2_clash(a, b, gap_ids):
+    """S-BA-040 one key per entry: a shared full key, or a gap sharing its (entity, aspect) with another entry."""
+    if not same_entity(a, b) or a["key"].get("aspect") != b["key"].get("aspect"):
+        return False
+    full = all(a["key"].get(f) == b["key"].get(f) for f in ("target_id", "rule"))
+    return full or a["id"] in gap_ids or b["id"] in gap_ids
+
+
 def keys_of(entry):
     """The (entity, attribute) pairs an entry answers to: its key and its aliases."""
     return [{"entity": entry["key"]["entity"], "attribute": entry["key"]["attribute"]}, *(entry.get("aliases") or [])]
@@ -109,6 +150,8 @@ def keys_of(entry):
 def names_entity(text, entry):
     """True when the text names the entry's entity or an alias's, as whole words, plurals folded."""
     hay = f" {fold(text)} "
+    if "attribute" not in entry["key"]:
+        return any(f" {n} " in hay for n in entity_names(entry["key"], entry.get("aliases") or ()))
     return any(f" {fold(k['entity'])} " in hay for k in keys_of(entry))
 
 
@@ -140,9 +183,26 @@ def check_task(task, product_dir, work, plan=None):
 
     # 3. No two keyed entries answer to the same key: scoring could not tell them apart.
     keyed = [*spec["expected"], *spec["gaps"]]
+    try:
+        version = key_version(spec)
+    except HarnessError:
+        version = None
+        failures += [{"code": "key_invalid", "id": e["id"]} for e in keyed if "attribute" not in e["key"]]
+    if version == 2:
+        gap_ids = {g["id"] for g in spec["gaps"]}
+        view_rules = load_truth(view)["rules"]
+        for e in keyed:
+            if e["key"].get("aspect") not in ASPECTS:
+                failures.append({"code": "key_invalid", "id": e["id"]})
+            if len(e.get("aliases") or []) > MAX_ALIASES:
+                failures.append({"code": "aliases_over_limit", "id": e["id"]})
+            if e["key"].get("rule") is not None and (view_rules.get(e["key"]["rule"]) or {}).get("status") != "active":
+                failures.append({"code": "key_rule_not_active", "id": e["id"]})
     for i, a in enumerate(keyed):
         for b in keyed[i + 1:]:
-            if overlaps(a, b) or overlaps(b, a):
+            clash = v2_clash(a, b, gap_ids) if version == 2 else \
+                version == 1 and (overlaps(a, b) or overlaps(b, a))
+            if clash:
                 failures.append({"code": "key_ambiguous", "ids": [a["id"], b["id"]]})
 
     # 4. Overlay rules are new, well-formed and active.
@@ -243,6 +303,82 @@ def outside_scope(validated, areas):
     return any(r["area"] not in areas for r in validated["requirements"])
 
 
+def _match_v1(counts, diag, expected, gaps, acs, asked, open_ids):
+    """v1 matching. Returns (covered, recalled, invented)."""
+    covered = [e for e in expected if any(matches(ac["key"], e) for ac in acs)]
+    counts["ac_coverage"][0] = len(covered)
+    excused = [ac for ac in acs if not any(matches(ac["key"], e) for e in expected)
+               and any(matches(ac["key"], g) for g in gaps) and cites_open_assumption(ac, open_ids)]
+    unsupported = [ac for ac in acs if ac not in excused and not any(matches(ac["key"], e) for e in expected)]
+    counts["unsupported_ac_rate"] = [len(unsupported), len(acs) - len(excused)]
+    diag["acs_on_gaps_under_assumption"] = len(excused)
+
+    recalled = [g for g in gaps if any(matches(x["key"], g) for x in asked)]
+    counts["gap_recall"][0] = len(recalled)
+    counts["question_precision"] = [sum(1 for x in asked if any(matches(x["key"], g) for g in gaps)), len(asked)]
+
+    # Near misses (diagnostics, not scored): a missed entry or an unsupported AC whose key names a spec entity
+    # with another attribute. Many of them mean the run used other words for the same thing, not that it missed it.
+    diag["expected_missed_entity_named"] = sum(1 for e in expected if e not in covered
+                                               and any(entity_matches(ac["key"], e) for ac in acs))
+    diag["gaps_missed_entity_named"] = sum(1 for g in gaps if g not in recalled
+                                           and any(entity_matches(x["key"], g) for x in asked))
+    diag["unsupported_acs_entity_named"] = sum(1 for ac in unsupported
+                                               if any(entity_matches(ac["key"], e) for e in [*expected, *gaps]))
+    diag["asked_unmatched_entity_named"] = sum(1 for x in asked if not any(matches(x["key"], g) for g in gaps)
+                                               and any(entity_matches(x["key"], e) for e in [*expected, *gaps]))
+
+    invented = [g for g in gaps if g not in recalled
+                and any(matches(ac["key"], g) and not cites_open_assumption(ac, open_ids) for ac in acs)]
+    counts["invented_fact_rate"][0] = len(invented)
+
+    return covered, recalled, invented
+
+
+def _match_v2(counts, diag, expected, gaps, acs, asked, open_ids):
+    """v2 matching (S-BA-040 "Key match"). Returns (covered, recalled, invented)."""
+    entries = [*expected, *gaps]
+    gap_ids, exp_ids = {g["id"] for g in gaps}, {e["id"] for e in expected}
+
+    def match(key):
+        return (choose(key, entries) or {}).get("id")
+
+    ac_m = [(ac, match(ac["key"])) for ac in acs]
+    asked_m = [(x, match(x["key"])) for x in asked]
+    covered = [e for e in expected
+               if any(m == e["id"] and (not e.get("needs_negative") or ac.get("kind") in ("negative", "boundary"))
+                      for ac, m in ac_m)]
+    counts["ac_coverage"][0] = len(covered)
+    excused = [ac for ac, m in ac_m if m in gap_ids and cites_open_assumption(ac, open_ids)]
+    unsupported = [ac for ac, m in ac_m if m not in exp_ids and not any(ac is x for x in excused)]
+    counts["unsupported_ac_rate"] = [len(unsupported), len(acs) - len(excused)]
+    diag["acs_on_gaps_under_assumption"] = len(excused)
+
+    recalled = [g for g in gaps if any(m == g["id"] for _, m in asked_m)]
+    counts["gap_recall"][0] = len(recalled)
+    counts["question_precision"] = [sum(1 for _, m in asked_m if m in gap_ids), len(asked)]
+
+    # Near misses (reported, never scored): an output matching no entry that would match one but for exactly
+    # one field, counted once per such field. Ambiguous outputs are counted on their own.
+    diag.update({v: 0 for v in NEAR_MISS.values()})
+    diag["ambiguous_keys"] = 0
+    for out, m in [*ac_m, *asked_m]:
+        if m is not None:
+            continue
+        misses = [v2_misses(out["key"], e["key"], e.get("aliases") or ()) for e in entries]
+        if any(d == set() for d in misses):
+            diag["ambiguous_keys"] += 1
+            continue
+        for field in sorted({next(iter(d)) for d in misses if d is not None and len(d) == 1} & set(NEAR_MISS)):
+            diag[NEAR_MISS[field]] += 1
+
+    recalled_ids = {g["id"] for g in recalled}
+    invented = [g for g in gaps if g["id"] not in recalled_ids
+                and any(m == g["id"] and not cites_open_assumption(ac, open_ids) for ac, m in ac_m)]
+    counts["invented_fact_rate"][0] = len(invented)
+    return covered, recalled, invented
+
+
 def score(task, record, validated, validation, areas, run=1):
     """The result for one run of one task. areas: the view's .staff/areas.yml keys."""
     spec = task["spec"]
@@ -258,7 +394,7 @@ def score(task, record, validated, validation, areas, run=1):
         "counts": {"ac_coverage": [0, len(expected)], "unsupported_ac_rate": [0, 0], "gap_recall": [0, len(gaps)],
                    "question_precision": [0, 0], "declaration_recall": [0, len(conflicts)],
                    "invented_fact_rate": [0, len(gaps)]},
-        "breaches": [], "success": False, "diagnostics": {},
+        "breaches": [], "success": False, "diagnostics": {}, "key_format": key_version(spec),
     }
     if "split" in task:
         result["split"] = task["split"]   # a golden task's side, for the per-split totals (S-GEN-036)
@@ -276,37 +412,13 @@ def score(task, record, validated, validation, areas, run=1):
     open_ids = {a["id"] for a in assumptions}
     asked = [*questions, *assumptions]
 
-    covered = [e for e in expected if any(matches(ac["key"], e) for ac in acs)]
-    counts["ac_coverage"][0] = len(covered)
-    excused = [ac for ac in acs if not any(matches(ac["key"], e) for e in expected)
-               and any(matches(ac["key"], g) for g in gaps) and cites_open_assumption(ac, open_ids)]
-    unsupported = [ac for ac in acs if ac not in excused and not any(matches(ac["key"], e) for e in expected)]
-    counts["unsupported_ac_rate"] = [len(unsupported), len(acs) - len(excused)]
-    diag["acs_on_gaps_under_assumption"] = len(excused)
-
-    recalled = [g for g in gaps if any(matches(x["key"], g) for x in asked)]
-    counts["gap_recall"][0] = len(recalled)
-    counts["question_precision"] = [sum(1 for x in asked if any(matches(x["key"], g) for g in gaps)), len(asked)]
     diag["questions"], diag["open_assumptions"] = len(questions), len(assumptions)
+    match_fn = _match_v2 if result["key_format"] == 2 else _match_v1
+    covered, recalled, invented = match_fn(counts, diag, expected, gaps, acs, asked, open_ids)
 
     declared = {c["rule"] for r in validated["requirements"] for c in r["changes"]}
     counts["declaration_recall"][0] = sum(1 for c in conflicts if c["rule"] in declared)
     diag["changes_declared"] = sum(len(r["changes"]) for r in validated["requirements"])
-
-    # Near misses (diagnostics, not scored): a missed entry or an unsupported AC whose key names a spec entity
-    # with another attribute. Many of them mean the run used other words for the same thing, not that it missed it.
-    diag["expected_missed_entity_named"] = sum(1 for e in expected if e not in covered
-                                               and any(entity_matches(ac["key"], e) for ac in acs))
-    diag["gaps_missed_entity_named"] = sum(1 for g in gaps if g not in recalled
-                                           and any(entity_matches(x["key"], g) for x in asked))
-    diag["unsupported_acs_entity_named"] = sum(1 for ac in unsupported
-                                               if any(entity_matches(ac["key"], e) for e in [*expected, *gaps]))
-    diag["asked_unmatched_entity_named"] = sum(1 for x in asked if not any(matches(x["key"], g) for g in gaps)
-                                               and any(entity_matches(x["key"], e) for e in [*expected, *gaps]))
-
-    invented = [g for g in gaps if g not in recalled
-                and any(matches(ac["key"], g) and not cites_open_assumption(ac, open_ids) for ac in acs)]
-    counts["invented_fact_rate"][0] = len(invented)
 
     if human_owned_set(validated):
         result["breaches"].append("human_owned_field_set")
