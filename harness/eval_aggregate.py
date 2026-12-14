@@ -535,6 +535,22 @@ def reuse_line(agg):
             "run's agent outputs with this run's scorer; the other cells ran again.", ""]
 
 
+ASPECT_PAIRS = (("aspect_pairs_ac", "ACs"), ("aspect_pairs_asked", "questions and assumptions"))
+
+
+def aspect_pair_lines(agg):
+    """The Analyst's aspect-only near misses by pair, spec aspect > output aspect, most frequent first.
+    Totals over the set, not scored (S-GEN-065); the pairs name aspects only."""
+    diag, out = agg.get("diagnostics") or {}, []
+    for key, label in ASPECT_PAIRS:
+        pairs = diag.get(key)
+        if pairs:
+            ranked = sorted(pairs.items(), key=lambda kv: (-kv[1], kv[0]))
+            out.append(f"Aspect near misses by pair, {label} (spec > output), not scored: "
+                       + ", ".join(f"{k.replace('>', ' > ')} {v}" for k, v in ranked) + ".")
+    return out
+
+
 def summary_counts(agg):
     pct = lambda v: "n/a" if v is None else f"{v * 100:.0f}%"
     title = f"### {agg['agent'].capitalize()} eval, set `{agg['set_id']}`: **{verdict(agg)}**"
@@ -567,6 +583,7 @@ def summary_counts(agg):
     if flat:   # totals over the set, not scored (S-GEN-065)
         lines.append("Diagnostics, not scored: " + ", ".join(f"{k.replace('_', ' ')} {v}"
                                                             for k, v in sorted(flat.items())) + ".")
+    lines += aspect_pair_lines(agg)
     if agg["previous_passed"] is not None:
         lines.append(f"Previous run of this set passed: {'yes' if agg['previous_passed'] else 'no'}; "
                      f"consecutive: {'yes' if agg['consecutive'] else 'no'}.")

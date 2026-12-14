@@ -9,6 +9,7 @@ from helpers import SCHEMA, STAFF
 from analyst_eval import check_task, key_version, score
 from common import HarnessError
 from eval_keys import ASPECTS, choose, v2_misses
+from eval_aggregate import aggregate_counts, summary_counts
 from eval_task import load_task
 from test_analyst_eval import AREAS, OK
 from test_analyst_seed import product, task, write
@@ -121,6 +122,23 @@ class ScoreV2Test(unittest.TestCase):
         d = r["diagnostics"]
         self.assertEqual((d["aspect_near_miss"], d["rule_near_miss"], d["target_near_miss"], d["ambiguous_keys"]),
                          (2, 1, 0, 0))   # AC-002 and the aspect-less question; AC-003
+        # By pair, spec > output: AC-002 (item/edit) is an aspect-only miss of E2 (state) and of a gap
+        # (permission); the question names shopping list with no aspect: E1 (create) and a gap (limit).
+        self.assertEqual(d["aspect_pairs_ac"], {"permission>edit": 1, "state>edit": 1})
+        self.assertEqual(d["aspect_pairs_asked"], {"create>none": 1, "limit>none": 1})
+
+    def test_aspect_pairs_on_the_summary(self):
+        acs = [ac(1, k2("item", "edit")), ac(2, k2("items", "edit")), ac(3, k2("shopping list", "display"))]
+        t = v2_task()
+        t["set"], t["split"] = "golden", "hidden"
+        results = [score(copy.deepcopy(t), OK, output(acs), None, AREAS, run=n) for n in (1, 2)]
+        agg = aggregate_counts(results, "set-1", "analyst", "a" * 40, "m")
+        self.assertEqual(agg["diagnostics"]["aspect_pairs_ac"],
+                         {"permission>edit": 4, "state>edit": 4, "create>display": 2, "limit>display": 2})
+        line = [x for x in summary_counts(agg).splitlines() if x.startswith("Aspect near misses by pair, ACs")]
+        self.assertEqual(line, ["Aspect near misses by pair, ACs (spec > output), not scored: permission > edit 4, "
+                                "state > edit 4, create > display 2, limit > display 2."])
+        self.assertNotIn("questions and assumptions (spec", summary_counts(agg))   # none asked: no line
 
     def test_gap_ac_under_assumption_and_invented(self):
         under = output(GOOD_ACS + [ac(5, k2("shopping list", "limit"), cites=["A-001"])], *GOOD_ASKED)
