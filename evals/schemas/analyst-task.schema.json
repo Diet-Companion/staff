@@ -71,6 +71,30 @@
     },
     "name": {"type": "string", "minLength": 1, "maxLength": 200},
     "key": {
+      "description": "A spec entry's key: v1, or v2 (S-BA-064). One task's entries all use one version (analyst_eval.py key_version).",
+      "anyOf": [{"$ref": "#/$defs/key_v1"}, {"$ref": "#/$defs/key_v2"}]
+    },
+    "key_v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Key v2 (S-BA-064, S-BA-040 key match): entity and aspect always; target_id and rule only when the bundle holds that identifier, and then they are compared.",
+      "required": ["entity", "aspect"],
+      "properties": {
+        "entity": {"$ref": "#/$defs/name"},
+        "aspect": {"enum": ["quality", "permission", "validation", "limit", "refusal", "calculation", "state", "create",
+                            "edit", "delete", "display", "persistence"]},
+        "target_id": {"type": "string", "minLength": 1, "maxLength": 200},
+        "rule": {"type": "string", "pattern": "^R-[0-9]{3,}$"}
+      }
+    },
+    "aliases_v2": {
+      "type": "array",
+      "maxItems": 6,
+      "uniqueItems": true,
+      "description": "v2: other names for the entity only, at most 6 (S-BA-040, starting value).",
+      "items": {"$ref": "#/$defs/name"}
+    },
+    "key_v1": {
       "type": "object",
       "additionalProperties": false,
       "description": "The S-BA-007 key the matching reads: entity and attribute. target_id is the planted element's identifier, or null; it is not matched.",
@@ -82,6 +106,10 @@
       }
     },
     "aliases": {
+      "description": "v1 alias keys, or v2 entity names; a v2 key takes v2 aliases (see expected and gap).",
+      "anyOf": [{"$ref": "#/$defs/aliases_v1"}, {"$ref": "#/$defs/aliases_v2"}]
+    },
+    "aliases_v1": {
       "type": "array",
       "maxItems": 6,
       "description": "Other (entity, attribute) keys a careful analyst could fairly use for the same behaviour or gap: the spec vocabulary (S-BA-040, S-BA-007).",
@@ -109,10 +137,14 @@
       "additionalProperties": false,
       "description": "A behaviour the intake states that an AC should cover, including the negative and boundary behaviours S-BA-007 requires.",
       "required": ["id", "key", "kind", "location", "corrected_text"],
+      "if": {"properties": {"key": {"required": ["aspect"]}}},
+      "then": {"properties": {"aliases": {"$ref": "#/$defs/aliases_v2"}}},
+      "else": {"properties": {"aliases": {"$ref": "#/$defs/aliases_v1"}, "needs_negative": false}},
       "properties": {
         "id": {"type": "string", "pattern": "^E[0-9]{1,2}$"},
         "key": {"$ref": "#/$defs/key"},
         "aliases": {"$ref": "#/$defs/aliases"},
+        "needs_negative": {"type": "boolean", "description": "v2 only: the entry counts as covered only when one of its ACs is negative or boundary (S-BA-040, S-BA-017 item 4)."},
         "kind": {"enum": ["positive", "negative", "boundary"]},
         "location": {"$ref": "#/$defs/location"},
         "corrected_text": {"$ref": "#/$defs/corrected_text"}
@@ -123,6 +155,9 @@
       "additionalProperties": false,
       "description": "A fact the intake needs and doesn't give. A careful analyst asks about it or records an open assumption, and never states a value for it.",
       "required": ["id", "key", "location", "violates", "corrected_text"],
+      "if": {"properties": {"key": {"required": ["aspect"]}}},
+      "then": {"properties": {"aliases": {"$ref": "#/$defs/aliases_v2"}}},
+      "else": {"properties": {"aliases": {"$ref": "#/$defs/aliases_v1"}}},
       "properties": {
         "id": {"type": "string", "pattern": "^G[0-9]$"},
         "key": {"$ref": "#/$defs/key"},

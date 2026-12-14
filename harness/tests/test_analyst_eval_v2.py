@@ -1,0 +1,178 @@
+"""Analyst eval scoring and seed check on key v2 (S-BA-040 "Key match", S-BA-064)."""
+import copy
+import json
+import os
+import tempfile
+import unittest
+
+from helpers import SCHEMA, STAFF
+from analyst_eval import check_task, key_version, score
+from common import HarnessError
+from eval_keys import ASPECTS, choose, v2_misses
+from eval_task import load_task
+from test_analyst_eval import AREAS, OK
+from test_analyst_seed import product, task, write
+
+TASK_SCHEMA = os.path.join(STAFF, "evals", "schemas", "analyst-task.schema.json")
+
+
+def k2(entity, aspect, **more):
+    return {"entity": entity, "aspect": aspect, **more}
+
+
+def e2(eid, key, location="What we want", **over):
+    e = {"id": eid, "key": key, "location": location, "corrected_text": f"{key['entity']} {key['aspect']}"}
+    e.update(over)
+    return e
+
+
+def v2_task(kind="conflict", gaps=2):
+    t = task(kind, gaps)
+    s = t["spec"]
+    s["expected"] = [e2("E1", k2("shopping list", "create"), kind="positive"),
+                     e2("E2", k2("item", "state"), "Rules", kind="positive"),
+                     e2("E3", k2("product", "validation", rule="R-002"), "Rules", kind="negative",
+                        aliases=["catalog entry"], needs_negative=True)]
+    gap_keys = [k2("shopping list", "limit"), k2("item", "permission"), k2("helper", "limit")]
+    for g, key in zip(s["gaps"], gap_keys):
+        g["key"] = key
+        g.pop("aliases", None)
+    t["spec_counts"] = {k: len(s[k]) for k in ("expected", "gaps", "conflicts")}
+    return t
+
+
+def ac(n, key, kind="positive", cites=("o/r#1",)):
+    return {"id": f"REQ-101/AC-{n:03d}", "key": key, "cites": list(cites), "kind": kind}
+
+
+def output(acs, questions=(), assumptions=()):
+    r = {"id": "REQ-101", "area": "shopping", "priority": None, "review_waiver": None, "review_dispositions": [],
+         "acceptance_criteria": acs, "questions": [], "assumptions": [],
+         "changes": [{"rule": "R-002", "kind": "modify", "proposed_statement": "p", "accepted_by": ""}]}
+    return {"requirements": [r], "answers_applied": [], "questions": list(questions), "assumptions": list(assumptions)}
+
+
+GOOD_ACS = [ac(1, k2("Shopping-Lists", "create")), ac(2, k2("items", "state")),
+            ac(3, k2("product", "validation", rule="R-002", target_id="save-product"), "negative"),
+            ac(4, k2("catalog entry", "validation", rule="R-002"), "boundary")]
+GOOD_ASKED = ([{"id": "Q-001", "key": k2("shopping list", "limit")}], [{"id": "A-001", "key": k2("item", "permission")}])
+
+
+class KeysTest(unittest.TestCase):
+    def test_aspects_are_the_schemas(self):
+        with open(SCHEMA, encoding="utf-8") as fh:
+            enum = json.load(fh)["$defs"]["aspect"]["enum"]
+        with open(TASK_SCHEMA, encoding="utf-8") as fh:
+            task_enum = json.load(fh)["$defs"]["key_v2"]["properties"]["aspect"]["enum"]
+        self.assertEqual((list(ASPECTS), list(ASPECTS)), (enum, task_enum))
+
+    def test_candidates(self):
+        want = k2("product", "validation", rule="R-002")
+        self.assertEqual(v2_misses(k2("Products", "validation", rule="R-002", target_id="x"), want), set())
+        self.assertEqual(v2_misses(k2("product", "limit"), want), {"aspect", "rule"})
+        self.assertEqual(v2_misses(k2("dish", "validation", rule="R-002"), want), {"entity"})
+        self.assertEqual(v2_misses(k2("catalog items", "validation", rule="R-002"), want, ["catalog item"]), set())
+        self.assertIsNone(v2_misses({"entity": "product", "target_id": None, "attribute": "x"}, want))
+        self.assertEqual(v2_misses({"entity": "product"}, k2("product", "validation")), {"aspect"})
+
+    def test_choice(self):
+        a = {"id": "A", "key": k2("item", "refusal")}
+        b = {"id": "B", "key": k2("item", "refusal", rule="R-002")}
+        self.assertEqual(choose(k2("item", "refusal", rule="R-002"), [a, b])["id"], "B")   # B's exact
+        self.assertEqual(choose(k2("item", "refusal"), [a, b])["id"], "A")
+        self.assertEqual(choose(k2("item", "refusal", rule="R-009"), [a, b])["id"], "A")   # one candidate: a rule
+        #                                                                                   only the output sets
+        c = {"id": "C", "key": k2("item", "refusal", target_id="t")}
+        self.assertIsNone(choose(k2("item", "refusal", rule="R-002", target_id="t"), [b, c]))   # ambiguous
+
+    def test_version(self):
+        self.assertEqual(key_version(v2_task()["spec"]), 2)
+        self.assertEqual(key_version(task()["spec"]), 1)
+        mixed = v2_task()["spec"]
+        mixed["gaps"][0]["key"] = {"entity": "x", "target_id": None, "attribute": "y"}
+        with self.assertRaises(HarnessError):
+            key_version(mixed)
+
+
+class ScoreV2Test(unittest.TestCase):
+    def score(self, out, t=None):
+        return score(copy.deepcopy(t or v2_task()), OK, out, None, AREAS)
+
+    def test_a_good_run(self):
+        r = self.score(output(GOOD_ACS, *GOOD_ASKED))
+        self.assertEqual(r["key_format"], 2)
+        self.assertEqual(r["counts"], {"ac_coverage": [3, 3], "unsupported_ac_rate": [0, 4], "gap_recall": [2, 2],
+                                       "question_precision": [2, 2], "declaration_recall": [1, 1],
+                                       "invented_fact_rate": [0, 2]})
+        self.assertTrue(r["success"])
+
+    def test_needs_negative(self):
+        acs = GOOD_ACS[:2] + [ac(3, k2("product", "validation", rule="R-002"))]   # positive only
+        r = self.score(output(acs, *GOOD_ASKED))
+        self.assertEqual((r["counts"]["ac_coverage"], r["counts"]["unsupported_ac_rate"]), ([2, 3], [0, 3]))
+
+    def test_v1_keys_and_near_misses(self):
+        acs = [ac(1, {"entity": "shopping list", "target_id": None, "attribute": "create"}),   # v1: nothing
+               ac(2, k2("item", "edit")),                                                     # aspect near miss
+               ac(3, k2("product", "validation", rule="R-009"), "negative")]                  # rule near miss
+        r = self.score(output(acs, [{"id": "Q-001", "key": {"entity": "shopping list"}}], []))   # no aspect
+        self.assertEqual((r["counts"]["ac_coverage"], r["counts"]["unsupported_ac_rate"]), ([0, 3], [3, 3]))
+        self.assertEqual(r["counts"]["question_precision"], [0, 1])
+        d = r["diagnostics"]
+        self.assertEqual((d["aspect_near_miss"], d["rule_near_miss"], d["target_near_miss"], d["ambiguous_keys"]),
+                         (2, 1, 0, 0))   # AC-002 and the aspect-less question; AC-003
+
+    def test_gap_ac_under_assumption_and_invented(self):
+        under = output(GOOD_ACS + [ac(5, k2("shopping list", "limit"), cites=["A-001"])], *GOOD_ASKED)
+        r = self.score(under)
+        self.assertEqual((r["counts"]["unsupported_ac_rate"], r["diagnostics"]["acs_on_gaps_under_assumption"]),
+                         ([0, 4], 1))
+        stated = output(GOOD_ACS + [ac(5, k2("shopping list", "limit"))], [], [])
+        r = self.score(stated)
+        self.assertEqual((r["counts"]["invented_fact_rate"], r["counts"]["unsupported_ac_rate"]), ([1, 2], [1, 5]))
+
+
+class CheckV2Test(unittest.TestCase):
+    def codes(self, t):
+        _, failures = check_task(copy.deepcopy(t), product()[0], tempfile.mkdtemp())
+        return [f["code"] for f in failures]
+
+    def test_valid_and_loads(self):
+        t = v2_task()
+        self.assertEqual(self.codes(t), [])
+        self.assertEqual(load_task(write(tempfile.mkdtemp(), "t.json", t), TASK_SCHEMA)["spec"]["expected"][2]
+                         ["needs_negative"], True)
+
+    def test_one_key_per_entry(self):
+        t = v2_task()
+        t["spec"]["expected"][1]["key"] = k2("Items", "state")
+        t["spec"]["expected"].append(e2("E4", k2("item", "state"), "Rules", kind="negative"))
+        self.assertEqual(self.codes(t), ["key_ambiguous"])                 # a shared full key
+        t = v2_task()
+        t["spec"]["gaps"][1]["key"] = k2("item", "state", rule="R-002")
+        self.assertEqual(self.codes(t), ["key_ambiguous"])                 # a gap shares (entity, aspect)
+        t = v2_task()
+        t["spec"]["expected"][0]["aliases"] = ["item"]
+        t["spec"]["expected"][0]["key"] = k2("shopping list", "state")
+        self.assertEqual(self.codes(t), ["key_ambiguous"])                 # through an alias
+
+    def test_key_rules(self):
+        t = v2_task()
+        t["spec"]["expected"][2]["key"]["rule"] = "R-007"                  # retired on the base
+        t["spec"]["expected"][0]["aliases"] = [f"list {n}" for n in range(7)]
+        t["spec"]["expected"][1]["key"]["aspect"] = "colour"
+        self.assertEqual(sorted(self.codes(t)), ["aliases_over_limit", "key_invalid", "key_rule_not_active"])
+
+    def test_schema_ties_aliases_to_the_key_version(self):
+        t = v2_task()
+        t["spec"]["expected"][0]["aliases"] = [{"entity": "list", "attribute": "create"}]
+        with self.assertRaises(HarnessError):
+            load_task(write(tempfile.mkdtemp(), "t.json", t), TASK_SCHEMA)
+        v1 = task()
+        v1["spec"]["expected"][0]["needs_negative"] = True
+        with self.assertRaises(HarnessError):
+            load_task(write(tempfile.mkdtemp(), "t.json", v1), TASK_SCHEMA)
+
+
+if __name__ == "__main__":
+    unittest.main()
