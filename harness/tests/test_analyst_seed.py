@@ -316,6 +316,21 @@ class AssembleTest(unittest.TestCase):
                      "size cap"):
             self.assertIn(code, agent)                     # the prompt states every point of the check
 
+    def test_aspect_rules_are_the_analysts_word_for_word(self):
+        """The seeder and the Analyst pick aspects from one text (S-BA-064): the `aspect` bullet, its table and
+        its picking order are copied from the Analyst's requirements skill and must not drift."""
+        def block(*path):
+            with open(os.path.join(STAFF, *path), encoding="utf-8") as fh:
+                text = fh.read()
+            start = text.index("- **`aspect`:** one value of this list")
+            end = "  3. otherwise the first row that fits, top to bottom.\n"
+            return text[start:text.index(end, start) + len(end)]
+        analyst = block("plugins", "staff-product", "skills", "requirements", "SKILL.md")
+        seeder = block("plugins", "staff-meta", "agents", "seeder-analyst.md")
+        self.assertEqual(seeder, analyst)
+        for row in ("`refusal`", "`calculation`", "`state`", "`display`", "`persistence`"):
+            self.assertIn(row, seeder)
+
 
 if __name__ == "__main__":
     unittest.main()
