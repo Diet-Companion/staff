@@ -22,6 +22,11 @@ Reviewer results come only from comments by the reviewer App, and only from thei
 
 A PR that makes nothing ready passes the gate once its lifecycle check passes.
 
+With --key-v2 (set in the product's ready-gate workflow by the human pin PR that moves the Analyst to the
+key v2 release, S-BA-064 Rollout order), it also runs the key check and the `acs` replacement-record
+comparison (key_check.py) against the PR's merge base, read from the head checkout's history. Before
+that, the product writes v1 keys and no `acs`, so neither applies.
+
 GitHub data (comments, commits, operator comments behind refs) comes from `gh api`, or
 from --comments-file, --commits-file and --comment-lookup-file in tests. The head
 checkout needs full history, so the reviewed commit can be read with `git show`.
@@ -41,6 +46,7 @@ from jsonschema import Draft202012Validator
 
 from common import HarnessError, load_json, run_main, write_json
 from contract import load_operators
+from key_check import check_acs, check_keys, glossary_terms
 
 BLOCK_RE = re.compile(r"<!-- staff-review:v1\n(\{.*?\})\n-->", re.S)
 COMMENT_REF = re.compile(r"^([\w.-]+/[\w.-]+)#([0-9]+) comment ([0-9]+)$")
@@ -114,6 +120,30 @@ def load_tree(root):
     return tree
 
 
+def _git(repo_dir, *args):
+    try:
+        return subprocess.run(["git", "-C", repo_dir, *args], check=True, capture_output=True, text=True,
+                              timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        raise HarnessError("input_invalid", f"git {args[0]} failed in {os.path.basename(repo_dir)}") from None
+
+
+def load_merge_base(head_dir, base_dir):
+    """The requirement files at the merge base of the head checkout and the base checkout's commit.
+
+    The head checkout has full history (fetch-depth 0), so it holds the base commit too. Fails closed."""
+    base_sha = _git(base_dir, "rev-parse", "HEAD").strip()
+    mb = _git(head_dir, "merge-base", "HEAD", base_sha).strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", mb):
+        raise HarnessError("input_invalid", "no merge base between the PR head and base")
+    tree = {"reqs": {}, "rules": {}, "turns": {}, "files": set()}
+    for rel in _git(head_dir, "ls-tree", "-r", "--name-only", mb, "--", "requirements").splitlines():
+        if re.fullmatch(r"requirements/[^/]+/REQ-[0-9]+\.md", rel):
+            tree["files"].add(rel)
+            tree["reqs"][rel] = front_matter(_git(head_dir, "show", f"{mb}:{rel}"), rel)
+    return tree
+
+
 def fingerprint(req):
     """What a review covers: the ACs, `rules` and `changes` (S-BA-017 item 5)."""
     part = {k: req.get(k) for k in ("acceptance_criteria", "rules", "changes")}
@@ -157,8 +187,9 @@ def clean_id(value):
 
 class Gate:
     def __init__(self, *, repo, pr, base, head, head_dir, schema, operators, reviewer_login,
-                 comments, commits, lookup_comment, git=git_show):
+                 comments, commits, lookup_comment, git=git_show, key_v2=False, merge_base=None, glossary=()):
         self.repo, self.pr, self.base, self.head, self.head_dir = repo, pr, base, head, head_dir
+        self.key_v2, self.merge_base, self.glossary = key_v2, merge_base, list(glossary)
         sub = dict(schema["$defs"]["requirement"])
         sub["$defs"] = schema["$defs"]
         self.validator = Draft202012Validator(sub, format_checker=Draft202012Validator.FORMAT_CHECKER)
@@ -426,6 +457,11 @@ class Gate:
     def run(self):
         self.blocks = reviewer_blocks(self.comments, self.reviewer_login, self.pr_ref)
         lifecycle, gated = self.lifecycle()
+        keys = []
+        if self.key_v2:
+            mb = (self.merge_base if self.merge_base is not None else self.base)["reqs"]
+            keys = check_keys(mb, self.head["reqs"], self.glossary)
+            lifecycle += [f"{f['code']}: {f['path']}: {f['message']}" for f in check_acs(mb, self.head["reqs"])]
         reqs = []
         for path in gated:
             req = self.head["reqs"][path]
@@ -437,9 +473,10 @@ class Gate:
             reqs.append({"path": path, "id": req.get("id"),
                          "items": {str(n): {"ok": not msgs, "item": ITEMS[n], "problems": msgs}
                                    for n, msgs in items.items()}})
-        ok = not lifecycle and all(i["ok"] for r in reqs for i in r["items"].values())
+        ok = (not lifecycle and not any(f["blocking"] for f in keys)
+              and all(i["ok"] for r in reqs for i in r["items"].values()))
         return {"kind": "ready_gate_result", "version": 1, "pr": self.pr_ref, "ok": ok,
-                "lifecycle_problems": lifecycle, "gated": reqs,
+                "lifecycle_problems": lifecycle, "key_findings": keys, "gated": reqs,
                 "reviewer_results": [{"reviewed_sha": b["reviewed_sha"], "verdict": b.get("verdict"),
                                       "comment_id": b.get("comment_id")} for b in self.blocks]}
 
@@ -448,8 +485,11 @@ class Gate:
 
 def description(result):
     """The commit status description: at most 140 characters (GitHub's limit)."""
+    blocking_keys = [f for f in result.get("key_findings") or [] if f["blocking"]]
     if result["lifecycle_problems"]:
         text = f"Lifecycle: {len(result['lifecycle_problems'])} problem(s)"
+    elif blocking_keys:
+        text = f"Key check: {len(blocking_keys)} problem(s)"
     elif not result["gated"]:
         text = "No requirement made ready; lifecycle OK"
     elif result["ok"]:
@@ -464,6 +504,10 @@ def summary(result):
     out = [f"## Ready gate (S-BA-017): {'pass' if result['ok'] else 'fail'}", ""]
     if result["lifecycle_problems"]:
         out += ["### Lifecycle (S-BA-009)", ""] + [f"- {p}" for p in result["lifecycle_problems"]] + [""]
+    if result.get("key_findings"):
+        out += ["### Key check (S-BA-064)", ""] + [
+            f"- {'❌' if f['blocking'] else 'ℹ️'} `{f['code']}` {f['path']}: {f['message']}"
+            for f in result["key_findings"]] + [""]
     if not result["gated"]:
         out += ["This PR makes no requirement ready.", ""]
     for r in result["gated"]:
@@ -504,6 +548,8 @@ def main():
     ap.add_argument("--comments-file")
     ap.add_argument("--commits-file")
     ap.add_argument("--comment-lookup-file", help="JSON {comment_id: comment} instead of gh api")
+    ap.add_argument("--key-v2", action="store_true",
+                    help="run the key check and the acs comparison against the merge base (S-BA-064)")
     args = ap.parse_args()
 
     base = f"repos/{args.repo}"
@@ -520,10 +566,18 @@ def main():
                 return gh_json(f"{base}/issues/comments/{cid}")
             except HarnessError:
                 return None
+    merge_base, glossary = None, []
+    if args.key_v2:
+        merge_base = load_merge_base(args.head_dir, args.base_dir)
+        core = os.path.join(args.head_dir, "knowledge", "product-core.md")
+        if os.path.isfile(core):
+            with open(core, encoding="utf-8") as fh:
+                glossary = glossary_terms(fh.read())
     gate = Gate(repo=args.repo, pr=args.pr, base=load_tree(args.base_dir), head=load_tree(args.head_dir),
                 head_dir=args.head_dir, schema=load_json(args.schema, "agent_invalid"),
                 operators=load_operators(args.operators), reviewer_login=args.reviewer_login,
-                comments=comments, commits=commits, lookup_comment=lookup)
+                comments=comments, commits=commits, lookup_comment=lookup,
+                key_v2=args.key_v2, merge_base=merge_base, glossary=glossary)
     result = gate.run()
     write_json(args.out, result)
     if args.summary:
