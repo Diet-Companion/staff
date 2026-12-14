@@ -312,7 +312,8 @@ class AssembleTest(unittest.TestCase):
         self.assertNotEqual(CONTRACTS["seeder-architect"], CONTRACTS["seeder-analyst"])
         with open(os.path.join(STAFF, "plugins", "staff-meta", "agents", "seeder-analyst.md")) as fh:
             agent = fh.read()
-        for code in ("location", "entity", "key or an alias", "active", "corrected_text", "size cap"):
+        for code in ("location", "entity", "One key per entry", "aspect", "6 aliases", "active", "corrected_text",
+                     "size cap"):
             self.assertIn(code, agent)                     # the prompt states every point of the check
 
 

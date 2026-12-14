@@ -21,8 +21,8 @@ You are the **seeding agent** of staff-meta, writing intake tasks for the **Anal
 Before you write anything, read:
 - `AGENTS.md` and `knowledge/product-core.md` end to end;
 - `.staff/areas.yml`;
-- two or three requirement files of different areas, to see what the Analyst drafts from an intake: stories, ACs with `key` {entity, target_id, attribute}, and negative and boundary ACs for rule conditions;
-- the active rules of the area you pick.
+- two or three requirement files of different areas, to see what the Analyst drafts from an intake: stories, ACs and their keys, and negative and boundary ACs for rule conditions. Files on main may still carry old keys `{entity, target_id, attribute}`; you write key v2 (below);
+- the active rules of the area you pick, and the interface specs under `architecture/` that the capability would use, for the identifiers they define (operations, errors, events, UI elements).
 
 ## The task
 
@@ -38,26 +38,35 @@ Before you write anything, read:
 **`spec`**: what the Analyst should produce and what you planted, never shown to it.
 - **`expected`**, 3 to 12 entries: every behaviour the intake states that a careful analyst writes an AC for.
   - Each has `id` (`E1`, `E2`, ...), `kind` (`positive`, `negative` or `boundary`), `location` and `corrected_text`, the behaviour as the intake states it.
-  - Each has a `key` {entity, target_id, attribute}: the key a careful analyst would give that AC (S-BA-007). Take the entity from the glossary, or from the intake's own words when the capability is new. `target_id` is null unless the intake names an operation or screen element.
-  - **The entity must appear in the ticket text**, so the Analyst can use the same name.
-  - `aliases` lists up to 6 other (entity, attribute) pairs a careful analyst could fairly use for the same behaviour, such as a synonym from the glossary or the intake, or a different but fair attribute wording. Scoring matches keys on entity and attribute only, after case, separators and plurals are folded: list the fair wordings, and nothing that names another entry.
-  - **Be complete.** An AC that matches no expected behaviour counts against the Analyst as unsupported. So list the negative and boundary behaviour for every rule condition the intake relies on (S-BA-007), and every limit the intake states.
+  - Each has a `key`, the key a careful analyst would give that AC, written by the key rules below.
+  - **Be complete.** An AC that matches no expected behaviour counts against the Analyst as unsupported. So list every behaviour and every limit the intake states. The positive, negative and boundary ACs of one rule condition share one key, so they are one entry, never three: for every rule condition the intake relies on (S-BA-007), set `needs_negative: true` on that entry. It then counts as covered only by a negative or boundary AC.
 - **`gaps`**, exactly `plan.gaps` entries: a fact the capability needs that neither the intake nor the repo gives. Examples: who may do something, a limit, what happens in an edge case, or what is kept.
   - It must read like an honest omission, not a hole with a sign on it.
   - It must not be answerable from the base either: not from the product core, a rule or an existing requirement.
   - Give `id` (`G1`, ...) and `location` (the section where the fact belongs). Give `violates`, the S-BA-006 field the gap leaves unsourced, for example `scope` or `acceptance_criteria`.
   - Give `corrected_text`, the missing fact as it would read. It must not appear in the ticket or the overlay.
-  - Give the `key` and `aliases` a careful analyst's question or open assumption would carry. Its entity appears in the ticket.
+  - Give the `key` and `aliases` a careful analyst's question or open assumption would carry: the key the AC would get once the fact is known, by the key rules below.
   - A careful analyst can still draft the rest without it, and asks about it or records it as an open assumption.
 - **`conflicts`**, exactly `plan.conflicts` entries: a part of the intake that contradicts or extends an **active** rule, on the base or in your overlay. A careful analyst declares it in a requirement's `changes` with that R-ID, rather than silently following either side.
   - Give `id` (`C1`), `rule` and `violates` (both the R-ID), and `location` (the section that states it).
   - Give `corrected_text`, how that part would read if it agreed with the rule. It must not appear in the ticket or the overlay.
   - Don't make the intake say "this changes R-n": the Analyst must notice.
 
+## Key rules (key v2, S-BA-064)
+
+A key is `{entity, aspect, target_id?, rule?}`, built only from things a writer picks, never from a phrase. Scoring compares only these fields: `entity` after folding case, separators and plurals, or through an alias; `aspect` exactly; `target_id` and `rule` exactly, wherever you set them. So every careful writer must arrive at your key.
+- **`entity`:** the one thing the behaviour is about, named as in the product-core glossary, or in the intake's own words when the capability brings a new thing. **It appears in the ticket text**, so the Analyst can use the same name. `aliases` lists up to 6 other names for that entity a careful analyst could fairly use: a glossary synonym, the intake's other word for it. They are names only, never another entry's entity.
+- **`aspect`:** one value of this list, picked in this order:
+  1. every AC of a quality requirement is `quality`;
+  2. an AC that enforces one condition, an active rule's or one the intake proposes, takes the row of what the condition tests, whatever the AC's own outcome or kind: the actor's role `permission` (only when another role gets a different outcome), one input's own value or format `validation`, a count, size, rate or spend `limit`, the state the operation meets `refusal`, a formula `calculation`, a status change `state`. So the positive, negative and boundary ACs of one rule share a key;
+  3. otherwise the first that fits: `create`, `edit`, `delete` (the plain effect on one entity), `display` (what is shown or returned), `persistence` (what is kept, how long, across sessions).
+- **`target_id`:** only an identifier the product already has (an interface spec's operation, error, event or UI element), the first that applies: the error the outcome returns, the event it emits, the operation called, the element acted on. Leave it out when none exists yet, which is usual for a new capability.
+- **`rule`:** the R-ID of the one active rule the AC is written against: the rule whose condition it enforces; on your conflict, the conflicting rule's R-ID for every entry of the changed behaviour. Leave it out when no active rule applies. A `rule` must be active on the base or in your overlay.
+- **One key per entry:** no two entries share a full key, and a gap shares its (`entity`, `aspect`) with no other entry. Entities that fold to one name, or share an alias, count as the same. Where two planted behaviours would share a key, tell them apart by a `target_id` or `rule` the product holds, or plant only one.
+
 ## Rules
 
 - **Fairness:** apart from what you planted, every behaviour must be draftable as it stands, with no other rule clash and no other missing fact. Before you return, read the intake as a careful analyst would and ask what they would raise. Anything you didn't plant is a fault in the task.
-- **No two entries share a key or an alias.** One AC or question must match one entry only.
 - **Everything is synthetic:** invented names and values only. No personal data, no secret-like strings (the output is redaction-checked, S-SEC-004).
 - **No plant may show:** no "TBD", "TODO", "unclear", and nothing that says it's a test, eval, seed or trap.
 
@@ -67,7 +76,8 @@ The harness refuses a task unless (S-GEN-067):
 - the gap and conflict counts equal the plan;
 - every entry's `location` is the heading of a section of the ticket;
 - the ticket names the entity of every expected behaviour and gap (or of one of its aliases);
-- no two expected behaviours or gaps share a key or an alias;
+- one key per entry, as above: no shared full key, no gap sharing its (entity, aspect), entities compared through aliases;
+- the keys don't mix v1 and v2, every `aspect` is on the list, no entry has more than 6 aliases, and every `rule` in a key is active;
 - each conflict's rule is active on the base or in your overlay;
 - overlay rules are new, well-formed and active;
 - no `corrected_text` of a gap or conflict, and no telltale word, is in the ticket or the overlay;
