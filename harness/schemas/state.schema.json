@@ -111,14 +111,31 @@
                    "pattern": "^((REQ|ADR|CMP|IF|QAS|R|A|Q|INT|DC)-[0-9]{3,}(/(AC|C)-[0-9]{3,})?|IF-[0-9]{3,}@[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4})$"},
     "candidate_id": {"type": "string", "pattern": "^DC-[0-9]{3,}$"},
     "key": {
-      "type": ["object", "null"],
-      "additionalProperties": false,
-      "required": ["entity", "target_id", "attribute"],
-      "properties": {
-        "entity": {"type": "string", "maxLength": 300},
-        "target_id": {"type": ["string", "null"], "maxLength": 300},
-        "attribute": {"type": "string", "maxLength": 300}
-      }
+      "description": "A question's or assumption's key as the agent wrote it: v1 {entity, target_id, attribute}, or v2 {entity, aspect?, target_id?, rule?} (S-BA-064; a question of kind intent, scope, priority or terms may leave aspect out). The agent's output schema checks the values; this only bounds them.",
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["entity", "target_id", "attribute"],
+          "properties": {
+            "entity": {"type": "string", "maxLength": 300},
+            "target_id": {"type": ["string", "null"], "maxLength": 300},
+            "attribute": {"type": "string", "maxLength": 300}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["entity"],
+          "properties": {
+            "entity": {"type": "string", "maxLength": 300},
+            "aspect": {"type": "string", "maxLength": 40},
+            "target_id": {"type": "string", "maxLength": 300},
+            "rule": {"type": "string", "maxLength": 40}
+          }
+        }
+      ]
     }
   }
 }
