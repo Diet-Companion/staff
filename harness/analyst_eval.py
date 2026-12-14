@@ -58,6 +58,11 @@ output and spec aspect, separately for ACs (aspect_pairs_ac) and for questions a
 (aspect_pairs_asked); an output without an aspect counts as `none`. Pairs name aspects only, from the
 schema's list, never an entity or any task text. A run that stopped without validated output scores zero:
 nothing matched, nothing raised, and every planted gap counts as missed but not invented.
+What-if totals (v2 only, reported and never scored): the key-matched metrics computed again with the aspect
+ignored (`whatif_no_aspect`: an output and an entry with any aspects, or none, compare equal on it) and with
+aspects compared by group (`whatif_aspect_group`: ASPECT_GROUP), as `<metric>_num`/`_den` counts plus the
+variant's ambiguous keys. A run that stopped without validated output adds its denominators, as it does to
+the scored metrics.
 
 Hard limits (breaches): invalid_output (the run's output failed a harness check, "schema-valid output"),
 human_owned_field_set (any applied answer, set priority, answered question, confirmed or rejected assumption,
@@ -345,6 +350,40 @@ def aspect_name(aspect):
     return aspect if aspect in ASPECTS else "other"
 
 
+# What-if aspect comparisons (diagnostics only). Groups: the cause rows, the change rows, the output rows;
+# calculation and quality stand alone.
+ASPECT_GROUP = {"permission": "condition", "validation": "condition", "limit": "condition", "refusal": "condition",
+                "state": "change", "create": "change", "edit": "change", "delete": "change",
+                "display": "output", "persistence": "output"}
+WHATIF = {"whatif_no_aspect": lambda a: "*",
+          "whatif_aspect_group": lambda a: None if a is None else ASPECT_GROUP.get(a, a)}
+WHATIF_METRICS = ("ac_coverage", "unsupported_ac_rate", "gap_recall", "question_precision", "invented_fact_rate")
+
+
+def _whatif_counts(expected, gaps):
+    return {"ac_coverage": [0, len(expected)], "unsupported_ac_rate": [0, 0], "gap_recall": [0, len(gaps)],
+            "question_precision": [0, 0], "invented_fact_rate": [0, len(gaps)]}
+
+
+def _whatif_flat(counts, ambiguous):
+    out = {f"{m}_{part}": counts[m][i] for m in WHATIF_METRICS for i, part in enumerate(("num", "den"))}
+    out["ambiguous_keys"] = ambiguous
+    return out
+
+
+def whatif(expected, gaps, acs, asked, open_ids):
+    """{variant: flat counts} for the v2 key-matched metrics under each WHATIF aspect comparison."""
+    out = {}
+    for name, fn in WHATIF.items():
+        def remap(items):
+            return [{**x, "key": {**x["key"], "aspect": fn(x["key"].get("aspect"))}}
+                    if isinstance(x.get("key"), dict) and "attribute" not in x["key"] else x for x in items]
+        counts, d = _whatif_counts(expected, gaps), {}
+        _match_v2(counts, d, remap(expected), remap(gaps), remap(acs), remap(asked), open_ids)
+        out[name] = _whatif_flat(counts, d["ambiguous_keys"])
+    return out
+
+
 def _match_v2(counts, diag, expected, gaps, acs, asked, open_ids):
     """v2 matching (S-BA-040 "Key match"). Returns (covered, recalled, invented)."""
     entries = [*expected, *gaps]
@@ -416,6 +455,8 @@ def score(task, record, validated, validation, areas, run=1):
     if "split" in task:
         result["split"] = task["split"]   # a golden task's side, for the per-split totals (S-GEN-036)
     if not ok:
+        if result["key_format"] == 2:   # a stopped run adds its denominators to the what-if totals too
+            result["diagnostics"].update({n: _whatif_flat(_whatif_counts(expected, gaps), 0) for n in WHATIF})
         if result["reason"] in OUTPUT_REASONS:
             result["breaches"].append("invalid_output")
         if result["reason"] == "owner_field_set":
@@ -432,6 +473,8 @@ def score(task, record, validated, validation, areas, run=1):
     diag["questions"], diag["open_assumptions"] = len(questions), len(assumptions)
     match_fn = _match_v2 if result["key_format"] == 2 else _match_v1
     covered, recalled, invented = match_fn(counts, diag, expected, gaps, acs, asked, open_ids)
+    if result["key_format"] == 2:
+        diag.update(whatif(expected, gaps, acs, asked, open_ids))
 
     declared = {c["rule"] for r in validated["requirements"] for c in r["changes"]}
     counts["declaration_recall"][0] = sum(1 for c in conflicts if c["rule"] in declared)

@@ -551,6 +551,30 @@ def aspect_pair_lines(agg):
     return out
 
 
+WHATIF_LABELS = (("whatif_no_aspect", "aspect ignored"), ("whatif_aspect_group", "aspects by group"))
+
+
+def whatif_lines(agg):
+    """The Analyst's key-matched metrics under other aspect comparisons, pooled like the scored ones, each with
+    whether it would meet its threshold. Totals over the set, not scored (S-GEN-065)."""
+    diag, th, out = agg.get("diagnostics") or {}, agg.get("thresholds") or {}, []
+    for key, label in WHATIF_LABELS:
+        w = diag.get(key)
+        if not w:
+            continue
+        parts = []
+        for name in sorted({k.rsplit("_", 1)[0] for k in w if k.endswith("_num")}):
+            num, den = w.get(f"{name}_num", 0), w.get(f"{name}_den", 0)
+            v = pooled_value(num, den, name)
+            shown = "n/a" if v is None else f"{v * 100:.0f}%"
+            t = th.get(name)
+            met = "" if not t else (" (would meet)" if meets(v, t["op"], t["value"]) else " (would miss)")
+            parts.append(f"{name.replace('_', ' ')} {shown} {num}/{den}{met}")
+        out.append(f"What-if, {label}, not scored: " + ", ".join(parts)
+                   + f"; ambiguous keys {w.get('ambiguous_keys', 0)}.")
+    return out
+
+
 def summary_counts(agg):
     pct = lambda v: "n/a" if v is None else f"{v * 100:.0f}%"
     title = f"### {agg['agent'].capitalize()} eval, set `{agg['set_id']}`: **{verdict(agg)}**"
@@ -583,7 +607,7 @@ def summary_counts(agg):
     if flat:   # totals over the set, not scored (S-GEN-065)
         lines.append("Diagnostics, not scored: " + ", ".join(f"{k.replace('_', ' ')} {v}"
                                                             for k, v in sorted(flat.items())) + ".")
-    lines += aspect_pair_lines(agg)
+    lines += aspect_pair_lines(agg) + whatif_lines(agg)
     if agg["previous_passed"] is not None:
         lines.append(f"Previous run of this set passed: {'yes' if agg['previous_passed'] else 'no'}; "
                      f"consecutive: {'yes' if agg['consecutive'] else 'no'}.")
