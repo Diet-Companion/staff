@@ -22,6 +22,7 @@ REASONS = {
     "model_error", "usage_limit", "no_output", "output_not_json", "schema_invalid",
     "multiple_epics", "parent_mismatch", "blocking_order", "duplicate_id",
     "ac_id_mismatch", "recommended_not_option", "unknown_area", "stage_violation", "revision_rewritten",
+    "key_invalid",
     # reviewer output (validate_output.py --agent reviewer)
     "type_mismatch", "target_mismatch", "sha_mismatch", "finding_id_invalid", "severity_order",
     "unknown_finding",
@@ -63,7 +64,7 @@ OUTPUT_REFUSALS = frozenset({
     "no_output", "output_not_json", "schema_invalid",
     # analyst
     "multiple_epics", "parent_mismatch", "blocking_order", "duplicate_id", "ac_id_mismatch",
-    "recommended_not_option", "unknown_area", "stage_violation", "revision_rewritten",
+    "recommended_not_option", "unknown_area", "stage_violation", "revision_rewritten", "key_invalid",
     # reviewer
     "type_mismatch", "target_mismatch", "sha_mismatch", "finding_id_invalid", "severity_order", "unknown_finding",
     # architect
