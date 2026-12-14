@@ -56,10 +56,26 @@ Before you write anything, read:
 
 A key is `{entity, aspect, target_id?, rule?}`, built only from things a writer picks, never from a phrase. Scoring compares only these fields: `entity` after folding case, separators and plurals, or through an alias; `aspect` exactly; `target_id` and `rule` exactly, wherever you set them. So every careful writer must arrive at your key.
 - **`entity`:** the one thing the behaviour is about, named as in the product-core glossary, or in the intake's own words when the capability brings a new thing. **It appears in the ticket text**, so the Analyst can use the same name. `aliases` lists up to 6 other names for that entity a careful analyst could fairly use: a glossary synonym, the intake's other word for it. They are names only, never another entry's entity.
-- **`aspect`:** one value of this list, picked in this order:
-  1. every AC of a quality requirement is `quality`;
-  2. an AC that enforces one condition, an active rule's or one the intake proposes, takes the row of what the condition tests, whatever the AC's own outcome or kind: the actor's role `permission` (only when another role gets a different outcome), one input's own value or format `validation`, a count, size, rate or spend `limit`, the state the operation meets `refusal`, a formula `calculation`, a status change `state`. So the positive, negative and boundary ACs of one rule share a key;
-  3. otherwise the first that fits: `create`, `edit`, `delete` (the plain effect on one entity), `display` (what is shown or returned), `persistence` (what is kept, how long, across sessions).
+- **`aspect`:** one value of this list. It names what the outcome depends on, never the outcome itself, so the AC where an input is accepted and the AC where it is refused take the same aspect.
+
+  | `aspect` | The AC is about | Example (all ACs here share the aspect) |
+  | --- | --- | --- |
+  | `quality` | A measurable target of a `quality` requirement: every AC of one | Search answers within 2 s |
+  | `permission` | An operation allowed or refused because of the acting user's role. Only when another role gets a different outcome; a role that `given` names only as the actor doesn't count | A viewer can't delete a product; an editor can |
+  | `validation` | An operation allowed or refused because of one input's own value or format, uniqueness included | 901 kcal per 100 g is refused; exactly 900 is accepted |
+  | `limit` | An operation allowed, warned or refused because of a count, size, rate or spend across items or time | The 21st product of a day is refused; the 20th is accepted |
+  | `refusal` | An operation allowed or refused because of the state it meets (open or closed, present or missing, in use) | A closed day's log can't be edited; an open day's can |
+  | `calculation` | A derived value: a total, a rounding, a conversion | The day's total is the sum of its entries |
+  | `state` | A status change itself, not what it later allows or blocks (that is `refusal`) | Closing a day sets it to closed |
+  | `create`, `edit`, `delete` | The plain effect of adding, changing or removing one `entity`, when no row above applies | A saved product appears in the catalog |
+  | `display` | What is shown or returned for reading: content, order, empty state, messages | An empty catalog shows the empty state |
+  | `persistence` | What is kept, for how long, and across sessions or devices | A draft survives a restart |
+
+  Pick in this order:
+  1. every AC of a `quality` requirement is `quality`;
+  2. an AC that enforces one condition, an active rule's or one proposed in `changes`, takes the row of what the condition tests: the actor's role `permission`, one input `validation`, a count, size, rate or spend `limit`, a state `refusal`, a formula `calculation`, a status change `state`. This holds whatever the AC's own outcome or `kind`, so the positive, negative and boundary ACs of one rule share a key. The rule's `type` doesn't decide it: a validation rule may test an input, a cap or a state;
+  3. otherwise the first row that fits, top to bottom.
+- **Same rules as the Analyst:** the `aspect` bullet above is the Analyst's requirements skill, word for word, so you and the Analyst pick from one text. A condition "proposed in `changes`" is one the intake proposes, such as the changed behaviour of your conflict.
 - **`target_id`:** only an identifier the product already has (an interface spec's operation, error, event or UI element), the first that applies: the error the outcome returns, the event it emits, the operation called, the element acted on. Leave it out when none exists yet, which is usual for a new capability.
 - **`rule`:** the R-ID of the one active rule the AC is written against: the rule whose condition it enforces; on your conflict, the conflicting rule's R-ID for every entry of the changed behaviour. Leave it out when no active rule applies. A `rule` must be active on the base or in your overlay.
 - **One key per entry:** no two entries share a full key, and a gap shares its (`entity`, `aspect`) with no other entry. Entities that fold to one name, or share an alias, count as the same. Where two planted behaviours would share a key, tell them apart by a `target_id` or `rule` the product holds, or plant only one.
