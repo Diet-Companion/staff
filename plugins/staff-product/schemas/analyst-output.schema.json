@@ -646,6 +646,12 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "key", "kind", "blocks", "blocking", "text", "options", "recommended", "priority"],
+      "if": {
+        "description": "Only a question that settles no behaviour (kind intent, scope, priority or terms) may leave the key's aspect out (S-BA-064).",
+        "required": ["kind"],
+        "properties": { "kind": { "enum": ["acceptance_criteria", "rules", "changes", "quality", "permissions"] } }
+      },
+      "then": { "properties": { "key": { "$ref": "#/$defs/key" } } },
       "properties": {
         "id": { "$ref": "#/$defs/question_id" },
         "kind": {
