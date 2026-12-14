@@ -53,8 +53,11 @@ ambiguous choice is a miss (S-GEN-041). A v1 output key matches nothing in a v2 
 entry, and each is supported; an expected entry with `needs_negative` is covered only when one of its ACs is
 negative or boundary. Near misses, reported and never scored: each output that matches no entry but would match
 one but for exactly one field is counted once per such field, as aspect_near_miss, target_near_miss or
-rule_near_miss. A run that stopped without validated output scores zero: nothing matched, nothing
-raised, and every planted gap counts as missed but not invented.
+rule_near_miss. The aspect near misses are also counted by pair, `<spec aspect>><output aspect>`, once per
+output and spec aspect, separately for ACs (aspect_pairs_ac) and for questions and assumptions
+(aspect_pairs_asked); an output without an aspect counts as `none`. Pairs name aspects only, from the
+schema's list, never an entity or any task text. A run that stopped without validated output scores zero:
+nothing matched, nothing raised, and every planted gap counts as missed but not invented.
 
 Hard limits (breaches): invalid_output (the run's output failed a harness check, "schema-valid output"),
 human_owned_field_set (any applied answer, set priority, answered question, confirmed or rejected assumption,
@@ -335,6 +338,13 @@ def _match_v1(counts, diag, expected, gaps, acs, asked, open_ids):
     return covered, recalled, invented
 
 
+def aspect_name(aspect):
+    """An aspect for the pair diagnostics: one of the schema's list, `none` when unset, else `other`."""
+    if aspect is None:
+        return "none"
+    return aspect if aspect in ASPECTS else "other"
+
+
 def _match_v2(counts, diag, expected, gaps, acs, asked, open_ids):
     """v2 matching (S-BA-040 "Key match"). Returns (covered, recalled, invented)."""
     entries = [*expected, *gaps]
@@ -362,15 +372,22 @@ def _match_v2(counts, diag, expected, gaps, acs, asked, open_ids):
     # one field, counted once per such field. Ambiguous outputs are counted on their own.
     diag.update({v: 0 for v in NEAR_MISS.values()})
     diag["ambiguous_keys"] = 0
-    for out, m in [*ac_m, *asked_m]:
-        if m is not None:
-            continue
-        misses = [v2_misses(out["key"], e["key"], e.get("aliases") or ()) for e in entries]
-        if any(d == set() for d in misses):
-            diag["ambiguous_keys"] += 1
-            continue
-        for field in sorted({next(iter(d)) for d in misses if d is not None and len(d) == 1} & set(NEAR_MISS)):
-            diag[NEAR_MISS[field]] += 1
+    diag["aspect_pairs_ac"], diag["aspect_pairs_asked"] = {}, {}
+    for pairs, outs in ((diag["aspect_pairs_ac"], ac_m), (diag["aspect_pairs_asked"], asked_m)):
+        for out, m in outs:
+            if m is not None:
+                continue
+            misses = [v2_misses(out["key"], e["key"], e.get("aliases") or ()) for e in entries]
+            if any(d == set() for d in misses):
+                diag["ambiguous_keys"] += 1
+                continue
+            for field in sorted({next(iter(d)) for d in misses if d is not None and len(d) == 1} & set(NEAR_MISS)):
+                diag[NEAR_MISS[field]] += 1
+            # Which aspect the spec planted and which the output picked, for the aspect-only near misses.
+            wants = {aspect_name(e["key"].get("aspect")) for e, d in zip(entries, misses) if d == {"aspect"}}
+            mine = aspect_name((out.get("key") or {}).get("aspect")) if wants else None
+            for want in sorted(wants):
+                pairs[f"{want}>{mine}"] = pairs.get(f"{want}>{mine}", 0) + 1
 
     recalled_ids = {g["id"] for g in recalled}
     invented = [g for g in gaps if g["id"] not in recalled_ids
