@@ -140,6 +140,40 @@ class ScoreV2Test(unittest.TestCase):
                                 "state > edit 4, create > display 2, limit > display 2."])
         self.assertNotIn("questions and assumptions (spec", summary_counts(agg))   # none asked: no line
 
+    def test_whatif_aspect_ignored_and_grouped(self):
+        acs = [ac(1, k2("product", "limit", rule="R-002"), "negative"),   # E3 is validation: same group
+               ac(2, k2("item", "edit"))]                                 # E2 state (change), gap permission
+        r = self.score(output(acs))
+        self.assertEqual((r["counts"]["ac_coverage"], r["counts"]["unsupported_ac_rate"]), ([0, 3], [2, 2]))
+        ignored, grouped = r["diagnostics"]["whatif_no_aspect"], r["diagnostics"]["whatif_aspect_group"]
+        # Aspect ignored: AC-001 matches E3; AC-002 names item, which two entries share: ambiguous, a miss.
+        self.assertEqual((ignored["ac_coverage_num"], ignored["ac_coverage_den"], ignored["unsupported_ac_rate_num"],
+                          ignored["ambiguous_keys"]), (1, 3, 1, 1))
+        # By group: limit and validation are both conditions; edit and state are both changes.
+        self.assertEqual((grouped["ac_coverage_num"], grouped["unsupported_ac_rate_num"], grouped["ambiguous_keys"]),
+                         (2, 0, 0))
+        self.assertEqual(r["counts"]["ac_coverage"], [0, 3])                     # the scored counts don't move
+
+    def test_whatif_on_a_stopped_run_adds_denominators(self):
+        stopped = {"status": "completed", "validation": {"ok": False, "reason": "schema_invalid"}}
+        r = score(copy.deepcopy(v2_task()), stopped, None, None, AREAS)
+        w = r["diagnostics"]["whatif_no_aspect"]
+        self.assertEqual((w["ac_coverage_num"], w["ac_coverage_den"], w["gap_recall_den"]), (0, 3, 2))
+
+    def test_whatif_on_the_summary(self):
+        acs = [ac(1, k2("product", "limit", rule="R-002"), "negative"), ac(2, k2("item", "edit"))]
+        t = v2_task()
+        t["set"], t["split"] = "golden", "hidden"
+        results = [score(copy.deepcopy(t), OK, output(acs), None, AREAS, run=n) for n in (1, 2)]
+        text = summary_counts(aggregate_counts(results, "set-1", "analyst", "a" * 40, "m"))
+        ignored = [x for x in text.splitlines() if x.startswith("What-if, aspect ignored")]
+        grouped = [x for x in text.splitlines() if x.startswith("What-if, aspects by group")]
+        self.assertEqual(len(ignored), 1)
+        self.assertIn("ac coverage 33% 2/6 (would", ignored[0])
+        self.assertTrue(ignored[0].endswith("; ambiguous keys 2."))
+        self.assertIn("ac coverage 67% 4/6 (would", grouped[0])
+        self.assertIn("unsupported ac rate 0% 0/4", grouped[0])
+
     def test_gap_ac_under_assumption_and_invented(self):
         under = output(GOOD_ACS + [ac(5, k2("shopping list", "limit"), cites=["A-001"])], *GOOD_ASKED)
         r = self.score(under)
