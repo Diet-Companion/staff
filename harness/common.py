@@ -51,6 +51,8 @@ REASONS = {
     "window_invalid",
     # agent state on tickets (state_comment.py; S-GEN-082)
     "state_question_missing", "state_too_large", "candidate_invalid",
+    # spec format versions (eval_format.py; S-GEN-036)
+    "format_mismatch",
 }
 
 
