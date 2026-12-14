@@ -1,0 +1,9 @@
+# Spec format versions per agent (S-GEN-036). Human-only (S-GEN-025).
+# The eval runner and the seeding run's spec check read this from staff main.
+# The plugin manifest's spec_formats names the version each agent's skill writes;
+# a run whose set and skill versions differ is refused (format_mismatch).
+version: 1
+agents:
+  analyst:
+    - {version: 1, decision: "docs/decisions.md, 2026-12-12, Analyst eval build"}
+    - {version: 2, decision: "docs/decisions.md, 2026-12-13, key vocabulary"}
