@@ -1,9 +1,10 @@
 {
   "plugin": "staff-product",
-  "version": 1,
+  "version": 2,
   "decisions": [
     "S-GEN-074",
-    "S-BA-058"
+    "S-BA-058",
+    "S-BA-064"
   ],
   "agents": [
     "analyst",
@@ -42,6 +43,24 @@
         "id.not_run": {}
       }
     },
+    "BA: Key": {
+      "role": "BA",
+      "built": false,
+      "refs": [
+        "S-BA-051",
+        "S-BA-058",
+        "S-BA-064"
+      ],
+      "codes": {
+        "key.v1_added": {},
+        "key.unknown_entity": {},
+        "key.entity_pending": {
+          "pass_reason": true
+        },
+        "key.rule_uncited": {},
+        "key.not_run": {}
+      }
+    },
     "staff/ready-gate": {
       "role": "BA",
       "built": true,
@@ -50,7 +69,8 @@
         "S-BA-053",
         "S-BA-017",
         "S-BA-051",
-        "S-BA-058"
+        "S-BA-058",
+        "S-BA-064"
       ],
       "codes": {
         "lifecycle.no_transition": {},
@@ -62,7 +82,8 @@
         "ready.no_review": {},
         "ready.undisposed": {},
         "lifecycle.not_run": {},
-        "ready.not_run": {}
+        "ready.not_run": {},
+        "lifecycle.acs_mismatch": {}
       }
     },
     "BA: Trace, PR part": {
@@ -232,10 +253,14 @@
         "S-BA-037",
         "S-BA-044",
         "S-BA-049",
-        "S-BA-058"
+        "S-BA-058",
+        "S-BA-064"
       ],
       "codes": {
         "ba.over_limit": {
+          "scope": "output"
+        },
+        "ba.key_invalid": {
           "scope": "output"
         }
       }

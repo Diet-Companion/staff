@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:staff:staff-product:analyst-output:1.0.0",
+  "$id": "urn:staff:staff-product:analyst-output:2.0.0",
   "title": "Analyst read-stage output",
   "description": "Structured output of the BA Analyst read stage (S-BA-037). The staff-core harness validates it and rejects any action outside the allowed set (S-SEC-002, S-SEC-003). Free-text fields are quoted data, at most 2,000 characters each (S-SEC-002). Requirement and AC fields follow S-BA-006 and S-BA-007; IDs follow S-BA-005.",
   "type": "object",
@@ -246,7 +246,21 @@
       "items": { "$ref": "#/$defs/ref" }
     },
     "key": {
-      "description": "What an AC, question or assumption is about (S-BA-007). Names come from the product-core glossary, the interface specs or the requirement's terms.",
+      "description": "What an AC or assumption is about. Either key version is valid in a file (S-BA-064, Migration): v1 stays on ACs already on main until they retire; everything added is v2, which the key check enforces.",
+      "anyOf": [
+        { "$ref": "#/$defs/key_v1" },
+        { "$ref": "#/$defs/key_v2" }
+      ]
+    },
+    "question_key": {
+      "description": "What a question is about. As `key`, except that a v2 question key may leave `aspect` out when the question settles no behaviour (kind intent, scope, priority or terms; S-BA-064).",
+      "anyOf": [
+        { "$ref": "#/$defs/key_v1" },
+        { "$ref": "#/$defs/key_v2_open" }
+      ]
+    },
+    "key_v1": {
+      "description": "Key v1 (S-BA-007): kept on ACs, questions and assumptions already on main until they retire. Names come from the product-core glossary, the interface specs or the requirement's terms.",
       "type": "object",
       "additionalProperties": false,
       "required": ["entity", "target_id", "attribute"],
@@ -259,6 +273,48 @@
         },
         "attribute": { "$ref": "#/$defs/short_text" }
       }
+    },
+    "key_v2": {
+      "description": "Key v2 (S-BA-064): built from picked values, never from a phrase. Not unique: only the AC ID identifies an AC.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity", "aspect"],
+      "properties": {
+        "entity": { "$ref": "#/$defs/key_entity" },
+        "aspect": { "$ref": "#/$defs/aspect" },
+        "target_id": { "$ref": "#/$defs/key_target_id" },
+        "rule": { "$ref": "#/$defs/key_rule" }
+      }
+    },
+    "key_v2_open": {
+      "description": "Key v2 for a question; `aspect` is required except for kind intent, scope, priority or terms, which the key check enforces (S-BA-064).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entity"],
+      "properties": {
+        "entity": { "$ref": "#/$defs/key_entity" },
+        "aspect": { "$ref": "#/$defs/aspect" },
+        "target_id": { "$ref": "#/$defs/key_target_id" },
+        "rule": { "$ref": "#/$defs/key_rule" }
+      }
+    },
+    "key_entity": {
+      "description": "The one thing the behaviour is about: a term of the product-core glossary or of the `terms` of a live requirement, this one included (S-BA-064).",
+      "$ref": "#/$defs/short_text"
+    },
+    "aspect": {
+      "description": "What the outcome depends on, never the outcome itself (S-BA-064). Pick order: every AC of a quality requirement is quality; every AC that enforces one condition takes that condition's row; otherwise the first row that fits, top to bottom. Staff-level list; only the human changes it, through a schema release.",
+      "enum": ["quality", "permission", "validation", "limit", "refusal", "calculation", "state", "create", "edit", "delete", "display", "persistence"]
+    },
+    "key_target_id": {
+      "description": "One S-TESTAB-005 identifier the product already has, the first that applies: the error the `then` returns, the event it emits, the operation the `when` calls, the UI element it acts on. Left out when none exists yet.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "key_rule": {
+      "description": "The R-ID of the one active rule the AC is written against (under a `modify` change, the rule being modified). Also in the AC's `cites`. Left out for a rule proposed with kind add, or behaviour after a retire.",
+      "$ref": "#/$defs/rule_id"
     },
     "none_with_reason": {
       "type": "object",
@@ -315,7 +371,7 @@
       "required": ["id", "key", "status", "blocking"],
       "properties": {
         "id": { "$ref": "#/$defs/question_id" },
-        "key": { "$ref": "#/$defs/key" },
+        "key": { "$ref": "#/$defs/question_key" },
         "status": {
           "description": "answered is human-owned (S-BA-015).",
           "enum": ["open", "answered"]
@@ -523,6 +579,16 @@
                 "type": "array",
                 "items": { "$ref": "#/$defs/ac_id" }
               },
+              "acs": {
+                "description": "The ACs this change retires and adds, as full AC IDs of this requirement (S-BA-064, Replacement record). Set on a new entry whose change retires or adds ACs; never added to an entry already on main. The lifecycle check compares it with the PR's diff (lifecycle.acs_mismatch).",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["retired", "added"],
+                "properties": {
+                  "retired": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/ac_id" } },
+                  "added": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/ac_id" } }
+                }
+              },
               "defect": {
                 "description": "Set when the change repairs a human-confirmed requirement defect (S-BA-048).",
                 "type": "object",
@@ -586,7 +652,7 @@
           "description": "The S-BA-006 field the answer settles (S-BA-014; staff-product code list `questions.analyst`). The harvest reads it for recommendation overrides (S-GEN-074, S-GEN-075).",
           "enum": ["intent", "scope", "acceptance_criteria", "rules", "changes", "terms", "quality", "permissions", "priority"]
         },
-        "key": { "$ref": "#/$defs/key" },
+        "key": { "$ref": "#/$defs/question_key" },
         "blocks": {
           "description": "The REQ or AC IDs this question blocks.",
           "type": "array",
