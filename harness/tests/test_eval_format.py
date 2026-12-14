@@ -40,8 +40,8 @@ class FormatListTest(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(HarnessError):
                 load_formats(write(d, "bad.yml", bad))
 
-    def test_the_analyst_manifest_declares_v1_until_its_v2_skill(self):
-        self.assertEqual(declared(STAFF, "analyst"), 1)
+    def test_the_analyst_manifest_declares_v2_with_its_v2_skill(self):
+        self.assertEqual(declared(STAFF, "analyst"), 2)
         self.assertIsNone(declared(STAFF, "architect"))
 
     def test_check(self):
@@ -64,12 +64,12 @@ class FormatListTest(unittest.TestCase):
     def test_cli(self):
         d = tempfile.mkdtemp()
         os.makedirs(os.path.join(d, "tasks"))
-        write(os.path.join(d, "tasks"), "t.json", json.dumps(TASK))
+        write(os.path.join(d, "tasks"), "t.json", json.dumps(v2_task()))
         args = ["check", "--formats", write(d, "f.yml", FORMATS), "--staff", STAFF, "--agent", "analyst",
                 "--tasks", os.path.join(d, "tasks")]
         res = run_cli("eval_format.py", *args)
-        self.assertEqual((res.returncode, json.loads(res.stdout)), (0, {"agent": "analyst", "spec_format": 1}))
-        write(os.path.join(d, "tasks"), "t.json", json.dumps(v2_task()))
+        self.assertEqual((res.returncode, json.loads(res.stdout)), (0, {"agent": "analyst", "spec_format": 2}))
+        write(os.path.join(d, "tasks"), "t.json", json.dumps(TASK))         # a v1 set against the v2 skill
         res = run_cli("eval_format.py", *args)
         self.assertNotEqual(res.returncode, 0)
         self.assertNotIn("shopping", res.stdout + res.stderr)          # nothing from the task is printed

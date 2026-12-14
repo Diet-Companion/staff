@@ -19,7 +19,7 @@ Source: `docs/strategy/roles/business-analyst.md`. Output fields are in `schemas
 - **At most 7 questions** *(starting value)*.
 - **Order:** questions that block the ready gate first. Then the rest, ordered by how many ACs each affects. Set `priority` 1..n in that order.
 - **Form of each question:**
-  - names the REQ or AC IDs it blocks (`blocks`) and carries its `key` `{entity, target_id, attribute}`;
+  - names the REQ or AC IDs it blocks (`blocks`) and carries its `key` `{entity, aspect, target_id?, rule?}`: the key the blocked AC would carry once the answer is known (requirements skill, Keys, S-BA-064). A question of `kind` `intent`, `scope`, `priority` or `terms` may leave `aspect` out;
   - sets `kind`, the S-BA-006 field its answer settles: `intent`, `scope`, `acceptance_criteria`, `rules`, `changes`, `terms`, `quality`, `permissions` or `priority`;
   - gives 2 to 4 concrete options and one recommended option;
   - is closed-form where possible: "Which of these?", not "What do you think about...?";
@@ -28,8 +28,10 @@ Source: `docs/strategy/roles/business-analyst.md`. Output fields are in `schemas
 
 A good question:
 
-> Q-003 (blocks REQ-012/AC-004; key: {entity: order, target_id: null, attribute: cancellation window}). How long after placing an order may a customer cancel it?
-> a) Until it ships. b) 24 hours. c) Never, only support can cancel. Recommended: a.
+> Q-003 (blocks REQ-012/AC-004; key: {entity: order, aspect: refusal}). May a customer cancel an order that has already shipped?
+> a) No: only an order that hasn't shipped can be cancelled. b) Yes, until it is delivered. Recommended: a.
+
+The aspect is `refusal` because the answer turns on the state the order is in, not on what the cancel does.
 
 A bad question: "Can you tell me more about cancellations?" It names nothing it blocks, has no options, and can't be answered in one line.
 
