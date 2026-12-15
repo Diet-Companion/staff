@@ -44,7 +44,8 @@ PR_NOTE = "Stage 2: the tests are in {pr}. Review and merge them there (S-GEN-05
 PR_MISSING_NOTE = "Stage 2: the tests passed the work sandbox, but no PR was opened. See the run's logs."
 NO_PR_NOTE = "Stage 2: no PR, because the tests didn't pass the work sandbox."
 DEFECT_NOTE = ("The diff check keeps this PR blocked while an expected failure has no defect ticket (S-QA-009). Open one "
-               "for each, then write `// defect: #<number>` right above the test.")
+               "for each, then answer on the ticket with `/qa` after a comment that gives its number: the next round writes "
+               "`// defect: #<number>` right above the test.")
 
 
 def render_files(applied, proposed):
