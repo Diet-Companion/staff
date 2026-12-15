@@ -1,0 +1,89 @@
+import unittest
+
+import helpers  # noqa: F401 (puts harness/ on the path)
+import mutation as M
+
+PATCH = """diff --git a/backend/src/a.ts b/backend/src/a.ts
+--- a/backend/src/a.ts
++++ b/backend/src/a.ts
+@@ -30,3 +30,3 @@ export function f() {
+-  return 1;
++  return 2;
+@@ -45 +45 @@
+-x
++y
+diff --git a/backend/src/a.test.ts b/backend/src/a.test.ts
+--- a/backend/src/a.test.ts
++++ b/backend/src/a.test.ts
+@@ -1,2 +1,2 @@
+-a
++b
+diff --git a/backend/src/new.ts b/backend/src/new.ts
+--- /dev/null
++++ b/backend/src/new.ts
+@@ -0,0 +1,2 @@
++n
+diff --git a/docs/x.md b/docs/x.md
+--- a/docs/x.md
++++ b/docs/x.md
+@@ -3,1 +3,1 @@
+-a
++b
+"""
+
+
+def mutant(line, col, status, mutator="EqualityOperator", static=False):
+    return {"id": f"{line}-{col}", "mutatorName": mutator, "replacement": "!==", "status": status, "static": static,
+            "location": {"start": {"line": line, "column": col}, "end": {"line": line, "column": col + 5}}}
+
+
+class MutationTest(unittest.TestCase):
+    def test_seed_ranges(self):
+        # Source files only; the two hunks of a.ts merge once widened by 10 lines; new files and tests left out.
+        self.assertEqual(M.seed_ranges(PATCH), {"backend/src/a.ts": [(20, 55)]})
+        self.assertEqual(M.seed_ranges(PATCH, context=2), {"backend/src/a.ts": [(28, 34), (43, 47)]})
+        self.assertEqual(M.patterns_for_ranges({"b.ts": [(1, 3)], "a.ts": [(5, 9), (20, 30)]}),
+                         ["a.ts:5-9", "a.ts:20-30", "b.ts:1-3"])
+
+    def test_mutants_keep_static_and_drop_unrun(self):
+        report = {"files": {"a.ts": {"mutants": [mutant(1, 1, "Killed", static=True), mutant(2, 1, "Survived"),
+                                                 mutant(3, 1, "CompileError"), mutant(4, 1, "Ignored"),
+                                                 mutant(5, 1, "NoCoverage")]}}}
+        got = M.mutants(report)
+        self.assertEqual(sorted(s for s in got.values()), ["Killed", "NoCoverage", "Survived"])
+
+    def test_counted_is_capped_and_stable(self):
+        strong = {("a.ts", i, 1, i, 6, "X", "y"): ("Killed" if i % 3 else "Survived") for i in range(1, 121)}
+        strong[("a.ts", 999, 1, 999, 6, "X", "y")] = "Timeout"
+        chosen = M.counted(strong)
+        self.assertEqual(len(chosen), M.MAX_COUNTED)
+        self.assertTrue(all(strong[k] in M.KILLED for k in chosen))
+        self.assertEqual(chosen, M.counted(dict(reversed(list(strong.items())))))   # order of the report doesn't matter
+        self.assertEqual(len(M.counted({k: v for k, v in list(strong.items())[:6]})), 4)
+
+    def test_kill_rate(self):
+        k = [("a.ts", i, 1, i, 6, "X", "y") for i in range(4)]
+        strong = {k[0]: "Killed", k[1]: "Timeout", k[2]: "Survived", k[3]: "NoCoverage"}
+        rate, diag = M.kill_rate(strong, {k[0]: "Survived", k[1]: "Killed", k[2]: "Killed"})
+        self.assertEqual(rate, [1, 2])
+        self.assertEqual(diag, {"mutants_generated": 4, "mutants_strong_killed": 2, "mutants_counted": 2,
+                                "mutants_not_rerun": 0})
+        self.assertEqual(M.kill_rate(strong, {})[0], [0, 2])
+        self.assertEqual(M.kill_rate({}, {})[0], [0, 0])
+
+    def test_configs(self):
+        conf = M.stryker_config(["a.ts:1-9"], "/w/r.json")
+        self.assertEqual((conf["testRunner"], conf["mutate"], conf["vitest"]["configFile"], conf["coverageAnalysis"]),
+                         ("vitest", ["a.ts:1-9"], M.CONFIG_NAME, "perTest"))
+        self.assertNotIn("ignoreStatic", conf)
+        text = M.vitest_config(["tests/api/b.api.test.ts", "tests/api/a.api.test.ts"], ["tests/api/x.ts"])
+        self.assertIn('include: ["tests/api/a.api.test.ts", "tests/api/b.api.test.ts"]', text)
+        self.assertIn('exclude: ["**/node_modules/**", "tests/api/x.ts"]', text)
+
+    def test_nothing_to_mutate_runs_nothing(self):
+        self.assertEqual(M.run("/nonexistent", [], ["t"], [], "/tmp", "x", "/dev/null", {}), {})
+        self.assertEqual(M.run("/nonexistent", ["a.ts:1-2"], [], [], "/tmp", "x", "/dev/null", {}), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
