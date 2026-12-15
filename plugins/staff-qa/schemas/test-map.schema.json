@@ -123,7 +123,30 @@
               "const": "none"
             },
             {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "plumbing": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Code the mutation report never breaks as a function behind a handler (S-QA-060), such as login checks, error replies, stores and body parsing.",
+                  "properties": {
+                    "paths": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/glob"
+                      }
+                    },
+                    "functions": {
+                      "type": "array",
+                      "description": "Function names, or Class.method. A bare name also matches a method.",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_$][\\w$]{0,79}(\\.[A-Za-z_$][\\w$]{0,79})?$"
+                      }
+                    }
+                  }
+                }
+              }
             }
           ]
         },
