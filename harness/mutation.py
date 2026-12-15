@@ -16,7 +16,8 @@ flags it static, and those are the mutants that matter here. Mutants that didn't
 RuntimeError, Pending) are left out.
 
 Stryker's vitest runner loads vitest from the tree under test: run() links the tool's node_modules/vitest to the
-tree's. Nothing here prints product, task or test content: only counts.
+tree's. discover() lists the mutants without running any test, for the mutation report (S-QA-060). Nothing here
+prints product, task or test content: only counts.
 """
 import hashlib
 import json
@@ -24,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 
 MAX_COUNTED = 50              # S-QA-036 cap per run (starting value)
 RUN_TIMEOUT = 20 * 60         # seconds per Stryker run (S-QA-036 cap, starting value)
@@ -37,7 +39,9 @@ TEST_RE = re.compile(r"(^|/)(tests?|__tests__)/|\.(test|spec)\.[a-z]+$")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 DIFF_FILE_RE = re.compile(r"^--- (?:a/)?(\S+)")
 TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mutation")
+STRYKER = os.path.join("node_modules", "@stryker-mutator", "core", "bin", "stryker.js")
 CONFIG_NAME = "staff-mutation.vitest.config.ts"
+DISCOVER_TIMEOUT = 120        # seconds to list the mutants; no test runs
 
 
 def seed_ranges(patch, context=CONTEXT):
@@ -93,6 +97,12 @@ def patterns_for_ranges(ranges):
     return [f"{p}:{a}-{b}" for p, spans in sorted(ranges.items()) for a, b in spans]
 
 
+def patterns_for_mutants(keys):
+    """One pattern per mutant, to the column, so few others are made: only those inside a chosen one. Stryker's pattern
+    columns count from 0, its report's from 1."""
+    return list(dict.fromkeys(f"{p}:{a}:{b - 1}-{c}:{d - 1}" for p, a, b, c, d, *_ in sorted(keys)))
+
+
 def vitest_config(include, exclude=()):
     return ('import { defineConfig } from "vitest/config";\n'
             "// Written by the staff harness for a mutation run; not part of the product.\n"
@@ -124,15 +134,19 @@ def stryker_config(mutate, report):
     }
 
 
+def link_vitest(tree, tool):
+    vitest_link = os.path.join(tool, "node_modules", "vitest")
+    if os.path.lexists(vitest_link):
+        os.remove(vitest_link)
+    os.symlink(os.path.join(os.path.abspath(tree), "node_modules", "vitest"), vitest_link)
+
+
 def run(tree, mutate, include, exclude, work, name, log, env, tool=TOOL, timeout=RUN_TIMEOUT):
     """One Stryker run in `tree`. Returns {key: status}, or None when it didn't finish (the dry run failed, it
     timed out, or it wrote no report)."""
     if not mutate or not include:
         return {}
-    vitest_link = os.path.join(tool, "node_modules", "vitest")
-    if os.path.lexists(vitest_link):
-        os.remove(vitest_link)
-    os.symlink(os.path.join(os.path.abspath(tree), "node_modules", "vitest"), vitest_link)
+    link_vitest(tree, tool)
     report = os.path.join(os.path.abspath(work), f"mutation-{name}.json")
     conf = os.path.join(os.path.abspath(work), f"stryker-{name}.json")
     with open(os.path.join(tree, CONFIG_NAME), "w", encoding="utf-8") as fh:
@@ -141,7 +155,7 @@ def run(tree, mutate, include, exclude, work, name, log, env, tool=TOOL, timeout
         json.dump(stryker_config(mutate, report), fh, indent=2)
     if os.path.exists(report):
         os.remove(report)
-    stryker = os.path.join(tool, "node_modules", "@stryker-mutator", "core", "bin", "stryker.js")
+    stryker = os.path.join(tool, STRYKER)
     try:
         with open(log, "a", encoding="utf-8") as fh:
             fh.write(f"\n$ stryker run ({name})\n")
@@ -158,6 +172,54 @@ def run(tree, mutate, include, exclude, work, name, log, env, tool=TOOL, timeout
             return mutants(json.load(fh))
     except (OSError, ValueError):
         return None
+
+
+def discover(tree, mutate, work, log, env, tool=TOOL, timeout=DISCOVER_TIMEOUT):
+    """The keys of every mutant Stryker would make in the `mutate` patterns, with no test run: its server's `discover`
+    request, over stdin and stdout. None when it fails or times out."""
+    if not mutate:
+        return []
+    link_vitest(tree, tool)
+    conf = os.path.join(os.path.abspath(work), "stryker-discover.json")
+    with open(conf, "w", encoding="utf-8") as fh:
+        json.dump(stryker_config(mutate, os.path.join(os.path.abspath(work), "mutation-discover.json")), fh, indent=2)
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write("\n$ stryker serve stdio (discover)\n")
+        fh.flush()
+        server = subprocess.Popen(["node", os.path.join(tool, STRYKER), "serve", "stdio"], cwd=tree, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=fh)
+        timer = threading.Timer(max(timeout, 0), server.kill)
+        timer.start()
+        try:
+            for n, (method, params) in enumerate((("configure", {"configFilePath": conf}), ("discover", {})), 1):
+                message = json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}).encode()
+                server.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(message), message))
+                server.stdin.flush()
+                answer = _answer(server.stdout, n)
+                if "result" not in answer:
+                    return None
+        except (OSError, ValueError):
+            return None
+        finally:
+            timer.cancel()
+            server.kill()
+            server.communicate()
+            shutil.rmtree(os.path.join(tree, ".staff-stryker-tmp"), ignore_errors=True)
+    return [key(path, m) for path, f in answer["result"]["files"].items() for m in f["mutants"] if m.get("status") not in NOT_RUN]
+
+
+def _answer(stream, n):
+    """The server's answer to request `n`; its notifications are skipped. ValueError when the stream ends."""
+    while True:
+        size = None
+        while (line := stream.readline()) not in (b"\r\n", b""):
+            if line.lower().startswith(b"content-length:"):
+                size = int(line.split(b":", 1)[1])
+        if size is None:
+            raise ValueError("no answer")
+        message = json.loads(stream.read(size))
+        if message.get("id") == n and "method" not in message:
+            return message
 
 
 def kill_rate(strong, agent):

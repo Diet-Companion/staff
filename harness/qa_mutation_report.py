@@ -3,42 +3,45 @@
 How much do the PR's tests notice? The script breaks the product code in small ways (mutants, StrykerJS, see
 mutation.py) and counts what the tests catch. It blocks nothing: the result is a comment on the PR.
 
-Scope. A test PR to `main` changes no product code, so there are no changed lines to mutate. Instead it mutates
-the route handlers of the operations that the PR's new or changed tests cite (`IF-n@version#operationId`), found
-by the method and path in that version's spec. Code the tests only run, such as login, setup, stores and helpers,
-is never mutated, so a handler that hands its work to a helper gets few mutants.
+Scope (qa_mutation_scope.py). A test PR to `main` changes no product code, so there are no changed lines to mutate.
+Instead it mutates the route handlers of the operations under test, which the ticket's `Operations under test:` line
+names, and the functions behind them. Without a usable line, the operations that the PR's new or changed tests cite
+are under test. A test PR based on a product PR (S-QA-012) isn't supported: run it only on PRs to the default branch.
 
+  ticket  Reads the ticket's line from a body the caller fetched. No network. Its JSON holds operation IDs, interface
+          versions and a reason code, never other ticket text. Run it in a job that runs no PR code.
   run     In a checkout of the PR head. Builds the product, runs the layer's tests once, and leaves out test files
-          with a failing test. Then two mutation runs over the same handlers: the PR's test files that have new or
-          changed tests, and the layer's tests as they are on the base. At most MAX_MUTANTS are scored, chosen by a
-          hash of each mutant's key, and everything after the build fits in RUN_CAP.
+          with a failing test. It chooses at most MAX_MUTANTS mutants, then does two mutation runs over them:
+          the PR's test files that have new or changed tests, and the layer's tests as they are on the base.
+          Everything after the build fits in RUN_CAP.
             share = caught by the PR's files / caught by those files or by the existing tests
-          A mutant nobody catches is a gap, listed outside the share.
+          The narrow share covers handlers and own functions, the wide share the shared functions too. A mutant
+          nobody catches is a gap, listed outside both shares.
   render  In a separate job, from result.json only. `run` executes the PR's code, so the result is untrusted:
           it is shape-checked here, and every string is matched against a pattern or escaped.
 
 CLI:
+  qa_mutation_report.py ticket --operators FILE --out ticket.json [--body FILE --editor-id ID]
   qa_mutation_report.py run    --repo DIR --base SHA --head SHA --code-map F --test-map F --work DIR
-                               --out result.json [--area A] [--layer api]
-  qa_mutation_report.py render --in result.json --out comment.md --head SHA [--run-url URL]
---repo has the head checked out, with history to the merge base; the maps come from the base branch. DATABASE_URL
-must point at a throwaway database. Exit 0 with a result, also when it says `not_measured`; 2 on a harness error.
+                               --out result.json [--ticket ticket.json] [--area A] [--layer api]
+  qa_mutation_report.py render --in result.json --out comment.md --pr N --head SHA --staff SHA [--run-url URL]
+`ticket` without --body is a PR without a ticket. --editor-id is the account ID of the body's last editor, or of its
+author when it was never edited; leave it empty when the account is unknown. --repo has the head checked out, with
+history to the merge base; the maps come from the base branch. DATABASE_URL must point at a throwaway database. Exit 0
+with a result, also when it says `not_measured`; 2 on a harness error.
 """
 import argparse
-import hashlib
-import json
 import os
 import re
 import time
 
-import yaml
-
 import mutation
-from code_map import load_code_map, matches
+import qa_mutation_scope as scope
+from code_map import load_code_map
 from common import HarnessError, load_json, run_main, write_json
-from dev_bundle import front_matter
-from dev_diff_check import blob, changed_files, git, merge_base, rx, text_lines
-from qa_diff_check import CODE_MAP_SCHEMA, TEST_MAP_SCHEMA, TestFile, mask, statement
+from contract import load_operator_ids
+from dev_diff_check import blob, changed_files, merge_base, rx, text_lines
+from qa_diff_check import CODE_MAP_SCHEMA, TEST_MAP_SCHEMA, TestFile
 from qa_eval import api_outcomes, build_side, mutation_env
 from render_comment import esc
 from test_map import is_test_file, layer_entry, load_test_map
@@ -48,23 +51,26 @@ MAX_MUTANTS = mutation.MAX_COUNTED
 MAX_LISTED = MAX_MUTANTS
 RUN_CAP = mutation.RUN_TIMEOUT      # seconds for the test run and both mutation runs (S-QA-036)
 MAX_REPLACEMENT = 120
-METHODS = ("get", "post", "put", "patch", "delete")
-OP_RE = re.compile(r"^(IF-\d{3,})@(\d+\.\d+\.\d+)#([A-Za-z][A-Za-z0-9]{0,79})$")
-ROUTE_RE = re.compile(r"\.(get|post|put|patch|delete)\s*(?:<.*?>)?\(\s*[\"'`]")
+MAX_FUNCTIONS = 200                 # functions listed per result
+MAX_TICKET = 200_000                # characters of a ticket body
+OP_RE = re.compile(scope.OP_NAME)
 REASONS = {
     "no_tests": "the PR adds or changes no test",
-    "no_operation": "no new or changed test cites an operation that has a route handler",
-    "no_mutants": "the handlers gave no mutant that could run",
+    "no_operation": "no operation under test has a route handler that the script can find",
+    "no_mutants": "neither the handlers nor the functions behind them gave a mutant that could run",
     "no_green_tests": "none of the PR's test files passes on the unbroken code",
     "build_failed": "the product didn't build",
     "unfinished": "a mutation run failed or hit the time limit",
 }
 PATH_RE = re.compile(r"^[A-Za-z0-9_./@-]{1,200}$")
+NAME_RE = re.compile(r"^#?[A-Za-z_$][\w$]{0,79}(\.#?[A-Za-z_$][\w$]{0,79})?$")
 MUTATOR_RE = re.compile(r"^[A-Za-z]{1,60}$")
-COUNTS = ("caught_new_only", "caught_both", "caught_existing_only", "gaps", "generated", "files_left_out")
+OUTCOMES = ("new_only", "both", "existing_only", "neither")
+COUNTS = (*OUTCOMES, "generated", "chosen")
+TITLES = {"handlers": "Handlers", "own": "Own functions", "shared": "Shared functions"}
 
 
-# ---- scope: the cited operations' handlers ----------------------------------------------------
+# ---- the PR's tests ---------------------------------------------------------------------------
 
 def changed_tests(repo, old, head, entry, pats):
     """({test file: its path on the base or None}, cited IDs) of the tests that are new or changed in the PR.
@@ -90,84 +96,22 @@ def body(f, tid):
     return t["cites"], [x.strip() for x in f.code[t["line"] - 1:(min(later) - 1 if later else len(f.code))] if x.strip()]
 
 
-def route_of(repo, cid):
-    """(method, path) of a cited operation from its version's spec, or None."""
-    m = OP_RE.match(cid)
-    if not m:
-        return None
-    iid, version, op = m.groups()
-    hits = [p for p in git(repo, "ls-files", "architecture").decode().split("\n") if p.endswith(f"/{iid}.md")]
-    fm = front_matter(os.path.join(repo, hits[0])) if len(hits) == 1 else None
-    spec = next((v.get("spec") for v in (fm or {}).get("versions") or [] if isinstance(v, dict) and v.get("version") == version), None)
-    if not isinstance(spec, str) or ".." in spec.split("/") or not spec.startswith("architecture/"):
-        return None
-    try:
-        with open(os.path.join(repo, spec), encoding="utf-8") as fh:
-            paths = (yaml.safe_load(fh) or {}).get("paths") or {}       # JSON is YAML too
-    except (OSError, yaml.YAMLError):
-        return None
-    return next(((method, path) for path, ops in paths.items() for method in METHODS
-                 if isinstance(ops, dict) and isinstance(ops.get(method), dict) and ops[method].get("operationId") == op), None)
-
-
-def shape(path):
-    """A path with its parameters' names dropped: `/days/{date}` and `/days/:day` are the same route."""
-    return re.sub(r"\{[^}/]+\}|:[A-Za-z_]\w*", "*", path)
-
-
-def handlers(repo, code_entry):
-    """{(method, path shape): [(file, first line, last line)]} of every route the source declares."""
-    out = {}
-    for path in git(repo, "ls-files").decode().split("\n"):
-        if not matches(path, code_entry.get("source") or []) or not mutation.SOURCE_RE.search(path) or mutation.TEST_RE.search(path):
-            continue
-        with open(os.path.join(repo, path), encoding="utf-8", errors="replace") as fh:
-            raw = fh.read().splitlines()
-        code, skel = mask(raw)
-        for i, line in enumerate(skel):
-            m = ROUTE_RE.search(line)
-            if not m:
-                continue
-            route = re.match(r"[^\"'`]*", code[i][m.end():]).group(0)
-            if route.startswith("/"):
-                _, after = statement(code, skel, i, m.start(), len(skel))
-                out.setdefault((m.group(1), shape(route)), []).append((path, i + 1, after))
-    return out
-
-
-def scope(repo, cites, code_entry):
-    """(ranges, operations found, operations not found) for the cited operations. A route declared twice is not
-    found: the script can't tell which one answers."""
-    routes, ranges, found, missing = handlers(repo, code_entry), {}, [], []
-    for cid in sorted(c for c in cites if "#" in c):
-        route = route_of(repo, cid)
-        spans = routes.get((route[0], shape(route[1])), []) if route else []
-        op = cid.split("#", 1)[1]
-        if len(spans) != 1:
-            missing.append(op)
-            continue
-        found.append(op)
-        path, a, b = spans[0]
-        if (a, b) not in ranges.setdefault(path, []):
-            ranges[path].append((a, b))
-    return ranges, sorted(set(found)), sorted({op for op in missing if OP_RE.match(f"IF-001@1.0.0#{op}")} - set(found))
-
-
 # ---- the two runs -----------------------------------------------------------------------------
 
-def choose(keys, cap=MAX_MUTANTS):
-    return sorted(keys, key=lambda k: hashlib.sha256(json.dumps(k).encode()).hexdigest())[:cap]
-
-
-def tally(new, existing):
-    """The counts, and the mutants the PR's tests miss. A mutant only one run made can't be compared and isn't scored."""
-    chosen = choose(set(new) & set(existing))
-    mine, theirs = {k for k in chosen if new[k] in mutation.KILLED}, {k for k in chosen if existing[k] in mutation.KILLED}
-    missed = sorted((k for k in chosen if k not in mine), key=lambda k: (k in theirs, k))
-    return {"caught_new_only": len(mine - theirs), "caught_both": len(mine & theirs), "caught_existing_only": len(theirs - mine),
-            "gaps": len(chosen) - len(mine | theirs), "generated": len(new),
-            "missed": [{"file": k[0], "line": k[1], "mutator": k[5], "replacement": " ".join(k[6].split())[:MAX_REPLACEMENT],
-                        "caught_by_existing": k in theirs} for k in missed[:MAX_LISTED]]}
+def tally(chosen, new, existing):
+    """({group: its outcome counts}, the mutants the PR's tests miss). A mutant that either run didn't make isn't scored."""
+    counts, missed = {}, []
+    for group, keys in chosen.items():
+        counts[group] = dict.fromkeys(OUTCOMES, 0)
+        for k in keys:
+            if k not in new or k not in existing:
+                continue
+            mine, theirs = new[k] in mutation.KILLED, existing[k] in mutation.KILLED
+            counts[group]["both" if mine and theirs else "new_only" if mine else "existing_only" if theirs else "neither"] += 1
+            if not mine:
+                missed.append((theirs, k, group))
+    return counts, [{"file": k[0], "line": k[1], "mutator": k[5], "replacement": " ".join(k[6].split())[:MAX_REPLACEMENT],
+                     "group": group, "caught_by_existing": theirs} for theirs, k, group in sorted(missed)]
 
 
 def green(outcomes):
@@ -199,140 +143,235 @@ def base_tests(repo, old, files):
     return undo
 
 
-def measure(repo, base, head, code_map, test_map, work, area="system", layer="api", tool=mutation.TOOL):
+def measure(repo, base, head, code_map, test_map, work, area="system", layer="api", tool=mutation.TOOL, ticket=scope.NO_TICKET):
     entry, code_entry = layer_entry(test_map, area, layer), (code_map.get("areas") or {}).get(area)
     if not entry or not code_entry or not entry.get("sandbox"):
         raise HarnessError("test_map_invalid", f"the maps have no {layer} layer with sandbox commands for area {area}")
     guards = [g for g in code_entry.get("guard_patterns") or [] if g.get("stack") == entry.get("stack")]
     pats = {k: [rx(p) for g in guards for p in g.get(k) or []] for k in ("test_decl", "assertion", "skip", "expected_failure")}
-    result = {"version": 1, "status": "not_measured", "reason": None, "operations": [], "not_found": [],
-              **{k: 0 for k in COUNTS}, "missed": []}
+    old = merge_base(repo, base, head)
+    files, cites = changed_tests(repo, old, head, entry, pats)
+    ops = scope.operations(repo, scope.checked_ticket(ticket), cites)
+    result = {"version": 2, "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
+              "operations": [], "not_found": [], **{k: ops[k][:scope.MAX_OPERATIONS] for k in ("unknown", "not_cited", "setup")},
+              "groups": {g: dict.fromkeys(COUNTS, 0) for g in scope.GROUPS}, "missed": [], "functions": [], "left_out": [],
+              "unresolved": [], "files_left_out": 0}
 
     def stop(reason):
         return {**result, "reason": reason}
-    old = merge_base(repo, base, head)
-    files, cites = changed_tests(repo, old, head, entry, pats)
     if not files:
         return stop("no_tests")
-    ranges, result["operations"], result["not_found"] = scope(repo, cites, code_entry)
-    if not ranges:
-        return stop("no_operation")
     os.makedirs(work, exist_ok=True)
     log, env = os.path.join(work, "mutation.log"), mutation_env()
+    graph = scope.call_graph(repo, code_entry, work, env, tool)
+    units, left_out, found, missing = scope.groups(graph, ops["routes"], code_entry, scope.plumbing_of(entry))
+    result.update(operations=found[:scope.MAX_OPERATIONS], not_found=missing[:scope.MAX_OPERATIONS],
+                  unresolved=scope.unresolved(graph)[:MAX_LISTED],
+                  functions=[{k: u[k] for k in ("group", "name", "file", "line", "routes")} for u in units if u["group"] != "handlers"][:MAX_FUNCTIONS],
+                  left_out=[{k: f[k] for k in ("name", "file", "line", "reason")} for f in left_out][:MAX_FUNCTIONS])
+    if not units:
+        return stop("no_operation")
     if build_side(repo, entry["sandbox"], log) is not None:
         return stop("build_failed")
     end = time.monotonic() + RUN_CAP
-
-    def mutate(ranges, include, exclude, name):
-        left = end - time.monotonic()
-        return mutation.run(repo, mutation.patterns_for_ranges(ranges), include, exclude, work, name, log, env, tool=tool,
-                            timeout=left) if left > 0 else None
     passing, failing = green(api_outcomes(repo, entry["sandbox"], log))
     mine = sorted(set(files) & passing)
     result["files_left_out"] = len(files) - len(mine)
     if not mine:
         return stop("no_green_tests")
-    new = mutate(ranges, mine, [], "new")
-    if not new:
-        return stop("unfinished" if new is None else "no_mutants")
-    # The second run makes only the chosen mutants, by whole lines: one is made only when the range holds all of it.
-    lines = {}
-    for k in choose(new):
-        lines.setdefault(k[0], set()).add((k[1], k[3]))
+    # Every mutant is listed, and the ones to score are chosen, before any of them runs.
+    made = mutation.discover(repo, mutation.patterns_for_ranges(scope.ranges(units)), work, log, env, tool=tool)
+    if made is None:
+        return stop("unfinished")
+    assigned = scope.assign(made, units, left_out)
+    chosen = scope.choose(assigned, units)
+    for i, keys in assigned.items():
+        result["groups"][units[i]["group"]]["generated"] += len(keys)
+    for g, keys in chosen.items():
+        result["groups"][g]["chosen"] = len(keys)
+    if not any(chosen.values()):
+        return stop("no_mutants")
+    # Stryker takes source ranges, so smaller mutants inside a chosen one run too. They aren't scored.
+    patterns = mutation.patterns_for_mutants(k for keys in chosen.values() for k in keys)
+
+    def mutate(include, exclude, name):
+        left = end - time.monotonic()
+        return mutation.run(repo, patterns, include, exclude, work, name, log, env, tool=tool, timeout=left) if left > 0 else None
+    new = mutate(mine, [], "new")
+    if new is None:
+        return stop("unfinished")
     undo = base_tests(repo, old, files)
     try:
         # A failing file that the PR changes says nothing about its base version, so that one still runs.
-        existing = mutate({p: sorted(spans) for p, spans in lines.items()}, entry["paths"], sorted(failing - set(files)), "existing")
+        existing = mutate(entry["paths"], sorted(failing - set(files)), "existing")
     finally:
         undo()
     if existing is None:
         return stop("unfinished")
-    chosen = choose(new)
-    result.update(tally({k: new[k] for k in chosen}, existing), generated=len(new))
+    counts, result["missed"] = tally(chosen, new, existing)
+    for g, c in counts.items():
+        result["groups"][g].update(c)
+    if not any(c[o] for c in counts.values() for o in OUTCOMES):
+        return stop("no_mutants")
     return {**result, "status": "measured"}
 
 
 # ---- the comment ------------------------------------------------------------------------------
 
+def whole(v, top=10**6):
+    return type(v) is int and 0 <= v < top
+
+
 def checked(r):
     """The result, or HarnessError when it isn't what `run` writes."""
-    def names(v):
-        return isinstance(v, list) and len(v) <= 50 and all(isinstance(x, str) and OP_RE.match(f"IF-001@1.0.0#{x}") for x in v)
+    def text(v, pattern):
+        return isinstance(v, str) and pattern.fullmatch(v) is not None
 
-    def missed(m):
-        return (isinstance(m, dict) and set(m) == {"file", "line", "mutator", "replacement", "caught_by_existing"}
-                and isinstance(m["file"], str) and PATH_RE.match(m["file"]) and type(m["line"]) is int and 0 < m["line"] < 10**6
-                and isinstance(m["mutator"], str) and MUTATOR_RE.match(m["mutator"]) and isinstance(m["replacement"], str)
-                and len(m["replacement"]) <= MAX_REPLACEMENT and type(m["caught_by_existing"]) is bool)
-    ok = (isinstance(r, dict) and r.get("version") == 1 and names(r.get("operations")) and names(r.get("not_found"))
-          and all(type(r.get(k)) is int and 0 <= r[k] < 10**6 for k in COUNTS)
-          and isinstance(r.get("missed"), list) and len(r["missed"]) <= MAX_LISTED and all(missed(m) for m in r["missed"])
-          and (r.get("status") == "measured" and r.get("reason") is None
-               or r.get("status") == "not_measured" and r.get("reason") in REASONS))
+    def rows(v, cap, fields):
+        """A list of at most `cap` objects with exactly these fields, each passing its check."""
+        return isinstance(v, list) and len(v) <= cap and all(isinstance(x, dict) and set(x) == set(fields)
+                                                             and all(ok(x[k]) for k, ok in fields.items()) for x in v)
+
+    def names(v):
+        return isinstance(v, list) and len(v) <= scope.MAX_OPERATIONS and all(text(x, OP_RE) for x in v)
+    place = {"file": lambda v: text(v, PATH_RE), "line": lambda v: whole(v) and v > 0}
+    function = {**place, "name": lambda v: text(v, NAME_RE)}
+    try:
+        ok = (set(r) == {"version", "status", "reason", "source", "why", "operations", "not_found", "unknown", "not_cited", "setup",
+                         "groups", "missed", "functions", "left_out", "unresolved", "files_left_out"} and r["version"] == 2
+              and (r["status"] == "measured" and r["reason"] is None or r["status"] == "not_measured" and r["reason"] in REASONS)
+              and (r["source"] == "ticket" and r["why"] is None or r["source"] == "citations" and r["why"] in scope.LINE_REASONS)
+              and all(names(r[k]) for k in ("operations", "not_found", "unknown", "not_cited", "setup"))
+              and set(r["groups"]) == set(scope.GROUPS)
+              and all(set(c) == set(COUNTS) and all(whole(v) for v in c.values()) and sum(c[o] for o in OUTCOMES) <= c["chosen"] <= c["generated"]
+                      for c in r["groups"].values())
+              and rows(r["missed"], MAX_LISTED, {**place, "mutator": lambda v: text(v, MUTATOR_RE), "group": lambda v: v in scope.GROUPS,
+                                                 "replacement": lambda v: isinstance(v, str) and len(v) <= MAX_REPLACEMENT,
+                                                 "caught_by_existing": lambda v: type(v) is bool})
+              and rows(r["functions"], MAX_FUNCTIONS, {**function, "group": lambda v: v in ("own", "shared"), "routes": whole})
+              and rows(r["left_out"], MAX_FUNCTIONS, {**function, "reason": lambda v: v in scope.LEFT_OUT})
+              and rows(r["unresolved"], MAX_LISTED, place) and whole(r["files_left_out"]))
+    except (AttributeError, KeyError, TypeError):
+        ok = False
     if not ok:
         raise HarnessError("input_invalid", "the mutation result doesn't have the expected shape")
     return r
 
 
-def render(r, head, run_url=""):
+def share(r, groups):
+    """`7 of 9 (77%)` over these groups, or None when none of their mutants ran."""
+    sums = {o: sum(r["groups"][g][o] for g in groups) for o in OUTCOMES}
+    if not any(sums.values()):
+        return None
+    mine = sums["new_only"] + sums["both"]
+    total = mine + sums["existing_only"]
+    return f"{mine} of {total} ({100 * mine // total if total else 0}%)"
+
+
+def listed(names):
+    return ", ".join(f"`{x}`" for x in names)
+
+
+def details(title, head, lines):
+    return [f"<details><summary>{title}</summary>", "", head, "| " + " | ".join("---" for _ in head.strip("| ").split(" | ")) + " |",
+            *lines, "", "</details>", ""] if lines else []
+
+
+def render(r, pr, head, staff, run_url=""):
     checked(r)
     out = [MARKER, "### Mutation report (S-QA-060)", "",
-           "Report only: it blocks nothing. The script breaks the code behind the cited operations in small ways and "
+           "Report only: it blocks nothing. The script breaks the code of the operations under test in small ways and "
            "checks whether the tests notice.", ""]
     if r["status"] == "measured":
-        mine = r["caught_new_only"] + r["caught_both"]
-        total, scored = mine + r["caught_existing_only"], mine + r["caught_existing_only"] + r["gaps"]
-        out += [f"**This PR's tests catch {mine} of {total} ({100 * mine // total if total else 0}%).** The total is what these "
-                "tests or the existing ones catch.", "",
-                "| Broken versions | Count |", "| --- | --- |", f"| Caught only by this PR's tests | {r['caught_new_only']} |",
-                f"| Caught by both | {r['caught_both']} |", f"| Caught only by existing tests | {r['caught_existing_only']} |",
-                f"| Caught by no test (not in the share) | {r['gaps']} |", "",
-                "A low share can still be a good PR when existing tests already cover the rest of the operation.", ""]
-        if r["generated"] > scored:
-            out += [f"{scored} of {r['generated']} possible broken versions were scored.", ""]
+        narrow, wide = share(r, ("handlers", "own")), share(r, scope.GROUPS)
+        out += ["| Share caught by this PR's tests | |", "| --- | --- |",
+                f"| **Narrow:** handlers and own functions | {narrow or 'not measured: no mutant in them ran'} |",
+                f"| **Wide:** shared functions too | {wide} |", "",
+                "The total is what these tests or the existing ones catch. A low share can still be a good PR when existing "
+                "tests already cover the operation, and it is near 100% when the operation had no tests before.", "",
+                "| Broken versions | This PR only | Both | Existing only | Nobody (gaps) | Scored | Possible |",
+                "| --- | --- | --- | --- | --- | --- | --- |"]
+        for g in scope.GROUPS:
+            c = r["groups"][g]
+            out.append(f"| {TITLES[g]} | " + " | ".join(str(c[o]) for o in OUTCOMES) + f" | {sum(c[o] for o in OUTCOMES)} | {c['generated']} |")
+        capped = sum(c["generated"] - c["chosen"] for c in r["groups"].values())
+        lost = sum(c["chosen"] - sum(c[o] for o in OUTCOMES) for c in r["groups"].values())
+        out += ["", f"{capped} left out by the cap of {MAX_MUTANTS}" + (f", and {lost} chosen but couldn't run" if lost else "") + ".", ""]
     else:
         out += [f"**Not measured:** {REASONS[r['reason']]}.", ""]
     if r["files_left_out"]:
         out += [f"{r['files_left_out']} test file(s) left out, because a test in them fails on the unbroken code.", ""]
+    if r["reason"] == "no_tests":
+        pass
+    elif r["source"] == "ticket":
+        out += ["**Operations under test**, from the ticket's line: " + (listed(r["operations"]) or "none") + "."]
+    else:
+        out += [f"**Operations under test**, from the tests' citations, because {scope.LINE_REASONS[r['why']]}: " + (listed(r["operations"]) or "none")
+                + ". These figures don't count toward the threshold."]
+    out += [f"- {label}: {listed(r[k])}." for k, label in (
+        ("not_found", "No single route handler found"), ("unknown", "In the line, but not a known operation; skipped"),
+        ("not_cited", "In the line, but cited by no new or changed test"), ("setup", "Cited, but not in the line; counted as setup and not broken")) if r[k]]
+    out.append("")
+    out += details(f"Missed by this PR's tests ({len(r['missed'])})", "| Where | Group | Change | Replaced with | Existing tests |",
+                   [f"| `{m['file']}:{m['line']}` | {TITLES[m['group']]} | {m['mutator']} | {esc(m['replacement']) or '(nothing)'} | "
+                    f"{'catch it' if m['caught_by_existing'] else 'miss it too (gap)'} |" for m in r["missed"]])
+    out += details(f"Functions behind the handlers ({len(r['functions'])})", "| Function | Where | Group | Routes that reach it |",
+                   [f"| `{f['name']}` | `{f['file']}:{f['line']}` | {TITLES[f['group']]} | {f['routes']} |"
+                    for f in sorted(r["functions"], key=lambda f: (f["group"], -f["routes"], f["file"], f["line"]))])
+    out += details(f"Functions left out ({len(r['left_out'])})", "| Function | Where | Why |",
+                   [f"| `{f['name']}` | `{f['file']}:{f['line']}` | {scope.LEFT_OUT[f['reason']]} |" for f in r["left_out"]])
     if r["operations"]:
-        out += ["Operations: " + ", ".join(f"`{x}`" for x in r["operations"]) + ".", ""]
-    if r["not_found"]:
-        out += ["Cited, but no single route handler found: " + ", ".join(f"`{x}`" for x in r["not_found"]) + ".", ""]
-    if r["missed"]:
-        n = r["caught_existing_only"] + r["gaps"]
-        out += [f"<details><summary>Missed by this PR's tests ({len(r['missed'])} of {n} shown)</summary>", "",
-                "| Where | Change | Replaced with | Existing tests |", "| --- | --- | --- | --- |"]
-        out += [f"| `{m['file']}:{m['line']}` | {m['mutator']} | {esc(m['replacement']) or '(nothing)'} | "
-                f"{'catch it' if m['caught_by_existing'] else 'miss it too'} |" for m in r["missed"]]
-        out += ["", "</details>", ""]
-    out.append(f"Head: {head[:7]}" + (f" · [run]({run_url})" if run_url else ""))
+        out += [f"Functions are found by reading the code, at most {scope.DEPTH} steps from a handler. Code that arrives as a value (an injected "
+                "store or provider, a callback in a variable, a framework hook) is missed, and a shared function that another "
+                "route reaches only that way looks own."
+                + (" Routes the script couldn't resolve: " + ", ".join(f"`{u['file']}:{u['line']}`" for u in r["unresolved"]) + "." if r["unresolved"] else ""), ""]
+    out.append(f"PR {pr} · head {head[:7]} · script staff@{staff[:7]}" + (f" · [run]({run_url})" if run_url else ""))
     return "\n".join(out) + "\n"
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    t = sub.add_parser("ticket")
+    t.add_argument("--operators", required=True)
+    t.add_argument("--out", required=True)
+    t.add_argument("--body")
+    t.add_argument("--editor-id", default="")
     r = sub.add_parser("run")
     for name in ("--repo", "--base", "--head", "--code-map", "--test-map", "--work", "--out"):
         r.add_argument(name, required=True)
+    r.add_argument("--ticket")
     r.add_argument("--area", default="system")
     r.add_argument("--layer", default="api", choices=["api"])
     c = sub.add_parser("render")
     c.add_argument("--in", dest="path", required=True)
     c.add_argument("--out", required=True)
-    c.add_argument("--head", required=True)
+    for name in ("--pr", "--head", "--staff"):
+        c.add_argument(name, required=True)
     c.add_argument("--run-url", default="")
     args = ap.parse_args()
+    if args.cmd == "ticket":
+        facts = scope.NO_TICKET
+        if args.body:
+            if not re.fullmatch(r"[0-9]{0,20}", args.editor_id):
+                raise HarnessError("input_invalid", "--editor-id has an unexpected format")
+            with open(args.body, encoding="utf-8", errors="replace", newline="") as fh:
+                facts = scope.ticket_facts(fh.read(MAX_TICKET), int(args.editor_id) if args.editor_id else None, load_operator_ids(args.operators))
+        write_json(args.out, facts)
+        print(f"operations line: {facts['reason'] or 'usable'}")
+        return
     if args.cmd == "run":
+        ticket = load_json(args.ticket, "artifact_missing") if args.ticket else scope.NO_TICKET
         result = measure(os.path.abspath(args.repo), args.base, args.head, load_code_map(args.code_map, CODE_MAP_SCHEMA),
-                         load_test_map(args.test_map, TEST_MAP_SCHEMA), os.path.abspath(args.work), args.area, args.layer)
+                         load_test_map(args.test_map, TEST_MAP_SCHEMA), os.path.abspath(args.work), args.area, args.layer, ticket=ticket)
         write_json(args.out, result)
         print(f"mutation report: {result['status']} {result['reason'] or ''}".rstrip())
         return
-    if not re.fullmatch(r"[0-9a-f]{40}", args.head) or not re.fullmatch(r"(https://github\.com/[\w./-]+)?", args.run_url):
-        raise HarnessError("input_invalid", "--head or --run-url has an unexpected format")
+    if not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (args.head, args.staff)) or not re.fullmatch(r"[1-9][0-9]{0,9}", args.pr) \
+            or not re.fullmatch(r"(https://github\.com/[\w./-]+)?", args.run_url):
+        raise HarnessError("input_invalid", "--pr, --head, --staff or --run-url has an unexpected format")
     with open(args.out, "w", encoding="utf-8") as fh:
-        fh.write(render(load_json(args.path, "artifact_missing"), args.head, args.run_url))
+        fh.write(render(load_json(args.path, "artifact_missing"), args.pr, args.head, args.staff, args.run_url))
 
 
 if __name__ == "__main__":

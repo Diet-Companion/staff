@@ -1,9 +1,10 @@
 {
   "name": "staff-mutation-tool",
   "private": true,
-  "description": "StrykerJS for the QA eval's kill rate (S-QA-036, S-QA-049). vitest comes from the tree under test.",
+  "description": "StrykerJS for the QA eval's kill rate (S-QA-036, S-QA-049) and the mutation report (S-QA-060), and the TypeScript parser for the report's callgraph.cjs. vitest comes from the tree under test.",
   "dependencies": {
     "@stryker-mutator/core": "10.1.1",
-    "@stryker-mutator/vitest-runner": "10.1.1"
+    "@stryker-mutator/vitest-runner": "10.1.1",
+    "typescript": "5.9.3"
   }
 }

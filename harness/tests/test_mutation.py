@@ -1,3 +1,7 @@
+import json
+import os
+import shutil
+import tempfile
 import unittest
 
 import helpers  # noqa: F401 (puts harness/ on the path)
@@ -44,6 +48,38 @@ class MutationTest(unittest.TestCase):
         self.assertEqual(M.seed_ranges(PATCH, context=2), {"backend/src/a.ts": [(28, 34), (43, 47)]})
         self.assertEqual(M.patterns_for_ranges({"b.ts": [(1, 3)], "a.ts": [(5, 9), (20, 30)]}),
                          ["a.ts:5-9", "a.ts:20-30", "b.ts:1-3"])
+
+    def test_patterns_for_mutants(self):
+        # Our keys count columns from 1, like Stryker's report; its patterns count them from 0.
+        keys = [("b.ts", 3, 1, 4, 9, "X", "y"), ("a.ts", 7, 5, 7, 8, "X", "y"), ("a.ts", 7, 5, 7, 8, "X", "z")]
+        self.assertEqual(M.patterns_for_mutants(keys), ["a.ts:7:4-7:7", "b.ts:3:0-4:8"])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_discover_lists_mutants_over_the_servers_protocol(self):
+        server = """
+const answer = (m) => { const b = JSON.stringify({ jsonrpc: "2.0", ...m }); process.stdout.write(`Content-Length: ${Buffer.byteLength(b)}\\r\\n\\r\\n${b}`); };
+let buffer = "";
+process.stdin.on("data", (d) => {
+  buffer += d;
+  for (let m; (m = buffer.match(/^Content-Length: (\\d+)\\r\\n\\r\\n/)) && buffer.length >= m[0].length + Number(m[1]); ) {
+    const q = JSON.parse(buffer.slice(m[0].length, m[0].length + Number(m[1])));
+    buffer = buffer.slice(m[0].length + Number(m[1]));
+    if (q.method === "configure") { answer({ method: "log", params: {} }); answer({ id: q.id, result: { version: "é" } }); }
+    else ANSWER;
+  }
+});
+"""
+        files = {"files": {"a.ts": {"mutants": [mutant(1, 1, None), mutant(2, 1, "Ignored")]}}}
+        answers = {"answer({ id: q.id, result: %s })" % json.dumps(files): [("a.ts", 1, 1, 1, 6, "EqualityOperator", "!==")],
+                   "answer({ id: q.id, error: { code: 1 } })": None, "process.exit(1)": None, "undefined": None}
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, os.path.dirname(M.STRYKER)))
+            for code, want in answers.items():
+                with open(os.path.join(d, M.STRYKER), "w", encoding="utf-8") as fh:
+                    fh.write(server.replace("ANSWER", code))
+                got = M.discover(d, ["a.ts:1-9"], d, os.path.join(d, "log"), dict(os.environ), tool=d, timeout=2)
+                self.assertEqual(got, want, code)
+            self.assertEqual(M.discover(d, [], d, os.path.join(d, "log"), {}, tool=d), [])
 
     def test_mutants_keep_static_and_drop_unrun(self):
         report = {"files": {"a.ts": {"mutants": [mutant(1, 1, "Killed", static=True), mutant(2, 1, "Survived"),
