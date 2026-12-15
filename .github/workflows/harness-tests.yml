@@ -18,5 +18,9 @@ jobs:
           python-version: "3.12"
       - name: Install pinned dependencies
         run: python -m pip install --no-deps --only-binary ':all:' -r harness/requirements.txt
+      # The mutation report's call analysis (harness/mutation/callgraph.cjs) needs its pinned TypeScript. Without
+      # this, its tests are skipped. Lockfile only, and no package scripts run.
+      - name: Install the mutation tools
+        run: npm ci --prefix harness/mutation --ignore-scripts --no-audit --no-fund
       - name: Run harness tests
         run: python -m unittest discover -s harness/tests -v
