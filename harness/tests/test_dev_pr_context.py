@@ -171,6 +171,63 @@ class GateCheckTest(unittest.TestCase):
             job_list([{"nojobs": []}])
 
 
+def contract_run(**over):
+    # As GitHub reports the real check: the run fails when the contract does, and also on a harness error.
+    return run_json(**{"event": "pull_request_target", "path": ".github/workflows/staff-contract-check.yml", **over})
+
+
+def status(state="failure", sid=1, run=99, context="staff/contract-check", login="github-actions[bot]",
+           at="2026-12-15T20:07:30Z"):
+    return {"id": sid, "state": state, "context": context, "creator": user(login, "Bot"), "created_at": at,
+            "target_url": f"https://github.com/{REPO}/actions/runs/{run}"}
+
+
+class GateContractTest(unittest.TestCase):
+    def contract(self, *statuses, prior=0, run=None, commits=None, pull=None):
+        return gate(gate_args("contract"), pull or pr(), commits or check_commits(prior), OPS,
+                    run=run or contract_run(), statuses=list(statuses))
+
+    def test_a_failed_contract_starts_a_check_round(self):
+        out = self.contract(status(), status("success", 2, context="staff/diff-check"))
+        self.assertEqual(out, {"allowed": True, "reason": "ok", "issue": 41, "pr": 7, "head_sha": HEAD,
+                               "trigger": "check", "check_round": 1, "review_id": None,
+                               "failed_jobs": ["staff/contract-check"]})
+
+    def test_the_limit_counts_ci_and_contract_rounds_together(self):
+        self.assertEqual(self.contract(status(), prior=2)["check_round"], 3)
+        out = self.contract(status(), prior=3)
+        self.assertEqual((out["allowed"], out["reason"]), (False, "check round limit reached"))
+
+    def test_only_a_failed_status_counts(self):
+        for s in ([], [status("success")], [status("error")], [status(context="staff/diff-check")],
+                  [status(login="someone[bot]")]):
+            out = self.contract(*s)
+            self.assertEqual((out["allowed"], out["reason"]), (False, "the contract check did not fail"), s)
+
+    def test_a_body_edit_that_fixed_the_contract_stops_the_round(self):
+        # The list order is not trusted: the newest status wins, in any order.
+        old, new = status(at="2026-12-15T20:07:30Z"), status("success", 2, run=100, at="2026-12-15T20:08:30Z")
+        for s in ((old, new), (new, old)):
+            self.assertEqual(self.contract(*s)["reason"], "the contract check did not fail")
+
+    def test_two_failures_on_one_head_start_one_round(self):
+        both = [status(), status(sid=2, run=100, at="2026-12-15T20:08:30Z")]
+        self.assertEqual(self.contract(*both)["reason"], "a later contract check replaced this run")
+        self.assertTrue(self.contract(*both, run=contract_run(id=100))["allowed"])
+
+    def test_another_run_is_denied(self):
+        for over in ({"event": "pull_request"}, {"path": ".github/workflows/ci.yml"}, {"path": None}):
+            self.assertEqual(self.contract(status(), run=contract_run(**over))["reason"], "not a contract check run")
+        self.assertEqual(self.contract(status(), run=contract_run(head_sha=OLD))["reason"], "stale run")
+        self.assertEqual(self.contract(status(), run=contract_run(head_repository={"full_name": "evil/product"}))
+                         ["reason"], "fork")
+
+    def test_shared_rules_still_apply(self):
+        self.assertEqual(self.contract(status(), commits=[commit(HEAD, login="test-operator")])["reason"],
+                         "the head commit is not the Developer's")
+        self.assertEqual(self.contract(status(), pull=pr(state="closed"))["reason"], "PR is not open")
+
+
 def item(iid, login="test-operator", kind="User", body="text", **extra):
     return dict({"id": iid, "user": user(login, kind), "body": body, "created_at": "2026-11-20T10:00:00Z"}, **extra)
 
@@ -331,6 +388,12 @@ class CliTest(unittest.TestCase):
             self.assertEqual(res.stdout.strip(), "gate: allowed=true reason=ok")
             with open(out, encoding="utf-8") as fh:
                 self.assertEqual(json.load(fh)["check_round"], 2)
+            contract = ["dev_pr_context.py", "gate", "--kind", "contract", "--run", put("crun.json", contract_run())]
+            res = run_cli(*contract, "--statuses", put("st.json", [[status()]]), *common)
+            self.assertEqual(res.stdout.strip(), "gate: allowed=true reason=ok", res.stderr)
+            with open(out, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["trigger"], "check")
+            self.assertEqual(run_cli(*contract, *common).returncode, 2)  # no --statuses
             res = run_cli("dev_pr_context.py", "gate", "--kind", "review", "--reviews",
                           put("old.json", [review(1, commit=OLD)]), *common)
             self.assertEqual(res.returncode, 0, res.stderr)

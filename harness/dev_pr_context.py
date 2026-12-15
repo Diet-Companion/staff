@@ -1,11 +1,13 @@
 """Developer PR rounds (S-DEV-006): gate a review or check round on the agent's own PR, and bundle its context.
 
-The Developer also runs when an operator requests changes on its PR, or when a required CI job fails on
-its own push to the PR (at most --max-check-rounds check rounds per PR). Inputs are raw GitHub REST JSON
-as `gh api` returns it; a list may also be `--paginate --slurp` output (an array of pages).
+The Developer also runs when an operator requests changes on its PR, or when a required check fails on
+its own push to the PR: a required CI job, or the PR contract check (at most --max-check-rounds check rounds
+per PR, both kinds together). Inputs are raw GitHub REST JSON as `gh api` returns it; a list may also be
+`--paginate --slurp` output (an array of pages).
 
   gate    decides whether the round runs. Writes {allowed, reason, issue, pr, head_sha, trigger, check_round,
-          review_id, failed_jobs} and exits 0 either way: a denial is data, not a failure.
+          review_id, failed_jobs} and exits 0 either way: a denial is data, not a failure. `--kind contract`
+          gates a failed contract check; its round is a check round, so the trigger is `check`.
   bundle  adds the PR's operator reviews, inline comments, conversation and failed-job log tails to the input
           file as `untrusted.pr_context` (S-SEC-001), and on a review or check round the PR head's files as
           `untrusted.previous_draft`. Records the round's facts in the trusted `developer.round`.
@@ -29,6 +31,9 @@ FAILED = ("failure", "timed_out")
 MAX_BODY = 4_000  # chars per review, comment or inline comment body
 MAX_LOG = 6_000  # bytes per failed-job log tail, keeping the end
 TRIGGERS = ("review", "check", "ticket")
+CONTRACT_STATUS = "staff/contract-check"  # the required status; the check's workflow posts it on the PR head
+CONTRACT_WORKFLOW = ".github/workflows/staff-contract-check.yml"
+STATUS_BOT = "github-actions[bot]"
 
 
 # --- inputs -----------------------------------------------------------------
@@ -105,6 +110,34 @@ def _gate_check(out, run, jobs, commits, args, head):
                                  if j.get("conclusion") in FAILED and j.get("name") in required})
     if not out["failed_jobs"]:
         return "no required job failed"
+    return _check_round(out, commits, args, head)
+
+
+def _gate_contract(out, run, statuses, commits, args, head):
+    """A failed contract check. Its verdict is the commit status, not the run's conclusion, which is also
+    `failure` on a harness error. Only the head's latest status counts, and only when this run posted it: an
+    edit to the PR body re-runs the check on the same head, so an older failure may be out of date."""
+    if not isinstance(run, dict):
+        raise HarnessError("input_invalid", "the run JSON is not an object")
+    if run.get("head_sha") != head:
+        return "stale run"
+    if dig(run, "head_repository", "full_name") != args.repo:
+        return "fork"
+    # pull_request_target runs the base branch's workflow, so a PR can't fake this run.
+    if run.get("event") != "pull_request_target" or str(run.get("path") or "").split("@")[0] != CONTRACT_WORKFLOW:
+        return "not a contract check run"
+    mine = [s for s in statuses if s.get("context") == CONTRACT_STATUS]
+    last = max(mine, key=lambda s: (str(s.get("created_at") or ""), s.get("id") or 0), default=None)
+    if last is None or last.get("state") != "failure" or dig(last, "creator", "login") != STATUS_BOT:
+        return "the contract check did not fail"
+    if not str(last.get("target_url") or "").endswith(f"/actions/runs/{run.get('id')}"):
+        return "a later contract check replaced this run"
+    out["failed_jobs"] = [CONTRACT_STATUS]
+    return _check_round(out, commits, args, head)
+
+
+def _check_round(out, commits, args, head):
+    """The rules both kinds of check round share: the Developer's own push, and the limit per PR."""
     last = commits[-1] if commits else {}
     if last.get("sha") != head:
         return "stale run"
@@ -116,10 +149,10 @@ def _gate_check(out, run, jobs, commits, args, head):
     return None
 
 
-def gate(args, pr, commits, operators, reviews=None, run=None, jobs=None):
+def gate(args, pr, commits, operators, reviews=None, run=None, jobs=None, statuses=None):
     """The gate record. Denies on the first failing rule (S-DEV-006)."""
     out = {"allowed": False, "reason": "", "issue": None, "pr": pr_number(pr), "head_sha": None,
-           "trigger": args.kind, "check_round": 0, "review_id": None, "failed_jobs": []}
+           "trigger": "check" if args.kind == "contract" else args.kind, "check_round": 0, "review_id": None, "failed_jobs": []}
 
     def deny():
         if pr.get("state") != "open":
@@ -136,6 +169,8 @@ def gate(args, pr, commits, operators, reviews=None, run=None, jobs=None):
         out["head_sha"] = head
         if args.kind == "review":
             return _gate_review(out, reviews or [], operators, head)
+        if args.kind == "contract":
+            return _gate_contract(out, run, statuses or [], commits, args, head)
         return _gate_check(out, run, jobs or [], commits, args, head)
 
     reason = deny()
@@ -288,14 +323,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gate")
-    g.add_argument("--kind", choices=("review", "check"), required=True)
+    g.add_argument("--kind", choices=("review", "check", "contract"), required=True)
     g.add_argument("--pr", required=True, help="GET repos/R/pulls/N")
     g.add_argument("--commits", required=True, help="GET repos/R/pulls/N/commits")
     g.add_argument("--operators", required=True, help="staff governance/operators.yml")
     g.add_argument("--bot-login", required=True, help="the Developer App's bot login")
     g.add_argument("--repo", required=True, help="OWNER/NAME of the product repo")
     g.add_argument("--reviews", help="GET repos/R/pulls/N/reviews (review rounds)")
-    g.add_argument("--run", help="GET repos/R/actions/runs/ID (check rounds)")
+    g.add_argument("--run", help="GET repos/R/actions/runs/ID (check and contract rounds)")
+    g.add_argument("--statuses", help="GET repos/R/commits/HEAD/statuses (contract rounds)")
     g.add_argument("--jobs", help="GET repos/R/actions/runs/ID/jobs (check rounds)")
     g.add_argument("--required-jobs", default=REQUIRED_JOBS)
     g.add_argument("--max-check-rounds", type=int, default=3)
@@ -323,11 +359,14 @@ def main():
             raise HarnessError("input_invalid", "a review gate needs --reviews")
         if args.kind == "check" and not (args.run and args.jobs):
             raise HarnessError("input_invalid", "a check gate needs --run and --jobs")
+        if args.kind == "contract" and not (args.run and args.statuses):
+            raise HarnessError("input_invalid", "a contract gate needs --run and --statuses")
         commits = pages(load_json(args.commits, "input_invalid"), "commits")
         reviews = pages(load_json(args.reviews, "input_invalid"), "reviews") if args.reviews else None
         run = load_json(args.run, "input_invalid") if args.run else None
         jobs = job_list(load_json(args.jobs, "input_invalid")) if args.jobs else None
-        out = gate(args, pr, commits, operators, reviews, run, jobs)
+        statuses = pages(load_json(args.statuses, "input_invalid"), "statuses") if args.statuses else None
+        out = gate(args, pr, commits, operators, reviews, run, jobs, statuses)
         write_json(args.out, out)
         print(f"gate: allowed={str(out['allowed']).lower()} reason={out['reason']}")
         return
