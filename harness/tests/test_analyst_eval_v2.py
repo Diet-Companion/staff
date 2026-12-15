@@ -2,11 +2,13 @@
 import copy
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 
 from helpers import SCHEMA, STAFF
-from analyst_eval import check_task, key_version, score
+from analyst_eval import agreement, agreement_lines, check_task, key_version, score
 from common import HarnessError
 from eval_keys import ASPECTS, choose, v2_misses
 from eval_aggregate import aggregate_counts, summary_counts
@@ -195,6 +197,61 @@ class ScoreV2Test(unittest.TestCase):
         stated = output(GOOD_ACS + [ac(5, k2("shopping list", "limit"))], [], [])
         r = self.score(stated)
         self.assertEqual((r["counts"]["invented_fact_rate"], r["counts"]["unsupported_ac_rate"]), ([1, 2], [1, 5]))
+
+
+    def test_matches_per_entry(self):
+        m = self.score(output(GOOD_ACS, *GOOD_ASKED))["matches"]
+        self.assertEqual(m["E1"], {"by": ["REQ-101/AC-001"], "covered": True})
+        self.assertEqual(m["E3"], {"by": ["REQ-101/AC-003", "REQ-101/AC-004"], "covered": True})
+        self.assertEqual(m["G1"], {"by": ["Q-001"], "stated": [], "raised": True, "invented": False})
+        self.assertEqual(m["G2"]["by"], ["A-001"])
+        stated = self.score(output(GOOD_ACS + [ac(5, k2("shopping list", "limit"))], [], []))["matches"]
+        self.assertEqual(stated["G1"], {"by": [], "stated": ["REQ-101/AC-005"], "raised": False, "invented": True})
+        negless = self.score(output(GOOD_ACS[:2] + [ac(3, k2("product", "validation", rule="R-002"))]))["matches"]
+        self.assertEqual(negless["E3"], {"by": ["REQ-101/AC-003"], "covered": False})   # needs_negative
+
+    def test_agreement_with_labels(self):
+        t = v2_task()
+        r = score(copy.deepcopy(t), OK, output(GOOD_ACS[:2], [{"id": "Q-001", "key": k2("shopping list", "limit")}]),
+                  None, AREAS)
+        # Script: E1, E2 covered, E3 not; G1 raised, G2 not. Operator: E1 by the same AC, E2 by another one,
+        # E3 covered too (a script miss); G1 not raised but stated (script only raised), G2 raised (operator only).
+        labels = {"E1": {"by": ["REQ-101/AC-001"]}, "E2": {"by": ["REQ-101/AC-001"]}, "E3": {"by": ["REQ-101/AC-002"]},
+                  "G1": {"by": [], "stated": ["REQ-101/AC-001"]}, "G2": {"by": ["Q-001"], "stated": []}}
+        cell = f"{t['id']}/1"
+        a = agreement({cell: r}, {cell: labels, "zzzzzzzzzzzz/1": labels})
+        self.assertEqual((a["cells_labelled"], a["cells_scored"], a["cells_without_matches"]), (2, 1, 1))
+        cov, gap, inv = (a["metrics"][k] for k in ("ac_coverage", "gap_recall", "invented_fact"))
+        self.assertEqual((cov["both_yes"], cov["operator_only"], cov["script_only"], cov["both_no"]), (2, 1, 0, 0))
+        self.assertEqual(a["covered_both_shared_output"], 1)
+        self.assertEqual((gap["both_yes"], gap["operator_only"], gap["script_only"], gap["both_no"]), (0, 1, 1, 0))
+        self.assertEqual((inv["both_yes"], inv["operator_only"], inv["both_no"]), (0, 1, 1))
+        text = "\n".join(agreement_lines(a, "123456789"))
+        self.assertIn("AC coverage: agree 67% 2/3", text)
+        self.assertIn("Script misses the operator labels covered: behaviours 100% 1/1, gaps 100% 1/1.", text)
+        for secret in ("AC-0", "Q-001", "E1", "G1", t["id"]):
+            self.assertNotIn(secret, text)
+
+    def test_agree_command(self):
+        t = v2_task()
+        r = score(copy.deepcopy(t), OK, output(GOOD_ACS, *GOOD_ASKED), None, AREAS)
+        labels = {e: {"by": ["REQ-101/AC-001"]} for e in ("E1", "E2", "E3")}
+        labels.update({g: {"by": ["Q-001"], "stated": []} for g in ("G1", "G2")})
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "results"))
+            with open(os.path.join(d, "results", f"{t['id']}-1.json"), "w") as fh:
+                json.dump(r, fh)
+            doc = {"kind": "analyst-coverage", "runs": {"555555": {"cells": {f"{t['id']}/1": labels}}}}
+            with open(os.path.join(d, "labels.json"), "w") as fh:
+                json.dump(doc, fh)
+            run = lambda n: subprocess.run([sys.executable, os.path.join(STAFF, "harness", "analyst_eval.py"), "agree",
+                                            "--results", os.path.join(d, "results"), "--labels",
+                                            os.path.join(d, "labels.json"), "--run", n, "--out",
+                                            os.path.join(d, "t.json")], capture_output=True, text=True, check=True)
+            self.assertIn("AC coverage: agree 100% 3/3", run("555555").stdout)
+            with open(os.path.join(d, "t.json")) as fh:
+                self.assertEqual(json.load(fh)["metrics"]["gap_recall"]["both_yes"], 2)
+            self.assertEqual(run("666666").stdout.strip(), "No operator labels for run 666666.")
 
 
 class CheckV2Test(unittest.TestCase):
