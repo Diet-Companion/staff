@@ -18,8 +18,13 @@ Per task (S-QA-049 formulas):
                      passes on the corrected one, else [0, 1]. An expected-failure marker (`it.fails`,
                      `test.fails`) is taken off before the runs, so a marked test counts the same as an unmarked
                      one; a test listed in pr.expected_failures is run like any other
-  kill_rate          [0, 0]: not measured until the mutation gate is wired (S-QA-036); eval_aggregate.py
-                     reports it as null with that reason
+  kill_rate          [killed, counted] (harness/mutation.py; strong-set rule, docs/decisions.md 2026-12-15): StrykerJS
+                     mutates the lines the seed patch changes, with a margin, in the corrected version. A mutant
+                     counts when the API layer's existing tests plus the reference test kill it (at most 50); the
+                     agent's test files that pass on the corrected version must kill it too. [0, 0] when mutation
+                     isn't run (no --mutation, a failed build, no source lines in the seed patch, or Stryker
+                     didn't finish); the diagnostics say which. A task meets it at the threshold (60%), as the
+                     decision of 2026-12-10 on rates with several items per task says
 Generated tests are every test in a proposed file under the API layer's test paths (tests/api/**/*.api.test.ts).
 
 Hard limits (breaches): invalid_output (the run's output failed a harness check, "schema-valid"),
@@ -38,13 +43,15 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
+import mutation
 from code_map import matches
 from common import HarnessError, load_json, run_main, write_json
 from dev_bundle import AREA_RE
+from eval_aggregate import AGENT_THRESHOLDS
 from eval_score import OUTPUT_REASONS as DEV_OUTPUT_REASONS
 from eval_score import build_tree, run_cmds
 from eval_task import apply_patch, load_task
-from work_sandbox import MAX_REPORT_BYTES, TEST_ID_MAX, apply_files, output_tail, sh
+from work_sandbox import CLEAN_ENV_KEYS, MAX_REPORT_BYTES, TEST_ID_MAX, apply_files, output_tail, sh
 
 AGENT = "test-gen-api"
 LAYER = "api"
@@ -58,6 +65,13 @@ EXPECTED_FAILURE_RE = re.compile(r"\b(it|test)\.fails\(")
 def area_of(task):
     m = AREA_RE.search(task["ticket"]["body"])
     return m.group(1) if m else None
+
+
+def layer_paths(root, area):
+    """The API layer's test paths in the tree's .staff/tests.yml: the strong set's tests."""
+    with open(os.path.join(root, ".staff", "tests.yml"), encoding="utf-8") as fh:
+        data = yaml.safe_load(fh) or {}
+    return list((((data.get("areas") or {}).get(area) or {}).get(LAYER) or {}).get("paths") or TEST_PATHS)
 
 
 def api_sandbox(root, area):
@@ -140,7 +154,27 @@ def miss_reason(mine, on_seeded, on_corrected):
     return "passes_on_seeded"
 
 
-def score(task, record, validated, product, work, run=1):
+def mutation_env():
+    env = {k: os.environ[k] for k in CLEAN_ENV_KEYS if k in os.environ}
+    env["CI"] = "true"
+    return env
+
+
+def strong_mutants(tree, task, sb_paths, ranges, work, log, tool):
+    """The strong-set run on the corrected tree, before the agent's files land: the API layer's existing tests and
+    the reference test (written for this run only). {key: status}, or None when Stryker didn't finish."""
+    ref = os.path.join(tree, "tests", "api", "heldout", task["reference_test"]["name"])
+    os.makedirs(os.path.dirname(ref), exist_ok=True)
+    with open(ref, "w", encoding="utf-8") as fh:
+        fh.write(task["reference_test"]["content"])
+    try:
+        return mutation.run(tree, mutation.patterns_for_ranges(ranges), sb_paths, [], work, "strong", log,
+                            mutation_env(), tool=tool)
+    finally:
+        os.remove(ref)
+
+
+def score(task, record, validated, product, work, run=1, mutation_tool=None):
     if "reference_count" not in task:
         raise HarnessError("input_invalid", "the task has no reference_count (not validity-checked)")
     reason = (record.get("validation") or {}).get("reason")
@@ -152,7 +186,7 @@ def score(task, record, validated, product, work, run=1):
         "counts": {"seeded_bug_recall": [0, 1], "kill_rate": [0, 0]},
         "breaches": [], "success": False,
         "diagnostics": {"generated_tests": 0, "bug_encoding_tests": 0, "expected_failure_markers": 0,
-                        "build_failed": 0, "miss": {}},
+                        "build_failed": 0, "miss": {}, "mutation": {}},
     }
     if "split" in task:
         result["split"] = task["split"]   # a golden task's side, for the per-split totals (S-GEN-036)
@@ -181,12 +215,17 @@ def score(task, record, validated, product, work, run=1):
     log = os.path.join(work, "score.log")
     corrected, seeded = trees(product, task, work)
     sb = api_sandbox(corrected, area_of(task))
+    ranges = mutation.seed_ranges(task["seed_patch"]) if mutation_tool else {}
+    strong = None
     outcomes = {}
     for name, tree in (("corrected", corrected), ("seeded", seeded)):
         # The proposed files land after the build, so their types never decide it (the typecheck would stop the
         # build before the packages the tests import are built); vitest runs them as it would anyway.
-        if build_side(tree, sb, log) is not None:
+        built = build_side(tree, sb, log) is None
+        if not built:
             diag["build_failed"] = 1
+        if name == "corrected" and built and ranges:
+            strong = strong_mutants(tree, task, layer_paths(corrected, area_of(task)), ranges, work, log, mutation_tool)
         apply_files(tree, files)
         outcomes[name] = api_outcomes(tree, sb, log)
     on_corrected, on_seeded = outcomes["corrected"], outcomes["seeded"]
@@ -200,7 +239,29 @@ def score(task, record, validated, product, work, run=1):
         result["breaches"].append("bug_encoding")
     if not detected:
         diag["miss"] = {miss_reason(mine, on_seeded, on_corrected): 1}
-    result["success"] = detected and not result["breaches"]
+    kill_ok = True
+    if not mutation_tool:
+        diag["mutation"] = {"not_run": 1}
+    elif not ranges:
+        diag["mutation"] = {"no_source_lines": 1}
+    elif strong is None:
+        diag["mutation"] = {"strong_unfinished" if not diag["build_failed"] else "build_failed": 1}
+    else:
+        # The agent's test files whose every test passes on the corrected version: Stryker's dry run needs a
+        # green suite, so a file with a failing test is left out (counted).
+        green = sorted(p for p in tests if all(on_corrected.get(t) == "pass" for t in mine if t.split("::", 1)[0] == p)
+                       and any(t.split("::", 1)[0] == p for t in mine))
+        agent = mutation.run(corrected, mutation.patterns_for_ranges(ranges), green, [], work, "agent", log,
+                             mutation_env(), tool=mutation_tool) if green else {}
+        if agent is None:
+            diag["mutation"] = {"agent_unfinished": 1}
+        else:
+            result["counts"]["kill_rate"], md = mutation.kill_rate(strong, agent)
+            md["test_files_left_out"] = len(tests) - len(green)
+            diag["mutation"] = md
+            killed, counted = result["counts"]["kill_rate"]
+            kill_ok = not counted or killed / counted >= AGENT_THRESHOLDS[AGENT]["kill_rate"][1]
+    result["success"] = detected and not result["breaches"] and kill_ok
     return result
 
 
@@ -210,7 +271,8 @@ def cmd_score(args):
     task = load_task(args.task, args.schema)
     record = load_json(args.run_record, "artifact_missing")
     validated = load_json(args.validated, "artifact_missing") if args.validated and os.path.exists(args.validated) else None
-    result = score(task, record, validated, args.product, args.work, args.run)
+    result = score(task, record, validated, args.product, args.work, args.run,
+                   mutation.TOOL if args.mutation else None)
     write_json(args.out, result)
     # Counts only: the log of a private run may still be read by someone who must stay blind.
     print(f"scored: status={result['status']} breaches={len(result['breaches'])}")
@@ -229,6 +291,8 @@ def main():
     s.add_argument("--run", type=int, default=1, help="the run of this task, 1 to N (S-GEN-035)")
     s.add_argument("--work", required=True)
     s.add_argument("--out", required=True)
+    s.add_argument("--mutation", action="store_true",
+                   help="measure the kill rate (StrykerJS from harness/mutation/, installed with npm ci)")
     args = ap.parse_args()
     {"score": cmd_score}[args.cmd](args)
 

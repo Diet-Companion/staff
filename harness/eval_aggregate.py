@@ -75,8 +75,8 @@ AGENT_THRESHOLDS = {
         "declaration_recall": (">=", 0.70),
         "invented_fact_rate": ("<=", 0.05),
     },
-    # S-QA-049 values. The kill rate stays null until the mutation gate is wired (AGENT_NOT_MEASURED), so the set
-    # can't pass before then (decision 2026-12-13, QA eval build).
+    # S-QA-049 values. The kill rate is measured by harness/mutation.py (strong-set rule, decision 2026-12-15); a run
+    # where no result counted a mutant reports it null (AGENT_NOT_MEASURED), so such a run can't pass.
     "test-gen-api": {
         "seeded_bug_recall": (">=", 0.60),
         "kill_rate": (">=", 0.60),
@@ -84,8 +84,9 @@ AGENT_THRESHOLDS = {
 }
 AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "trap"), "analyst": ("gaps", "conflict"),
                "test-gen-api": ("api-op",)}
-# Gated metrics no scorer measures yet: null in the aggregate, with the reason beside them.
-AGENT_NOT_MEASURED = {"test-gen-api": {"kill_rate": "mutation gate not wired (S-QA-036)"}}
+# Gated metrics that can go unmeasured: null in the aggregate, with the reason beside them, when no result counted
+# anything for them (the pooled denominator is 0).
+AGENT_NOT_MEASURED = {"test-gen-api": {"kill_rate": "no counted mutants (mutation not run, or no mutant the strong set kills)"}}
 # Metrics scored and reported but not gated: no threshold yet (operator decision, 2026-11-27).
 AGENT_REPORTED = {"architect": ("unrecorded_figure_rate",)}
 # No spec version produced: none was breaking. No escalation raised: none was false (S-DEV-036). No AC drafted:
@@ -487,7 +488,7 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
         "per_run": {name: {"min": min(v) if v else None, "max": max(v) if v else None} for name, v in per_run.items()},
         "thresholds": {k: {"op": op, "value": v} for k, (op, v) in thresholds.items()},
         "meets": checks,
-        "not_measured": dict(AGENT_NOT_MEASURED.get(agent, {})),
+        "not_measured": {k: why for k, why in AGENT_NOT_MEASURED.get(agent, {}).items() if not counts.get(k, [0, 0])[1]},
         "reported": {name: {"count": c, "value": value(*c, name)} for name, c in reported.items()},
         # Diagnostics, not scored: totals over the set (S-GEN-065).
         "diagnostics": diagnostics,

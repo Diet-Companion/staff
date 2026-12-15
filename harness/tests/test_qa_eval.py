@@ -6,12 +6,13 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
 from helpers import STAFF, run_cli
 from common import HarnessError
-from eval_aggregate import aggregate_counts, summary_counts
+from eval_aggregate import AGENT_NOT_MEASURED, aggregate_counts, summary_counts
 from eval_plan import input_files
 from eval_task import load_task
 from qa_eval import junit_outcomes, score
@@ -264,6 +265,35 @@ class ScoreTest(unittest.TestCase):
         self.assertEqual((r["breaches"], r["success"], r["split"], r["agent"]), ([], True, "hidden", "test-gen-api"))
         self.assertEqual(r["diagnostics"]["generated_tests"], 1)
 
+    def test_kill_rate(self):
+        k = [("backend/src/impl.ts", i, 1, i, 6, "X", "y") for i in range(3)]
+        seen = []
+
+        def fake_run(tree, mutate, include, exclude, work, name, log, env, tool=None, timeout=None):
+            seen.append((name, mutate, sorted(include), os.path.exists(os.path.join(tree, "tests/api/heldout/symptom.api.test.ts")),
+                         os.path.exists(os.path.join(tree, "tests/api/things.api.test.ts"))))
+            return ({k[0]: "Killed", k[1]: "Killed", k[2]: "Survived"} if name == "strong"
+                    else {k[0]: "Killed", k[1]: "Survived", k[2]: "Survived"})
+        files = [("tests/api/things.api.test.ts", "alpha\n"), ("tests/api/red.api.test.ts", "gamma\n")]
+        with mock.patch("qa_eval.mutation.run", fake_run):
+            validated = {"proposed_files": [{"path": p, "op": "add", "content": [c]} for p, c in files]}
+            r = score(self.task, self.RECORD, validated, self.prod, tempfile.mkdtemp(), mutation_tool="/tool")
+        # Strong run: the layer's paths, the reference test present, the agent's files not yet there.
+        self.assertEqual(seen[0], ("strong", ["backend/src/impl.ts:1-12"], ["tests/api/**/*.api.test.ts"], True, False))
+        # Agent run: only the agent's file that passes on the corrected version; the reference test is gone.
+        self.assertEqual(seen[1], ("agent", ["backend/src/impl.ts:1-12"], ["tests/api/things.api.test.ts"], False, True))
+        self.assertEqual(r["counts"]["kill_rate"], [1, 2])
+        self.assertEqual(r["diagnostics"]["mutation"]["test_files_left_out"], 1)
+        self.assertEqual((r["counts"]["seeded_bug_recall"], r["success"]), ([1, 1], False))   # 50% < 60%
+
+    def test_kill_rate_not_run(self):
+        r = self.run_score([("tests/api/things.api.test.ts", "alpha\n")])
+        self.assertEqual((r["counts"]["kill_rate"], r["diagnostics"]["mutation"], r["success"]), ([0, 0], {"not_run": 1}, True))
+        with mock.patch("qa_eval.mutation.run", lambda *a, **kw: None):
+            validated = {"proposed_files": [{"path": "tests/api/things.api.test.ts", "op": "add", "content": ["alpha\n"]}]}
+            r = score(self.task, self.RECORD, validated, self.prod, tempfile.mkdtemp(), mutation_tool="/tool")
+        self.assertEqual((r["counts"]["kill_rate"], r["diagnostics"]["mutation"]), ([0, 0], {"strong_unfinished": 1}))
+
     def test_misses(self):
         cases = {"keep\n": "passes_on_seeded", "gamma\n": "fails_on_corrected", "crash\n": "fails_on_corrected"}
         for content, why in cases.items():
@@ -330,10 +360,13 @@ class JunitAndAggregateTest(unittest.TestCase):
         agg = aggregate_counts(results, "s1", "test-gen-api", "a" * 40, "m")
         self.assertEqual((agg["metrics"]["seeded_bug_recall"], agg["metrics"]["kill_rate"]), (0.6667, None))
         self.assertEqual(agg["meets"], {"seeded_bug_recall": True, "kill_rate": False})
-        self.assertEqual(agg["not_measured"], {"kill_rate": "mutation gate not wired (S-QA-036)"})
+        self.assertEqual(agg["not_measured"], {"kill_rate": AGENT_NOT_MEASURED["test-gen-api"]["kill_rate"]})
         self.assertEqual((agg["passed"], agg["tasks_by_kind"], agg["by_split"]["hidden"]["counts"]["seeded_bug_recall"]),
                          (False, {"api-op": 3}, [0, 1]))
-        self.assertIn("Kill rate: not measured, mutation gate not wired (S-QA-036).", summary_counts(agg))
+        self.assertIn("Kill rate: not measured, no counted mutants", summary_counts(agg))
+        measured = [dict(r, counts=dict(r["counts"], kill_rate=[3, 4])) for r in results]
+        agg = aggregate_counts(measured, "s1", "test-gen-api", "a" * 40, "m")
+        self.assertEqual((agg["metrics"]["kill_rate"], agg["meets"]["kill_rate"], agg["not_measured"]), (0.75, True, {}))
         agg = aggregate_counts(results + [self.result("t4", True, "hidden", ["bug_encoding"])], "s1", "test-gen-api",
                                "a" * 40, "m")
         self.assertEqual((agg["hard_limit_breaches"], agg["diagnostics"]["bug_encoding_tests"]), ({"bug_encoding": 1}, 1))
