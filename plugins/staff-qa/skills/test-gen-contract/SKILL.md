@@ -20,7 +20,7 @@ Anything else fails the run (`path_out_of_scope`): product code, the code map's 
 - `product_pr`: `null` (stage 1 drafts target `main`); `base`: `main`.
 - `cited_ids`: every source your tests cite, deduplicated.
 - `characterization`: the test IDs labelled characterization.
-- `expected_failures`: tests you expect to fail on `main` because the code differs from the cited source, each with `test_id`, `cites`, `expected`, `actual` (what the code does, from reading it) and `evidence_refs` (paths with lines). Each has a matching `suspected_issues` entry with the same `test_id`.
+- `expected_failures`: tests you expect to fail on `main` because the code differs from the cited source, each with `test_id`, `cites`, `expected`, `actual` (what the code does, from reading it) and `evidence_refs` (paths with lines). Each has a matching `suspected_issues` entry with the same `test_id`, and each suspected issue a matching expected failure: the two `test_id` sets must be identical, or the harness refuses the whole output (`unknown_reference`).
 
 Test IDs are `<path>::<test title>` as the layer's test list prints them: the file path from the repo root, then the full title (describe blocks and the test name joined by ` > `).
 
