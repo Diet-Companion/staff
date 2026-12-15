@@ -462,7 +462,7 @@ def check_declaration(res, pr):
 
 # ---- sign-offs (S-ARCH-053) -------------------------------------------------------------------
 
-def signoffs(comments, operators):
+def signoffs(comments, operators, ids=FLAG_ID_RE):
     """{flag ID: login} from `/signoff` lines in comments by operator User accounts. Bots never count."""
     out = {}
     for c in comments:
@@ -471,7 +471,7 @@ def signoffs(comments, operators):
         if user.get("type") != "User" or login.lower() not in operators:
             continue
         for m in SIGNOFF_RE.finditer(str(c.get("body") or "")):
-            for fid in FLAG_ID_RE.findall(m.group(1)):
+            for fid in ids.findall(m.group(1)):
                 out.setdefault(fid, login)
     return out
 
