@@ -34,10 +34,10 @@ Then retrieve only what the ticket needs: its ready ACs and their test condition
 1. **Check the input.** Confirm the readiness result says `ready` and the layer entry exists. If not, propose nothing and say what blocks it.
 2. **Plan.** List the sources the ticket names, and for each the behaviour to check: positive, negative and boundary, from the ACs, rules and spec. Skip what existing tests already cover with the same citation.
 3. **Write the tests** in the layer's `paths`, following `AGENTS.md` and the layer support code. Each test cites its sources; expected values come only from them (S-QA-006, S-QA-009). Put any shared helper you need in the layer's `fixtures`.
-4. **Find suspected issues.** Where you read the code and it plainly can't meet a cited expectation, keep the test with that expectation, list it in `pr.expected_failures` and add a `suspected_issues` entry. Never weaken the expectation to make it pass.
+4. **Find suspected issues.** Where you read the code and it plainly can't meet a cited expectation, keep the test with that expectation, list it in `pr.expected_failures` and add a `suspected_issues` entry with the same `test_id`. Never weaken the expectation to make it pass. The two lists always pair one to one: an expected failure without its suspected issue, or a suspected issue without its expected failure, fails the whole run (`unknown_reference`).
 5. **Raise what goes back** (S-QA-011): a source that is ambiguous, contradicts another or can't be observed through the API is a requirement-defect item or a question, not a guess. Each question sets `kind`, what its answer settles: `oracle` (the expected result), `coverage` (what to test), `environment` (where or with what data it runs) or `charter` (S-QA-055).
 6. **Fill the `pr` block** and **summarise**: `decision_summary` opens with suspected issues and questions, then what the tests cover, then what you couldn't verify without running them.
-7. **Emit the JSON.**
+7. **Check the pairs, then emit the JSON.** Put the `test_id`s of `pr.expected_failures` and of `suspected_issues` side by side: they must be the same set, character for character, in the `<path>::<test title>` form. If you dropped or renamed a test, update both lists; if you no longer expect a test to fail, remove it from both.
 
 ## Limits
 
