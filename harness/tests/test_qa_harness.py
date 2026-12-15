@@ -1,12 +1,15 @@
 """The test engineer's harness path (test-gen-api): test map, bundle, input, prompt, output checks, sandbox, comments."""
+import argparse
+import base64
 import copy
 import json
 import os
+import re
 import tempfile
 import unittest
 
 import yaml
-from helpers import FIXTURES, STAFF
+from helpers import FIXTURES, STAFF, run_cli
 
 from build_input import build
 from common import HarnessError
@@ -211,6 +214,42 @@ class SandboxAndRenderTest(unittest.TestCase):
         self.assertIn("SI-001", text)
         self.assertIn("fail as expected", text)
         self.assertEqual(routing, {"00-main.md": None})
+
+    def test_stage_note_says_where_the_tests_are(self):
+        out, meta = load("output-tests.json"), qa_input()["qa"]
+
+        def text(stage, number, status="pass"):
+            args = argparse.Namespace(run_id="1-1", run_url="https://github.com/x/y/actions/runs/1", model="m", staff_sha="a" * 40,
+                                      stage=stage, patch_artifact="p", pr_number=number)
+            return render(out, meta, None, {**self.result(), "status": status}, args, {})[0][0][1]
+        self.assertIn("(stage 1)", text(1, None))
+        self.assertIn("nothing is committed", text(1, None))
+        self.assertIn("(stage 2)", text(2, 31))
+        self.assertIn("the tests are in #31", text(2, 31).replace("\u2060", ""))
+        self.assertIn("no PR was opened", text(2, None))
+        self.assertIn("didn't pass the work sandbox", text(2, None, "fail"))
+
+    def test_pr_title_and_body(self):
+        with tempfile.TemporaryDirectory() as d:
+            def put(name, value):
+                path = os.path.join(d, name)
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(value, fh)
+                return path
+            out = load("output-tests.json")
+            args = ["pr", "--meta", put("meta.json", qa_input()["qa"]), "--sandbox", put("sandbox.json", self.result()),
+                    "--out-dir", os.path.join(d, "pr"), "--run-id", "1-1", "--stage", "2", "--model", "m", "--staff-sha", "a" * 40]
+            r = run_cli("render_qa.py", *args, "--in", put("out.json", out), "--issue", "30")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(sorted(os.listdir(os.path.join(d, "pr"))), ["pr-body.md", "pr-title.txt"])
+            with open(os.path.join(d, "pr", "pr-title.txt"), encoding="utf-8") as fh:
+                self.assertTrue(fh.read().startswith("Tests (api) #30: "))
+            with open(os.path.join(d, "pr", "pr-body.md"), encoding="utf-8") as fh:
+                body = fh.read()
+            self.assertIn("defect: #<number>", body.replace("\u2060", ""))      # the draft has an expected failure
+            block = re.search(r"<!-- staff-pr-block:v1 ([A-Za-z0-9+/=]*) -->", body).group(1)
+            self.assertEqual(json.loads(base64.b64decode(block)), out["pr"])
+            self.assertNotEqual(run_cli("render_qa.py", *args, "--in", put("none.json", {**out, "pr": None}), "--issue", "30").returncode, 0)
 
     def test_run_record(self):
         out = load("output-tests.json")

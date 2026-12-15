@@ -1,7 +1,6 @@
 """Render validated test-gen output into issue comments. No model involved.
 
-Deterministic: the same inputs and arguments give the same bytes. Stage-1 output is comments only
-(S-QA-018):
+Deterministic: the same inputs and arguments give the same bytes. Comments, at every stage (S-QA-018):
 - one comment on the ticket per draft: the decision summary first, then the cited sources, the
   test files, the work-sandbox result (S-QA-017), the suspected issues (S-QA-009) and what goes
   back (questions). The full patch is a CI artifact, not comment text;
@@ -18,8 +17,13 @@ CLI:
   render_qa.py render  --in validated.json --meta qa-meta.json --out-dir D
                        [--applied applied.json] [--sandbox sandbox.json] [--req-tickets F]
                        [--patch-artifact NAME] <footer args>
+                       [--pr-number N]
+  render_qa.py pr      --in validated.json --meta qa-meta.json --out-dir D --issue N
+                       [--applied applied.json] [--sandbox sandbox.json] <footer args>
   render_qa.py failure --reason CODE --out-dir D <footer args>
 Writes NN-*.md files to D in posting order, plus routing.json as render_developer.py does.
+`pr` writes pr-title.txt and pr-body.md for the stage-2 test PR (S-GEN-052). The body ends with the test PR
+block (S-QA-026) in the same marker as a Developer PR's.
 """
 import argparse
 import os
@@ -29,12 +33,18 @@ from item_ids import Numbering
 from render_architect import fenced
 from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, VERDICT_HINT, defect_block, esc, footer, ids, items_block,
                             question_entries, quote, render_questions)
+from render_developer import MAX_TITLE, pr_block_marker
 from work_sandbox import check_result, sandbox_of
 
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text); then comment `/qa` to continue. "
                "Choosing an option is your decision (S-QA-001); the recommendation never applies by itself.")
 STAGE_NOTE = ("Stage-1 draft: nothing is committed (S-QA-018). To take it, apply the patch artifact "
               "on a branch and open the PR yourself.")
+PR_NOTE = "Stage 2: the tests are in {pr}. Review and merge them there (S-GEN-052)."
+PR_MISSING_NOTE = "Stage 2: the tests passed the work sandbox, but no PR was opened. See the run's logs."
+NO_PR_NOTE = "Stage 2: no PR, because the tests didn't pass the work sandbox."
+DEFECT_NOTE = ("The diff check keeps this PR blocked while an expected failure has no defect ticket (S-QA-009). Open one "
+               "for each, then write `// defect: #<number>` right above the test.")
 
 
 def render_files(applied, proposed):
@@ -77,12 +87,51 @@ def render_sandbox(result, sandbox):
     return out + ["", "The tests ran on the sandbox runner, so treat this result as advisory.", ""]
 
 
+def render_draft(data, meta, applied, sandbox):
+    """The test PR block, the files and the sandbox result: the same in the ticket comment and the PR body."""
+    pr = data["pr"]
+    out = ["#### Draft tests", "", f"- **Kind:** {esc(pr['kind'])} · **Base:** {esc(pr['base'])}", f"- **Cites:** {ids(pr['cited_ids'])}"]
+    if pr["characterization"]:
+        out.append(f"- **Characterization:** {ids(pr['characterization'])}")
+    for e in pr["expected_failures"]:
+        out.append(f"- **Expected failure** `{esc(e['test_id'])}`: expected {esc(e['expected'])}; "
+                   f"actual {esc(e['actual'])}. Evidence: {ids(e['evidence_refs'])}")
+    return out + [""] + render_files(applied, data["proposed_files"]) + render_sandbox(sandbox, sandbox_of(meta)[0])
+
+
+def stage_note(args, sandbox):
+    """Where the tests are: the patch artifact (stage 1) or the PR (stage 2, a passing sandbox only)."""
+    if args.stage < 2:
+        return STAGE_NOTE
+    if args.pr_number:
+        return PR_NOTE.format(pr=f"#{args.pr_number}")
+    return PR_MISSING_NOTE if sandbox is not None and sandbox.get("status") == "pass" else NO_PR_NOTE
+
+
+def pr_title(pr, issue):
+    """Deterministic, from validated fields only: never tracker or model free text (S-SEC-002)."""
+    title = f"Tests ({pr['layer']}) #{issue}: {', '.join(pr['cited_ids'])}"
+    return title if len(title) <= MAX_TITLE else title[:MAX_TITLE - 1] + "…"
+
+
+def render_pr_body(data, meta, applied, sandbox, args):
+    out = [f"Tests for #{args.issue} by {esc(data['agent'])} (stage 2, S-GEN-052). Area: {esc(meta['area'] or 'none')} · "
+           f"Layer: {esc(meta['layer'])}", "", "#### Decide first", "", quote(data["decision_summary"]), ""]
+    out += render_draft(data, meta, applied, sandbox)
+    if data["pr"]["expected_failures"]:
+        out += [DEFECT_NOTE, ""]
+    if data["assumptions"]:
+        out += ["#### Assumptions", ""] + [f"- **{esc(a['id'])}**: {esc(a['text'])}" for a in data["assumptions"]] + [""]
+    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", pr_block_marker(data["pr"])]
+    return "\n".join(out) + "\n"
+
+
 def render_main(data, meta, applied, sandbox, args, items=None):
     """items: {"drafts": [P-n], "suspected_issues": [SI-n]} from render(); none numbered when absent."""
     items = items or {"drafts": [], "suspected_issues": []}
     r = meta["readiness"]
     title = "draft tests" if data["pr"] else "no tests proposed"
-    out = [f"### Test engineer, {esc(data['agent'])} (stage 1): {title}", "",
+    out = [f"### Test engineer, {esc(data['agent'])} (stage {args.stage}): {title}", "",
            f"Area: {esc(meta['area'] or 'none')} · Layer: {esc(meta['layer'])} · Readiness: {esc(r['status'])}", "",
            "#### Decide first", "", quote(data["decision_summary"]), ""]
     if r["blockers"]:
@@ -97,15 +146,7 @@ def render_main(data, meta, applied, sandbox, args, items=None):
         out += ["", VERDICT_HINT.format(id=sis[0]), ""] if sis[0] else [""]
     pr = data["pr"]
     if pr:
-        out += ["#### Draft tests", "", f"- **Kind:** {esc(pr['kind'])} · **Base:** {esc(pr['base'])}",
-                f"- **Cites:** {ids(pr['cited_ids'])}"]
-        if pr["characterization"]:
-            out.append(f"- **Characterization:** {ids(pr['characterization'])}")
-        for e in pr["expected_failures"]:
-            out.append(f"- **Expected failure** `{esc(e['test_id'])}`: expected {esc(e['expected'])}; "
-                       f"actual {esc(e['actual'])}. Evidence: {ids(e['evidence_refs'])}")
-        out += [""] + render_files(applied, data["proposed_files"])
-        out += render_sandbox(sandbox, sandbox_of(meta)[0])
+        out += render_draft(data, meta, applied, sandbox)
         if args.patch_artifact and args.run_url:
             out += [f"Patch: the `{esc(args.patch_artifact)}` artifact of [this run]({args.run_url}).", ""]
     if data["questions"]:
@@ -120,7 +161,7 @@ def render_main(data, meta, applied, sandbox, args, items=None):
         out += [f"{len(withheld)} private report(s) withheld from this public comment (S-SEC-011): "
                 + ", ".join(f"{esc(w['id'])} ({esc(w['kind'])})" for w in withheld) + ".", ""]
     if pr:
-        out += [STAGE_NOTE, ""]
+        out += [stage_note(args, sandbox), ""]
     if items["drafts"]:
         out += [f"Draft item: **{items['drafts'][0]}** (the draft tests). " + VERDICT_HINT.format(id=items["drafts"][0]), ""]
     block = items_block(data["agent"], meta["area"], question_entries(data["questions"]), args,
@@ -168,7 +209,7 @@ def load_optional(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", choices=["render", "failure"])
+    ap.add_argument("mode", choices=["render", "failure", "pr"])
     ap.add_argument("--in", dest="path")
     ap.add_argument("--meta", help="qa-meta.json: the bundle's harness-made qa section")
     ap.add_argument("--applied", help="applied.json from work_sandbox.py apply")
@@ -184,6 +225,7 @@ def main():
     ap.add_argument("--staff-sha", required=True)
     ap.add_argument("--issue", type=int, help="the qa:tests ticket's number, for item IDs")
     ap.add_argument("--item-ids", help="item_ids.py scan output: the highest item IDs on each ticket")
+    ap.add_argument("--pr-number", type=int, help="render, stage 2: the PR the tests were pushed to")
     args = ap.parse_args()
     for name, rx in FOOTER_FORMATS.items():
         if getattr(args, name) and not rx.fullmatch(getattr(args, name)):
@@ -198,6 +240,14 @@ def main():
             raise HarnessError("render_failed", "--req-tickets values must be issue numbers")
         files, routing = render(data, meta, load_optional(args.applied), load_optional(args.sandbox), args, tickets,
                                 Numbering.load(args.item_ids))
+    elif args.mode == "pr":
+        data = load_json(args.path, "artifact_missing")
+        meta = load_json(args.meta, "artifact_missing")
+        if not str(data.get("agent", "")).startswith("test-gen") or not data.get("pr") or not args.issue:
+            raise HarnessError("render_failed", "pr needs test-gen output with a PR block and --issue")
+        files = [("pr-title.txt", pr_title(data["pr"], args.issue) + "\n"),
+                 ("pr-body.md", render_pr_body(data, meta, load_optional(args.applied), load_optional(args.sandbox), args))]
+        routing = None
     else:
         files, routing = render_failure(args.reason or "", args), {"00-failure.md": None}
     for name, text in files:
@@ -208,7 +258,8 @@ def main():
         with open(os.path.join(args.out_dir, name), "w", encoding="utf-8") as fh:
             fh.write(text)
         print(name)
-    write_json(os.path.join(args.out_dir, "routing.json"), routing)
+    if routing is not None:
+        write_json(os.path.join(args.out_dir, "routing.json"), routing)
 
 
 if __name__ == "__main__":
