@@ -29,6 +29,14 @@
           are the task, the product checkout at its base commit (for the areas), and the agent job's run record,
           validation result and validated output.
 
+  agree   Agreement between the operator's coverage labels (calibration/analyst-coverage/labels.json in the
+          private evals repo, from the coverage labelling page) and the scorer's matches, for one run's re-scored
+          results (S-BA-040, staged scoring step 1). Prints totals only: per metric a 2x2 table, operator against
+          script, with agreement and Cohen's kappa, and the share of script misses the operator labels covered.
+          A v2 result carries `matches`: per entry, the output IDs it matched (no text). An expected behaviour's
+          ACs and whether it is covered; a gap's questions and open assumptions, the ACs that carry its key
+          without citing an open assumption, and whether it is raised or invented.
+
 Metrics, as counts that eval_aggregate.py pools over tasks and runs (S-GEN-035; formulas from S-BA-040):
   ac_coverage          expected behaviours matched by a live AC's key / expected behaviours
   unsupported_ac_rate  live ACs that match no expected behaviour / live ACs produced. An AC keyed on a planted
@@ -82,6 +90,7 @@ The task's spec is never shown to the Analyst. Nothing here prints ticket, overl
 the private repo may be read by people who must stay blind (S-GEN-038).
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -389,8 +398,9 @@ def whatif(expected, gaps, acs, asked, open_ids):
     return out
 
 
-def _match_v2(counts, diag, expected, gaps, acs, asked, open_ids):
-    """v2 matching (S-BA-040 "Key match"). Returns (covered, recalled, invented)."""
+def _match_v2(counts, diag, expected, gaps, acs, asked, open_ids, matches=None):
+    """v2 matching (S-BA-040 "Key match"). Returns (covered, recalled, invented). With `matches` (a dict), also
+    records per entry the output IDs it matched, for agreement with the operator's labels (cmd_agree)."""
     entries = [*expected, *gaps]
     gap_ids, exp_ids = {g["id"] for g in gaps}, {e["id"] for e in expected}
 
@@ -459,6 +469,16 @@ def _match_v2(counts, diag, expected, gaps, acs, asked, open_ids):
     invented = [g for g in gaps if g["id"] not in recalled_ids
                 and any(m == g["id"] and not cites_open_assumption(ac, open_ids) for ac, m in ac_m)]
     counts["invented_fact_rate"][0] = len(invented)
+    if matches is not None:
+        invented_ids = {g["id"] for g in invented}
+        for e in expected:
+            matches[e["id"]] = {"by": sorted(ac["id"] for ac, m in ac_m if m == e["id"]),
+                                "covered": e["id"] in covered_ids}
+        for g in gaps:
+            matches[g["id"]] = {"by": sorted(x["id"] for x, m in asked_m if m == g["id"]),
+                                "stated": sorted(ac["id"] for ac, m in ac_m
+                                                 if m == g["id"] and not cites_open_assumption(ac, open_ids)),
+                                "raised": g["id"] in recalled_ids, "invented": g["id"] in invented_ids}
     return covered, recalled, invented
 
 
@@ -498,10 +518,13 @@ def score(task, record, validated, validation, areas, run=1):
     asked = [*questions, *assumptions]
 
     diag["questions"], diag["open_assumptions"] = len(questions), len(assumptions)
-    match_fn = _match_v2 if result["key_format"] == 2 else _match_v1
-    covered, recalled, invented = match_fn(counts, diag, expected, gaps, acs, asked, open_ids)
     if result["key_format"] == 2:
+        result["matches"] = {}   # output IDs per entry: no text (cmd_agree)
+        covered, recalled, invented = _match_v2(counts, diag, expected, gaps, acs, asked, open_ids,
+                                                result["matches"])
         diag.update(whatif(expected, gaps, acs, asked, open_ids))
+    else:
+        covered, recalled, invented = _match_v1(counts, diag, expected, gaps, acs, asked, open_ids)
 
     declared = {c["rule"] for r in validated["requirements"] for c in r["changes"]}
     counts["declaration_recall"][0] = sum(1 for c in conflicts if c["rule"] in declared)
@@ -542,6 +565,95 @@ def cmd_score(args):
     print(f"scored: status={result['status']} breaches={len(result['breaches'])}")
 
 
+LABEL_KIND = "analyst-coverage"
+
+
+def _kappa(a, b, c, d):
+    """Cohen's kappa of a 2x2 table: a both yes, b operator only, c script only, d both no. None when undefined."""
+    n = a + b + c + d
+    if not n:
+        return None
+    po = (a + d) / n
+    pe = ((a + b) * (a + c) + (c + d) * (b + d)) / (n * n)
+    return None if pe == 1 else (po - pe) / (1 - pe)
+
+
+def agreement(results, cells):
+    """Totals of agreement between the operator's coverage labels and the scorer's matches (S-BA-040, staged
+    scoring step 1). results: score results keyed "<task>/<run>"; cells: the run's labels, keyed the same.
+    Per metric a 2x2 table, operator against script: covered/raised or invented on each side."""
+    t = {"cells_labelled": len(cells), "cells_scored": 0, "cells_without_matches": 0}
+    tables = {m: [0, 0, 0, 0] for m in ("ac_coverage", "gap_recall", "invented_fact")}
+    t["covered_both_shared_output"] = t["raised_both_shared_output"] = 0
+    for cell, labels in sorted(cells.items()):
+        r = results.get(cell)
+        if not r or not isinstance(r.get("matches"), dict):
+            t["cells_without_matches"] += 1
+            continue
+        t["cells_scored"] += 1
+        for eid, lab in labels.items():
+            m = r["matches"].get(eid)
+            if m is None:
+                continue
+            by = set(lab.get("by") or ())
+            if eid.startswith("E"):
+                pairs = [("ac_coverage", bool(by), bool(m.get("covered")))]
+                if by and m.get("covered") and by & set(m.get("by") or ()):
+                    t["covered_both_shared_output"] += 1
+            else:
+                human_invented = bool(lab.get("stated")) and not by
+                pairs = [("gap_recall", bool(by), bool(m.get("raised"))),
+                         ("invented_fact", human_invented, bool(m.get("invented")))]
+                if by and m.get("raised") and by & set(m.get("by") or ()):
+                    t["raised_both_shared_output"] += 1
+            for name, human, script in pairs:
+                tables[name][(0 if human else 2) + (0 if script == human else 1)] += 1
+    out = {}
+    for name, (hy_sy, hy_sn, hn_sn, hn_sy) in tables.items():
+        n = hy_sy + hy_sn + hn_sn + hn_sy
+        out[name] = {"entries": n, "both_yes": hy_sy, "operator_only": hy_sn, "script_only": hn_sy, "both_no": hn_sn,
+                     "agree": hy_sy + hn_sn, "kappa": _kappa(hy_sy, hy_sn, hn_sy, hn_sn)}
+    t["metrics"] = out
+    return t
+
+
+def agreement_lines(t, run):
+    pct = lambda a, b: f"{a / b:.0%} {a}/{b}" if b else "n/a"
+    k = lambda v: "n/a" if v is None else f"{v:.2f}"
+    m = t["metrics"]
+    cov, gap, inv = m["ac_coverage"], m["gap_recall"], m["invented_fact"]
+    lines = [f"Agreement with the operator's coverage labels, run {run}: {t['cells_scored']} of "
+             f"{t['cells_labelled']} labelled cell(s) scored with matches ({t['cells_without_matches']} without).",
+             f"AC coverage: agree {pct(cov['agree'], cov['entries'])}, kappa {k(cov['kappa'])}; covered by both "
+             f"{cov['both_yes']} ({t['covered_both_shared_output']} sharing an AC), operator only {cov['operator_only']}, "
+             f"script only {cov['script_only']}, neither {cov['both_no']}.",
+             f"Gap recall: agree {pct(gap['agree'], gap['entries'])}, kappa {k(gap['kappa'])}; raised by both "
+             f"{gap['both_yes']} ({t['raised_both_shared_output']} sharing an output), operator only "
+             f"{gap['operator_only']}, script only {gap['script_only']}, neither {gap['both_no']}.",
+             f"Invented facts: agree {pct(inv['agree'], inv['entries'])}; both {inv['both_yes']}, operator only "
+             f"{inv['operator_only']}, script only {inv['script_only']}.",
+             f"Script misses the operator labels covered: behaviours {pct(cov['operator_only'], cov['operator_only'] + cov['both_no'])}, "
+             f"gaps {pct(gap['operator_only'], gap['operator_only'] + gap['both_no'])}."]
+    return lines
+
+
+def cmd_agree(args):
+    doc = load_json(args.labels, "artifact_missing")
+    if not isinstance(doc, dict) or doc.get("kind") != LABEL_KIND:
+        raise HarnessError("input_invalid", "not an analyst-coverage labels file")
+    cells = ((doc.get("runs") or {}).get(str(args.run)) or {}).get("cells") or {}
+    results = {}
+    for path in sorted(glob.glob(os.path.join(args.results, "*.json"))):
+        r = load_json(path, "artifact_missing")
+        if isinstance(r, dict) and r.get("agent") == "analyst" and "task_id" in r:
+            results[f"{r['task_id']}/{r.get('run', 1)}"] = r
+    t = agreement(results, cells)
+    if args.out:
+        write_json(args.out, t)
+    # Totals only: no entry, label or output ID.
+    print("\n".join(agreement_lines(t, args.run)) if cells else f"No operator labels for run {args.run}.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -565,8 +677,13 @@ def main():
     s.add_argument("--run", type=int, default=1, help="the run's number for this task (S-GEN-035)")
     s.add_argument("--work", required=True)
     s.add_argument("--out", required=True)
+    a = sub.add_parser("agree")
+    a.add_argument("--results", required=True, help="the directory of score results")
+    a.add_argument("--labels", required=True, help="calibration/analyst-coverage/labels.json")
+    a.add_argument("--run", required=True, help="the run the labels are for (the re-scored run)")
+    a.add_argument("--out", help="the totals as JSON")
     args = ap.parse_args()
-    {"check": cmd_check, "score": cmd_score}[args.cmd](args)
+    {"check": cmd_check, "score": cmd_score, "agree": cmd_agree}[args.cmd](args)
 
 
 if __name__ == "__main__":
