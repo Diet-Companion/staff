@@ -14,7 +14,7 @@ retry reads them. Nothing here prints task content.
 
 `--agent qa`: a test-gen-api task (S-QA-049), with the API layer's sandbox commands from the base's
 .staff/tests.yml (no `--sandbox`) and DATABASE_URL from the job. The ticket is ready, with `Area:` and `Layer: api`
-lines, and names the spec's AC and operation; the operation is the golden slot's and in an interface spec; the
+lines, and names the spec's AC and operation; the operation is the slot's (golden or promotion) and in an interface spec; the
 seed patch stays in the code map's non-test `source`, at most MAX_SEED_LINES lines, shows no telltale word and
 applies; both versions build and pass the existing API tests (an existing test that catches the bug leaves
 nothing for new tests to find); every reference test passes on the base and fails with an assertion, not a crash,

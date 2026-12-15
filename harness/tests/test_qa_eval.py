@@ -16,7 +16,7 @@ from eval_aggregate import AGENT_NOT_MEASURED, aggregate_counts, summary_counts
 from eval_plan import input_files
 from eval_task import load_task
 from qa_eval import junit_outcomes, score
-from seed_task import QA_GOLDEN_PLAN, slot_plan
+from seed_task import QA_GOLDEN_PLAN, QA_PROMOTION_PLAN, slot_plan
 from test_eval import product_repo, write
 
 TASK_SCHEMA = os.path.join(STAFF, "evals", "schemas", "qa-task.schema.json")
@@ -86,6 +86,16 @@ class PlanAndTaskTest(unittest.TestCase):
         for op in ops:
             self.assertNotIn("ssistant", op)   # no assistant operation: the API test support has no fakes for it
 
+    def test_promotion_plan(self):
+        ops = [s["operation"] for s in QA_PROMOTION_PLAN["api-op"]]
+        golden = {s["operation"] for s in QA_GOLDEN_PLAN["api-op"]}
+        self.assertEqual((len(ops), len(set(ops))), (10, 10))
+        self.assertFalse(set(ops) & golden)                    # held out: no golden operation
+        self.assertTrue(all("split" not in s for s in QA_PROMOTION_PLAN["api-op"]))
+        self.assertEqual(slot_plan("api-op", "1", "promotion", "qa"), {"operation": "listDishes"})
+        for op in ops:
+            self.assertNotIn("ssistant", op)
+
     def test_request(self):
         d = tempfile.mkdtemp()
         out = os.path.join(d, "req.json")
@@ -96,7 +106,7 @@ class PlanAndTaskTest(unittest.TestCase):
             req = json.load(fh)
         self.assertEqual(req["plan"], {"operation": "addShoppingEntry"})
         self.assertNotIn("hidden", json.dumps(req))                          # the split never reaches the agent
-        for args in (("--slot", "21", "--set", "golden"), ("--slot", "1", "--set", "promotion"),
+        for args in (("--slot", "21", "--set", "golden"), ("--slot", "11", "--set", "promotion"),
                      ("--slot", "1", "--set", "golden", "--kind", "fix")):
             argv = ["request", "--agent", "qa", "--kind", "api-op", *args, "--set-dir", d, "--out", out]
             self.assertIn("input_invalid", run_cli("seed_task.py", *argv).stderr, args)

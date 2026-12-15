@@ -6,7 +6,7 @@
             (ARCH_SLOT_PLAN for the promotion set, ARCH_GOLDEN_PLAN for `--set golden`), and for the Analyst its
             gap and conflict counts (ANALYST_SLOT_PLAN, ANALYST_GOLDEN_PLAN). For a Developer
             golden trap slot, the `plan` names the trap's type (DEV_GOLDEN_PLAN). For QA (test-gen-api), the
-            interface operation the slot's bug sits behind (QA_GOLDEN_PLAN).
+            interface operation the slot's bug sits behind (QA_GOLDEN_PLAN, QA_PROMOTION_PLAN).
   assemble  Check the seeding agent's envelope (cost, schema, kind) and turn its output into a task file:
             an opaque ID, the set, the pinned product commit and provenance. A golden bundle also gets its
             slot's split, visible or hidden (S-GEN-037). The validity check runs next, in a job with no
@@ -98,8 +98,7 @@ ANALYST_SLOT_PLAN = {
 # interface operation implemented on the pinned commit (IF-001 2.3.0), with existing API tests whose support
 # helpers reach it; no assistant operation, whose fakes the API test support doesn't have yet. Slots 1 to 14
 # visible, 15 to 20 hidden (S-GEN-037); the hidden side spans products, dishes, plan, log, targets and
-# shopping. The promotion set (10 diff-seeded tasks from holdout seeds) comes later. A slot's plan is its
-# operation; the split never reaches the agent.
+# shopping. A slot's plan is its operation; the split never reaches the agent.
 QA_OPERATIONS = ("createProduct", "editProduct", "getProduct", "deleteProduct", "restoreProduct", "listProducts",
                  "addProductByLookup", "createDish", "editDish", "deleteDish", "addPlanEntry", "addLogEntry",
                  "closeDay", "setTargetRange",
@@ -107,9 +106,17 @@ QA_OPERATIONS = ("createProduct", "editProduct", "getProduct", "deleteProduct", 
                  "addShoppingEntry")
 QA_GOLDEN_PLAN = {"api-op": [{"operation": op, "split": "hidden" if slot > 14 else "visible"}
                              for slot, op in enumerate(QA_OPERATIONS, start=1)]}
+# test-gen-api's promotion set (S-QA-049: 10 diff-seeded tasks from holdout seeds, S-GEN-038): ten operations the
+# golden set doesn't use, implemented on IF-001 2.3.0, each with existing API tests whose support helpers reach
+# its path, across dishes, plan, log, targets and shopping. Operations the agent never saw in a golden task keep
+# the promotion set a held-out test, not a second look at the golden operations.
+QA_PROMOTION_OPERATIONS = ("listDishes", "getDish", "getDayPlan", "removePlanEntry", "addPlanDishProducts",
+                           "changeLogEntry", "removeLogEntry", "getTargetRanges", "changeShoppingEntry",
+                           "markShoppingEntry")
+QA_PROMOTION_PLAN = {"api-op": [{"operation": op} for op in QA_PROMOTION_OPERATIONS]}
 SLOT_PLANS = {"architect": ARCH_SLOT_PLANS, "developer": {"golden": DEV_GOLDEN_PLAN},
               "analyst": {"promotion": ANALYST_SLOT_PLAN, "golden": ANALYST_GOLDEN_PLAN},
-              "qa": {"golden": QA_GOLDEN_PLAN}}
+              "qa": {"golden": QA_GOLDEN_PLAN, "promotion": QA_PROMOTION_PLAN}}
 
 
 def check_kind(agent, kind):
