@@ -20,7 +20,7 @@ ARGS = argparse.Namespace(run_id="10-1", run_url="", stage=1, model="m", staff_s
 
 class Hub:
     def __init__(self):
-        self.issues, self.comments, self.calls, self.clock = {5: {"number": 5, "body": "", "state": "open", "user": {"id": OPERATOR}}}, [], [], 0
+        self.issues, self.comments, self.calls, self.pulls, self.clock = {5: {"number": 5, "body": "", "state": "open", "user": {"id": OPERATOR}}}, [], [], [], 0
 
     def say(self, user, body, edited=False):
         self.clock += 1
@@ -37,13 +37,17 @@ class Hub:
 
     def __call__(self, method, path, payload=None):
         self.calls.append((method, path.split("?")[0]))
+        if method == "GET" and "/pulls?" in path:
+            return [p for p in self.pulls if path.split("head=org:")[1].split("&")[0] == p["head"]]
+        if method == "GET" and "?" not in path:
+            return self.issues[int(path.rsplit("/", 1)[1])]
         if method == "GET":
             rows = self.comments if path.startswith("repos/org/app/issues/5/comments?") else [i for i in self.issues.values() if i["state"] == "open"]
             page = int(path.split("&page=")[1])
             return rows[100 * (page - 1):100 * page]
         if method == "PATCH":
             self.issues[int(path.rsplit("/", 1)[1])].update(payload)
-            return {}
+            return self.issues[int(path.rsplit("/", 1)[1])]
         if path.endswith("/5/comments"):
             return self.say(APP, payload["body"])
         assert path == "repos/org/app/issues", path
@@ -53,6 +57,12 @@ class Hub:
 def listed(out=None, **kw):
     return {"agent": "ticket-writer", "feature": "org/app#5", "area": "plans", "product_sha": "a" * 40, **(out or answer()),
             "built": [], "split_links": [], "left_out_sources": [], **kw}
+
+
+def again(hub, *tickets, taken=(), **kw):
+    """A later run's list, over the tickets there are."""
+    versions = {str(n): ticket_version(i.get("title"), i["body"]) for n, i in hub.issues.items()}
+    return listed(answer(*tickets, **kw), taken=list(taken), versions=versions)
 
 
 HELD = answer(ticket(), held=[{"ac": TWO, "items": ["D1"]}], defect_items=[DEFECT])
@@ -108,6 +118,57 @@ class Post(unittest.TestCase):
             return self.hub(method, path, payload)
         done = P.post(listed(), api, ARGS, {APP}, {OPERATOR})
         self.assertEqual((done["plan"], done["closed"]), ("PL-2", [7]))
+
+    def test_a_fix_edits_what_changed_and_nothing_else(self):
+        self.post()
+        self.hub.say(OPERATOR, "verdict PL-1: confirmed")
+        before, calls = self.hub.issues[6]["body"], len(self.hub.calls)
+        done = self.post(again(self.hub, ticket(ticket=6), ticket("T2", [TWO], ["T1"], ticket=7, goal="The Owner can undo it.")))
+        self.assertEqual((done["plan"], done["tickets"], done["closed"], self.hub.issues[6]["body"]), ("PL-2", [6, 7], [], before))
+        self.assertEqual([c for c in self.hub.calls[calls:] if c[0] == "PATCH"], [("PATCH", "repos/org/app/issues/7")])
+        self.assertIn("The Owner can undo it.", self.hub.issues[7]["body"])
+        comment = self.hub.comments[-1]["body"]
+        self.assertIn("| #6 | Ticket T1 |", comment)
+        self.assertIn("| #7 (**changed**) |", comment)
+        self.assertEqual(self.plan()["steps"][1]["version"], ticket_version(self.hub.issues[7]["title"], self.hub.issues[7]["body"]))
+
+    def test_a_split(self):
+        self.post(listed(answer(ticket(acs=[ONE, TWO]))))
+        done = self.post(again(self.hub, ticket(ticket=6), ticket("T2", [TWO], ["T1"])))
+        self.assertEqual((done["tickets"], done["closed"]), ([6, 7], []))
+        self.assertIn("No earlier list is approved.", self.hub.comments[-1]["body"])
+
+    def test_a_ticket_being_built_is_carried_over_untouched(self):
+        self.post()
+        step = self.plan()["steps"][0]
+        self.hub.pulls = [{"head": "agent/developer/6", "state": "open", "merged_at": None}]
+        done = self.post(again(self.hub, ticket("T1", [TWO], ["#6"], ticket=7), taken=[step]))
+        self.assertEqual((done["tickets"], done["closed"], self.plan()["steps"][0]), ([7], [], step))
+        self.assertEqual(self.plan()["steps"][1]["after"], [6])
+        self.assertIn("| #6 (being built) |", self.hub.comments[-1]["body"])
+
+    def test_nothing_is_written_when_a_ticket_moved_meanwhile(self):
+        self.post()
+        def build_started(): self.hub.pulls = [{"head": "agent/developer/7", "state": "open", "merged_at": None}]
+        def edited(): self.hub.issues[7]["body"] += "More."
+        def closed(): self.hub.issues[7]["state"] = "closed"
+        for change in (build_started, edited, closed):
+            data, calls = again(self.hub, ticket(), ticket("T2", [TWO], ["T1"], ticket=7)), len(self.hub.calls)
+            keep = dict(self.hub.issues[7])
+            change()
+            with self.subTest(change.__name__), self.assertRaises(HarnessError) as err:
+                self.post(data)
+            self.assertEqual((err.exception.reason, {m for m, _ in self.hub.calls[calls:]}), ("ticket_changed", {"GET"}))
+            self.hub.pulls = []
+            self.hub.issues[7].clear()
+            self.hub.issues[7].update(keep)
+
+    def test_a_problem_sent_on_earlier_still_holds(self):
+        self.post(listed(HELD))
+        self.post(again(self.hub, ticket(ticket=6), held=[{"ac": TWO, "items": ["D-1"]}]))
+        self.assertEqual(self.plan()["held"], [{"ac": TWO, "items": ["D-1"]}])
+        self.assertIn("Still held by a problem sent on earlier", self.hub.comments[-1]["body"])
+        self.assertEqual(highest(c["body"] for c in self.hub.comments)["D"], 1)                # no second D item
 
     def test_only_the_apps_tickets_of_this_feature_are_closed(self):
         body = P.ticket_body(ticket(), area="plans", feature="org/app#5", after=[])

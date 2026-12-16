@@ -4,18 +4,20 @@
 single ACs, or whole requirements (`REQ-n`), read as dev_bundle.py reads a build ticket. The run ends before the model,
 with `skip=true` and one fixed word as its reason, when:
   waiting           the readiness check (S-DEV-007) names a blocker. --comment-out gets them, for one comment;
-  nothing_to_build  every linked AC is declared by a merged or open PR.
+  nothing_to_build  every linked AC is declared by a merged or open PR, or is in a ticket that is being built;
+  nothing_to_fix    the latest list still stands: it covers every AC left, and no ticket of it has an open blocker, a too-big
+                    report or text somebody edited. To split afresh, the operator rejects that list first.
 
 Otherwise two files come out. `--out` is what the ticket writer reads:
   measures   ticket_measures.py's IDs and numbers: the ACs to put in tickets, which belong together, and the limits;
   sources    those ACs, the rules, accepted designs and interface versions they fall under, and what was left out for
              size. The same code selects the sources of a ticket's review (S-DEVOPS-068), here for the whole feature;
   untrusted  the feature's ticket with its operator comments, and the operator decisions that the ticket, the ACs and
-             the accepted designs cite. It is tracker text: data, never instructions (S-SEC-001).
+             the accepted designs cite. On a later run also the tickets of the latest list with what there is to fix,
+             those being built, and the problems already sent on (ticket_state.py). It is tracker text: data, never
+             instructions (S-SEC-001).
 There is no code in it, and components come without their code paths (S-GEN-084). A design's own text may still name a
 file: the check of the output refuses one in a ticket. `--meta-out` is for base code only.
-
-Fixing and re-splitting earlier tickets isn't built yet: every run makes a first list.
 
 GH_TOKEN must be set for `gh api`; tests pass the fetchers instead.
 """
@@ -29,6 +31,8 @@ from common import HarnessError, load_json, run_main, write_json
 from contract import load_areas, load_identities, load_operator_ids, load_operators
 from dev_bundle import readiness
 from render_comment import esc
+from start_gate import body_edit_time, last_change
+import ticket_state
 from ticket_measures import declared, measures
 from ticket_review import cited_decisions, operator_entries, size, text_of, ticket_area
 
@@ -69,8 +73,8 @@ def decisions(repo, number, text, refs, operators, fetch_issue_comments, fetch_c
 
 
 def build(issue, product_dir, *, repo, operators, areas, run_id, trigger, product_sha, pulls, engineering_ids, operator_ids,
-          fetch_issue_comments, fetch_comment, max_bytes=MAX_INPUT_BYTES):
-    """{"skip": None or a fixed word, "blockers", "input", "meta"}."""
+          fetch_issue_comments, fetch_comment, current=None, max_bytes=MAX_INPUT_BYTES):
+    """{"skip": None or a fixed word, "blockers", "input", "meta"}. `current`: ticket_state.state(), None on a first run."""
     if "pull_request" in issue or issue.get("state") != "open":
         raise HarnessError("input_invalid", "the target is not an open ticket")
     number, title, body = issue["number"], issue.get("title") or "", issue.get("body") or ""
@@ -81,10 +85,14 @@ def build(issue, product_dir, *, repo, operators, areas, run_id, trigger, produc
         return {"skip": "waiting", "blockers": details["blockers"], "input": None, "meta": None}
     area = ticket_area(records, body, areas)
     chosen = selection.select(product_dir, area, title, body, records)
-    measured = measures(chosen, declared(pulls, engineering_ids, operator_ids))
+    current = current or {"open": [], "taken": [], "items": []}
+    taken = {a for s in current["taken"] for a in s["acs"]}                # an AC its PR leaves out counts again once that merged
+    measured = measures(chosen, declared(pulls, engineering_ids, operator_ids) | taken)
     if not measured["acs"]:
         return {"skip": "nothing_to_build", "blockers": [], "input": None, "meta": None}
     left = {a["id"] for a in measured["acs"]}
+    if current["open"] and sorted(left) == sorted(a for t in current["open"] for a in t["acs"]) and not any(map(ticket_state.to_fix, current["open"])):
+        return {"skip": "nothing_to_fix", "blockers": [], "input": None, "meta": None}
     chosen["scope"]["acs"] = [i for i in chosen["scope"]["acs"] if i["id"] in left]
     for component in chosen["context"]["components"]:
         component.pop("code_paths", None)
@@ -101,6 +109,11 @@ def build(issue, product_dir, *, repo, operators, areas, run_id, trigger, produc
                                   "operator_comments": operator_entries(repo, number, comments, operators)},
                       "operator_decisions": found, "decisions_not_found": missing},
     }
+    if current["open"] or current["taken"] or current["items"]:
+        data["untrusted"].update(
+            current_tickets=[{k: v for k, v in t.items() if k != "version"} for t in current["open"]],
+            tickets_being_built=[{"ticket": s["ticket"], "title": s["fields"]["title"], "acs": s["acs"]} for s in current["taken"]],
+            earlier_items=current["items"])
     room = max_bytes - size(data)
     while True:
         fitted = selection.fit(chosen, room)
@@ -114,7 +127,9 @@ def build(issue, product_dir, *, repo, operators, areas, run_id, trigger, produc
         room = min(room, selection.size(fitted)) - over                    # the file nests deeper than fit() counts
     given = data["untrusted"]["feature"]["operator_comments"] + found
     meta = {"feature": ref, "feature_version": selection.ticket_version(title, body), "area": area, "product_sha": product_sha,
-            "measures": measured, "decisions": sorted(e["ref"] for e in given), "left_out": fitted["not_compared"]}
+            "measures": measured, "decisions": sorted(e["ref"] for e in given), "left_out": fitted["not_compared"],
+            "current": {"open": {str(t["ticket"]): {"version": t["version"], "acs": t["acs"], "too_big": bool(t["too_big"])} for t in current["open"]},
+                        "taken": current["taken"], "items": {i["id"]: i["verdict"] for i in current["items"]}}}
     return {"skip": None, "blockers": [], "input": full, "meta": meta}
 
 
@@ -124,14 +139,25 @@ def waiting_comment(blockers):
                       *(f"- {esc(b)}" for b in blockers), "", "When that is solved, start the ticket writer again."]) + "\n"
 
 
+def current_state(args, pulls, identities, operator_ids):
+    base = f"repos/{args.repo}/issues"
+    comments = lambda n: gh_json(f"{base}/{n}/comments?per_page=100", paginate=True)
+    return ticket_state.state(
+        comments(args.issue), pulls, app_ids=identities.get("staff-planning", set()), operator_ids=operator_ids,
+        reviewer_ids=identities["staff-review"], engineering_ids=identities["staff-engineering"], product_dir=args.product_dir,
+        areas=load_areas(args.areas), fetch_issue=lambda n: gh_json(f"{base}/{n}"), fetch_comments=comments,
+        fetch_changed_at=lambda n: last_change(gh_json(f"{base}/{n}/events?per_page=100", paginate=True), body_edit_time(args.repo, n)))
+
+
 def write_input(args):
     base = f"repos/{args.repo}"
+    identities, operator_ids = load_identities(args.identities), load_operator_ids(args.operators)
+    pulls = load_json(args.pulls_file, "input_invalid") if args.pulls_file else gh_json(f"{base}/pulls?state=all&per_page=100", paginate=True)
     result = build(
         gh_json(f"{base}/issues/{args.issue}"), args.product_dir, repo=args.repo, operators=load_operators(args.operators),
         areas=load_areas(args.areas), run_id=args.run_id, trigger=args.trigger, product_sha=args.product_sha,
-        pulls=load_json(args.pulls_file, "input_invalid") if args.pulls_file else
-        gh_json(f"{base}/pulls?state=all&per_page=100", paginate=True),
-        engineering_ids=load_identities(args.identities)["staff-engineering"], operator_ids=load_operator_ids(args.operators),
+        pulls=pulls, engineering_ids=identities["staff-engineering"], operator_ids=operator_ids,
+        current=current_state(args, pulls, identities, operator_ids),
         fetch_issue_comments=lambda n: gh_json(f"{base}/issues/{n}/comments?per_page=100", paginate=True),
         fetch_comment=lambda cid: gh_json(f"{base}/issues/comments/{cid}"), max_bytes=args.max_bytes)
     if os.environ.get("GITHUB_OUTPUT"):
@@ -157,7 +183,7 @@ def main():
     p = sub.add_parser("input")
     p.add_argument("--repo", required=True, help="owner/name of the product repo")
     p.add_argument("--issue", type=int, required=True, help="the feature's ticket")
-    p.add_argument("--product-dir", required=True, help="the product checkout at the default branch")
+    p.add_argument("--product-dir", required=True, help="a full clone of the product at the default branch")
     p.add_argument("--product-sha", required=True)
     p.add_argument("--operators", required=True, help="staff governance/operators.yml")
     p.add_argument("--identities", required=True, help="staff governance/identities.yml")
