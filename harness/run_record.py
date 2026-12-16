@@ -219,6 +219,14 @@ def ended_at(given, now):
     return given if moment <= now else None
 
 
+def run_area(validated):
+    if not validated:
+        return None
+    if validated.get("artifact_type") == "ticket":
+        return validated["area"]
+    return validated["intake"]["area"] if "intake" in validated else None
+
+
 def build(args, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
     result = load_json(args.result, "record_failed") if args.result and os.path.exists(args.result) else {}
@@ -236,7 +244,7 @@ def build(args, now=None):
         "plugin": args.plugin,
         "agent": args.agent,
         "stage": args.stage,
-        "area": validated["intake"]["area"] if validated and "intake" in validated else None,
+        "area": run_area(validated),
         "status": "completed" if ok else STATUS_BY_REASON.get(reason, "crashed"),
         "refusal_codes": refusal_codes(result, reason, ok, unit),
         "outcome": (validated.get("outcome") or validated.get("verdict") or dev_outcome(validated)) if ok else "failed",
@@ -297,7 +305,7 @@ def main():
     w.add_argument("--model", required=True)
     w.add_argument("--staff-sha", required=True)
     w.add_argument("--product-sha", required=True)
-    w.add_argument("--trigger-type", required=True, choices=["label", "comment", "pull_request"])
+    w.add_argument("--trigger-type", required=True, choices=["label", "comment", "pull_request", "dispatch"])
     w.add_argument("--trigger-ref", required=True)
     w.add_argument("--input", help="the input file, hashed")
     w.add_argument("--result", help="validate_output.py result file; the only source of refusal_codes")
