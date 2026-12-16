@@ -1,0 +1,6 @@
+{
+  "name": "staff-planning",
+  "version": "0.1.0",
+  "description": "Planning agents (S-GEN-080, S-GEN-084). First: the ticket writer, which splits a feature with ready requirements and accepted designs into build tickets. Advisory: the human approves every list.",
+  "dependencies": ["staff-core"]
+}

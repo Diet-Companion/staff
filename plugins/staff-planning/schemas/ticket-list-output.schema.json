@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "staff-planning/ticket-list-output.schema.json",
+  "title": "ticket-writer read-stage output, version 1",
+  "description": "A feature split into build tickets (S-GEN-084). The harness writes each ticket's text from these fields, and refuses a list that leaves out an AC, uses one twice or names a file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decision_summary",
+    "tickets",
+    "held",
+    "defect_items",
+    "design_requests"
+  ],
+  "properties": {
+    "decision_summary": {
+      "description": "For the operator: what they have to decide, why the split is this one, and what is unsure. Aim for 1,200 characters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "tickets": {
+      "description": "In build order. Empty only when every AC is held.",
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "$ref": "#/$defs/ticket"
+      }
+    },
+    "held": {
+      "description": "ACs that can't be built until an item of this answer is solved.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/held"
+      }
+    },
+    "defect_items": {
+      "description": "Requirement problems, for the Analyst (S-BA-048).",
+      "type": "array",
+      "maxItems": 7,
+      "items": {
+        "$ref": "#/$defs/defect_item"
+      }
+    },
+    "design_requests": {
+      "description": "Design problems, for the Architect (S-DEV-046).",
+      "type": "array",
+      "maxItems": 7,
+      "items": {
+        "$ref": "#/$defs/design_request"
+      }
+    }
+  },
+  "$defs": {
+    "ac": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^REQ-[0-9]{3,}/AC-[0-9]{3,}$"
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^T[1-9][0-9]?$"
+    },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "title",
+        "goal",
+        "acs",
+        "left_out",
+        "designs",
+        "decisions",
+        "after"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/key",
+          "description": "T1, T2 and so on, in order."
+        },
+        "title": {
+          "description": "The behaviour in plain words, without IDs.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "goal": {
+          "description": "One to three sentences: who can do what after this ticket, and why. Never how.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "acs": {
+          "description": "The ACs this ticket builds in full.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ac"
+          }
+        },
+        "left_out": {
+          "description": "What a reader might expect here and shouldn't get, one line each.",
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        },
+        "designs": {
+          "description": "The accepted designs and interface versions that bind this ticket.",
+          "type": "array",
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^(ADR-[0-9]{3,}|IF-[0-9]{3,}@[0-9]+\\.[0-9]+\\.[0-9]+)$"
+          }
+        },
+        "decisions": {
+          "description": "The operator comments that apply, by their `ref` in the input.",
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]{1,9} comment [0-9]{1,20}$"
+          }
+        },
+        "after": {
+          "description": "The tickets of this list that have to be merged first.",
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/key"
+          }
+        }
+      }
+    },
+    "held": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ac",
+        "items"
+      ],
+      "properties": {
+        "ac": {
+          "$ref": "#/$defs/ac"
+        },
+        "items": {
+          "description": "The keys of the items that hold it.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[DR][1-9][0-9]?$"
+          }
+        }
+      }
+    },
+    "defect_item": {
+      "description": "A requirement problem (S-BA-048).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "target",
+        "kind",
+        "text",
+        "evidence_refs"
+      ],
+      "properties": {
+        "key": {
+          "description": "D1, D2 and so on for defects, R1, R2 and so on for design requests. The harness gives the real number.",
+          "type": "string",
+          "pattern": "^[DR][1-9][0-9]?$"
+        },
+        "target": {
+          "description": "The requirement or AC with the problem.",
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^REQ-[0-9]{3,}(/AC-[0-9]{3,})?$"
+        },
+        "kind": {
+          "enum": [
+            "ambiguous",
+            "contradicts",
+            "untestable",
+            "missing",
+            "infeasible"
+          ]
+        },
+        "text": {
+          "description": "What is wrong, and what each side demands. Never the fix.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "evidence_refs": {
+          "description": "The sources the item rests on, by ID.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 120
+          }
+        }
+      }
+    },
+    "design_request": {
+      "description": "A design problem (S-DEV-046).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "target",
+        "need",
+        "missing",
+        "evidence_refs"
+      ],
+      "properties": {
+        "key": {
+          "description": "D1, D2 and so on for defects, R1, R2 and so on for design requests. The harness gives the real number.",
+          "type": "string",
+          "pattern": "^[DR][1-9][0-9]?$"
+        },
+        "target": {
+          "description": "The AC, interface version or element, or ADR constraint.",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "need": {
+          "enum": [
+            "interface",
+            "element",
+            "dependency",
+            "data",
+            "technology",
+            "testability"
+          ]
+        },
+        "missing": {
+          "description": "What the accepted design doesn't give, and which AC needs it. Never the solution.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "evidence_refs": {
+          "description": "The sources the item rests on, by ID.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 120
+          }
+        }
+      }
+    }
+  }
+}
