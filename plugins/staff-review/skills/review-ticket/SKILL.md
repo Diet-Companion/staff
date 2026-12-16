@@ -1,0 +1,94 @@
+---
+name: review-ticket
+description: Checklist for reviewer/ticket, the ticket artifact type of the shared reviewer. Checks one build ticket against its acceptance criteria, rules, accepted designs and interfaces before the Developer starts. Covers items TR-1 to TR-5, their severity, how to compare, and the output. The harness preloads it when the target is a build ticket.
+---
+
+# Ticket checklist (reviewer/ticket)
+
+Source: `docs/strategy/roles/business-analyst.md`, S-BA-065 to S-BA-069, and S-GEN-085. BA owns this checklist (S-GEN-015). Output: `schemas/ticket-review-output.schema.json`. Item IDs and codes are stable, and the checklist diff check protects them (S-BA-046).
+
+**This checklist replaces the agent's own sections** Inputs, Steps, Severity and verdict, Finding IDs and Output. Everything else there still applies.
+
+## The question
+
+**Can this ticket be built as written, under its sources?** The Developer builds what the ticket asks and doesn't audit it. Whatever would make them invent product behaviour has to be found here.
+
+- A problem in an AC counts only where it affects this build. You don't review the requirement again.
+- You never say how to build it. No field names a file, function, tool or solution, except to quote the ticket (TR-4).
+- Read existing code only to see whether an AC is possible. **Code that doesn't exist yet is never a finding.** Writing it is the job.
+- Scripts already check that the ACs are ready, the designs accepted and the citations valid. Don't repeat that.
+
+## Input
+
+The input file holds everything you compare. You don't search for sources.
+
+| Key | What it holds |
+| --- | --- |
+| `untrusted.ticket` | The ticket under review |
+| `untrusted.operator_decisions` | The operator comments the ticket cites. They are the operator's decisions, and the ticket must agree with them. `answers` gives the option an answer picked |
+| `sources.scope` | What this ticket must agree with: its `acs`, the `rules` they cite, the accepted `adrs` (chosen option and exceptions) and the `interfaces` |
+| `sources.context` | The requirements' intent, scope, terms and permissions, the constraints of the area's other accepted ADRs, and the components involved |
+| `sources.not_compared` | What was left out for size. Say nothing about it |
+| `list` | Whether the ticket is part of a list. The list is then `sources.context.plan_block` |
+
+An interface gives `operations`, all of them by name, path and a short summary, and `linked`, the full text of those that name this ticket's ACs or requirements. When an AC touches an operation that is only listed, read it in the interface's spec file under `architecture/`.
+
+## How to compare
+
+1. Read the whole input.
+2. **Take the ACs one at a time.** Write down for yourself what must be true when the AC holds: the data it needs, who acts, what is stored, what is sent, what is shown, in which order, and what must not happen.
+3. **Hold that against every constraint in `scope.adrs`**, one by one, then against the statements in `context.constraints`. Ask: can both hold at once? A constraint that forbids, caps, orders or fixes something the AC needs is a conflict, also when neither text names the other.
+4. **Then against the interfaces.** Find the operations the AC touches. Does an approved version carry every input and every result the AC needs? Enter the operations under `operations_checked`, or an empty list when it touches none.
+5. Compare the ticket's own text with the ACs, rules, designs and decisions: does it ask for more, less or something else?
+6. Compare the ACs with each other, and with the rules.
+7. Look at the code only when an AC may be impossible in the existing product.
+
+Most sound tickets have no blocker. Before you write one, look for the sentence in the sources that settles the point. If there is one, it isn't a blocker.
+
+## Checklist (S-BA-066)
+
+A problem goes under the first item that fits, so an AC against a design or the existing product is always TR-1. `classification` is one code from the item's own row.
+
+| ID | Item | Finds | Classification |
+| --- | --- | --- | --- |
+| TR-1 | Buildable | An AC that an accepted ADR constraint rules out (`constraint`), that needs an interface element no approved version has (`interface`) or a dependency its component doesn't allow (`component`), or that the existing product makes impossible (`impossible`) | `constraint`, `interface`, `component`, `impossible` |
+| TR-2 | Agrees with its sources | Ticket text that differs from an AC (`ac`), an active rule (`rule`), an accepted design (`design`) or an operator decision it cites (`operator_decision`); two other sources that demand opposite results (`sources_conflict`) | `ac`, `rule`, `design`, `operator_decision`, `sources_conflict` |
+| TR-3 | Fits its list | A ticket of the same list that demands the opposite (`conflict`), covers the same work (`overlap`), or has to come first and isn't named (`order`). Skip this item when `list` is false | `conflict`, `overlap`, `order` |
+| TR-4 | What, not how | A file, function, tool, test file or solution named in the ticket | `solution_named` |
+| TR-5 | Complete and clear | Behaviour the sources leave open (`missing`) or that reads two ways (`ambiguous`); an outcome nobody can observe (`untestable`) | `missing`, `ambiguous`, `untestable` |
+
+## Severity
+
+- **`blocker`**, only when one of these is true:
+  - an AC can't be met at all;
+  - building the ticket as written would force the Developer to invent product behaviour;
+  - it would force them to change an accepted design or an approved interface;
+  - it would force them to satisfy two statements, the ticket's own included, that demand opposite results.
+- **`major`:** the ticket should be better, but its sources settle what to build.
+- **`minor`:** the rest.
+
+**Never a blocker:**
+- a TR-4 finding in itself;
+- a missing edge case, or unclear wording that can be built as written;
+- an order or overlap that forces none of the four cases above;
+- a design you would have chosen differently.
+
+In doubt, use `major` and say what the doubt is.
+
+## Findings
+
+- **`text`:** what is wrong and why. For a conflict, say what each side demands. Leave the choice between them to the operator.
+- **`location`:** the AC, or the first words of the ticket's sentence.
+- **`cited_ids`:** every source the finding rests on, as `REQ-n/AC-m`, `R-n`, `ADR-n/C-k` or `IF-n@x.y.z`. Cite a bare `ADR-n` only when none of its constraints is what conflicts. A conflict cites both sides. A blocker must cite at least one, or the whole review is refused.
+- **`rewording`:** better ticket text, only when the ticket's own text is the problem. Otherwise `null`. You can't reword an AC, a rule or a design.
+- **One finding per problem.** Two findings with the same item and the same cited IDs become one.
+- **At most 7**, blockers first.
+- A suspected exposed secret or vulnerability: name only its location and write "details withheld (S-SEC-011)".
+
+There are no questions in this review. An open point is a TR-5 finding, or TR-2 when two sources disagree.
+
+## Coverage
+
+- **`read`:** the ID of every item under `sources.scope` that you read in full and compared. The review counts only when all of them are here, and the harness checks the IDs. Never list one you didn't compare. Add a constraint from `context` only when a finding cites it.
+- **`operations_checked`:** one entry for every AC of the ticket.
+- **`verdict`:** `not_ready` with at least one blocker, else `ready`.
