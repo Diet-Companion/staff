@@ -1,0 +1,61 @@
+{
+  "plugin": "staff-planning",
+  "version": 1,
+  "decisions": [
+    "S-GEN-074",
+    "S-GEN-084"
+  ],
+  "agents": [
+    "ticket-writer"
+  ],
+  "refusals": {
+    "ticket-writer": {
+      "agents": [
+        "ticket-writer"
+      ],
+      "refs": [
+        "S-GEN-080",
+        "S-GEN-084"
+      ],
+      "codes": {
+        "ac_unplanned": {
+          "scope": "output"
+        },
+        "hold_invalid": {
+          "scope": "output"
+        },
+        "ticket_too_big": {
+          "scope": "output"
+        },
+        "order_invalid": {
+          "scope": "output"
+        },
+        "file_named": {
+          "scope": "output"
+        },
+        "review_too_big": {
+          "scope": "output"
+        }
+      }
+    }
+  },
+  "design_request_needs": {
+    "ticket-writer": {
+      "agents": [
+        "ticket-writer"
+      ],
+      "refs": [
+        "S-DEV-046",
+        "S-GEN-084"
+      ],
+      "needs": {
+        "interface": {},
+        "element": {},
+        "dependency": {},
+        "data": {},
+        "technology": {},
+        "testability": {}
+      }
+    }
+  }
+}

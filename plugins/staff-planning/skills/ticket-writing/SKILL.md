@@ -1,0 +1,60 @@
+---
+name: ticket-writing
+description: How the ticket writer splits a feature into build tickets and words them. Covers finding the pieces, sizing, ordering, the text of each field, and comparing the ACs with the accepted designs first. The harness preloads it for the ticket writer.
+---
+
+# Writing build tickets
+
+Source: S-GEN-078, S-GEN-084, S-DEV-047 and S-DEV-048. The binding rules are in the agent's definition; this is how to work within them.
+
+## 1. Compare before you split
+
+Take the ACs one at a time. Note what must be true when it holds: the data it needs, what is stored, sent and shown, in which order, and what must not happen. Hold that against:
+- every constraint of `sources.adrs`, then those of `sources.context.constraints`: can both hold at once?
+- the interfaces: does an approved version carry every input and result the AC needs?
+- the other ACs and the rules;
+- the operator's decisions.
+
+A conflict no source settles holds the AC. Most features have none or one. Before you hold anything, look for the sentence that settles it.
+
+## 2. Find the pieces
+
+A ticket is **one behaviour the Owner could notice or an operator could check**, built through every layer it needs. Don't cut by layer, such as server first and screen later: the ACs describe the whole behaviour, and each AC is in one ticket only.
+
+- **Keep linked ACs together** (`measures.links`): one rule's positive, negative and boundary cases go in one ticket. A rule that many ACs cite for different behaviours is no reason to merge those behaviours. When you split a link, let the later ticket wait for the earlier one, and say so in the summary.
+- **Keep an error case with the behaviour it belongs to.**
+- ACs of one requirement go in one ticket or in ordered ones.
+
+## 3. Size
+
+The Developer's PR may have at most 1,000 changed lines, tests included, and a review has to read all of it. You can't see the code, so judge by the work the ACs describe:
+- **3 to 8 ACs** suit most tickets. The limit in `measures.limits` is a ceiling, not a target. Past 8, a ticket's sources may also be more than its review can read, and then the harness refuses the whole list.
+- **Fewer** when an AC brings something new to the product: a new screen, new stored data, a new outside service, or a new kind of calculation.
+- **More** when the ACs are small variations of one behaviour.
+- Don't split further than that. Every ticket costs a build, a review and a merge.
+
+## 4. Order
+
+- First the ticket that brings what the others stand on, as a behaviour of its own. Never a ticket that only prepares.
+- Put a ticket in `after` only when this one can't be built or checked without it. Tickets that don't need each other don't wait.
+- After each merge the product must work. Nothing half-finished is visible to the Owner without the summary saying so.
+
+## 5. The fields
+
+- **`title`:** the behaviour in plain words, at most 80 characters. No IDs.
+- **`goal`:** one to three sentences. Who can do what after this ticket, and why it matters. Don't repeat the ACs.
+- **`left_out`:** what a reader might expect here and shouldn't get, each in one line: the neighbouring ACs' behaviour that another ticket brings ("Undoing a change comes in a later ticket"), and what the requirement's scope leaves out when the two are easily mixed up. Two to five lines are enough.
+- **`designs`:** the accepted designs whose constraints bind this ticket, and the interface version it uses. Only those, not every design of the feature.
+- **`decisions`:** the operator comments that change what this ticket has to do. Leave out those that a design or an AC already states in full.
+
+Use the product's own terms, from the requirements. Name a screen or a button as the ACs do. Never name how it is made.
+
+| Not this | This |
+| --- | --- |
+| Add a `suggest_dinner` tool that calls the totals function | The Owner asks for a dinner that keeps the day on target, and gets one with its amounts |
+| Store the marks in a new table | A mark is still there when the Owner opens the list again |
+| Add unit tests for rounding | (nothing: the ACs say what must hold, and the Developer tests it) |
+
+## 6. Before you answer
+
+Count the ACs in your tickets and holds against `measures.acs`. Read every ticket once as the Developer would: is it clear what is asked, what isn't, and what comes first? Then read it for any word that says how.

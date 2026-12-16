@@ -40,6 +40,12 @@
       "source": "./plugins/staff-meta",
       "description": "Meta agents. First: the seeding agent for the Developer's eval sets.",
       "version": "0.1.0"
+    },
+    {
+      "name": "staff-planning",
+      "source": "./plugins/staff-planning",
+      "description": "Planning agents. First: the ticket writer, which splits a feature into build tickets. Stage 1 only; not wired to any workflow yet.",
+      "version": "0.1.0"
     }
   ]
 }

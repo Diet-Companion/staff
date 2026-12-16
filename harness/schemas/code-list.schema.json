@@ -64,7 +64,7 @@
     }
   },
   "$defs": {
-    "plugin": { "enum": ["staff-core", "staff-product", "staff-engineering", "staff-qa", "staff-review"] },
+    "plugin": { "enum": ["staff-core", "staff-product", "staff-engineering", "staff-qa", "staff-review", "staff-planning"] },
     "decision_id": { "type": "string", "pattern": "^S-[A-Z]+-[0-9]{3}$" },
     "agent": { "type": "string", "maxLength": 60, "pattern": "^[a-z][a-z0-9-]*(/[a-z]+)?$" },
     "reviewer_agent": { "type": "string", "maxLength": 60, "pattern": "^reviewer/[a-z]+$" },

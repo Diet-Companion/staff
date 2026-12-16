@@ -79,6 +79,8 @@ OUTPUT_REFUSALS = frozenset({
     # developer and test-gen
     "kind_mismatch", "ticket_mismatch", "not_ready", "path_out_of_scope", "flag_missing", "case_clash",
     "ac_not_ready", "citation_missing", "cite_invalid",
+    # ticket writer
+    "ac_unplanned", "hold_invalid", "ticket_too_big", "order_invalid", "file_named", "review_too_big",
 })
 assert OUTPUT_REFUSALS <= REASONS
 
