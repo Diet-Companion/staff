@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import egress_proxy as P
+import build_model_image as I
 import model_container as M
 
 HARNESS = os.path.dirname(os.path.abspath(M.__file__))
@@ -38,7 +39,7 @@ const write=f=>{try{fs.writeFileSync(f,"x");return "written"}catch(e){return "re
 
 def node_image():
     with open(os.path.join(HARNESS, "containers", "model", "Dockerfile"), encoding="utf-8") as fh:
-        return re.search(r"^FROM (\S+)$", fh.read(), re.M).group(1)
+        return re.search(r"^ARG BASE=(\S+)$", fh.read(), re.M).group(1)
 
 
 def docker_ready():
@@ -148,6 +149,22 @@ class Available(unittest.TestCase):
     def test_only_a_pinned_official_image_comes_from_the_mirror(self):
         for image in ("node:22", "staff-model:run", "evil.example/node@sha256:" + "0" * 64):
             self.assertEqual(self.found(image)[1], ["local", image])
+
+
+class Image(unittest.TestCase):
+    """build_model_image.py: the pinned base image, under the name it was found."""
+    def test_the_base_image_comes_from_where_it_is_available(self):
+        calls = []
+        with mock.patch.object(I, "available", lambda image: "mirror/" + image), \
+                mock.patch.object(I, "docker", lambda *args, **kw: calls.append(args)):
+            I.build("2.1.329", "staff-model:run")
+        self.assertIn(f"BASE=mirror/{node_image()}", calls[0])
+        self.assertIn("CLAUDE_CODE_VERSION=2.1.329", calls[0])
+
+    def test_only_an_exact_version(self):
+        for version in ("latest", "2.1", "2.1.329 --x"):
+            done = subprocess.run([sys.executable, I.__file__, "--claude-code-version", version, "--tag", "t"], capture_output=True)
+            self.assertEqual(done.returncode, 2, version)
 
 
 @unittest.skipUnless(docker_ready(), "needs Docker 28 or later")
