@@ -80,8 +80,8 @@ AGENT_INPUTS = {
         "paths": ("plugins/staff-engineering/schemas/developer-output.schema.json",
                   "plugins/staff-engineering/schemas/code-map.schema.json",
                   "plugins/staff-engineering/.claude-plugin", "harness/requirements.txt"),
-        "entry_scripts": ("eval_task.py", "build_input.py", "redact_check.py", "dev_bundle.py", "prepare_agent.py",
-                          "validate_output.py", "run_record.py"),
+        "entry_scripts": ("eval_task.py", "build_input.py", "redact_check.py", "dev_bundle.py", "workspace.py",
+                          "prepare_agent.py", "validate_output.py", "run_record.py"),
         "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "DEVELOPER_BOT_LOGIN"),
     },
     # test-gen-api's agent job, matching the product's staff-qa.yml read stage (S-QA-049): its agent file and

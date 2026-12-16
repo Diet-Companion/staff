@@ -11,7 +11,7 @@ from jsonschema import Draft7Validator, Draft202012Validator
 
 from helpers import STAFF, run_cli
 
-from prepare_agent import ANALYST_CONTRACT, build_prompt, cli_schema
+from prepare_agent import CONTRACTS, EDIT_TOOLS, build_prompt, cli_schema
 
 ENG = os.path.join(STAFF, "plugins", "staff-engineering")
 PLUGINS = os.path.join(STAFF, "plugins")
@@ -21,6 +21,7 @@ SCHEMAS = {
     "dev-upkeep": os.path.join(ENG, "schemas", "dev-upkeep-output.schema.json"),
 }
 AGENTS = {name: os.path.join(ENG, "agents", f"{name}.md") for name in SCHEMAS}
+CONTRACT = {"developer": "developer", "dev-upkeep": "analyst"}  # dev-upkeep has no contract of its own yet
 SHARED_DEFS = ("text", "short_text", "ref", "path", "chunk", "req_id", "ac_id", "any_req_id", "rule_id",
                "if_version", "if_element", "adr_constraint", "fix_target", "test_id", "proposed_file",
                "dependency", "flag", "pr")
@@ -255,7 +256,7 @@ class DeveloperAgentPackTest(unittest.TestCase):
         self.assertEqual(list(params)[:2], ["agent_path", "plugins_root"])
         self.assertTrue(all(p.default is not inspect.Parameter.empty for p in list(params.values())[2:]))
 
-    def test_agents_build_read_only(self):
+    def test_agents_build_with_their_own_tools(self):
         skills = {
             "developer": ["staff-core:strategy-shared", "staff-engineering:developer-change-contract",
                           "staff-engineering:developer-implementation"],
@@ -263,8 +264,9 @@ class DeveloperAgentPackTest(unittest.TestCase):
         }
         for name, path in AGENTS.items():
             with self.subTest(name):
-                prompt, tools = build_prompt(path, PLUGINS)
-                self.assertEqual(tools, ["Glob", "Grep", "Read"])
+                # The Developer edits its workspace (S-DEV-042); dev-upkeep is read-only.
+                prompt, tools = build_prompt(path, PLUGINS, contract=CONTRACT[name])
+                self.assertEqual(tools, sorted({"Glob", "Grep", "Read"} | EDIT_TOOLS.get(CONTRACT[name], set())))
                 self.assertFalse(prompt.startswith("---"))
                 for skill in skills[name]:
                     self.assertIn(f"# Preloaded skill `{skill}`", prompt)
@@ -276,8 +278,8 @@ class DeveloperAgentPackTest(unittest.TestCase):
     def test_packs_within_budget(self):
         for name, path in AGENTS.items():
             with self.subTest(name):
-                prompt, _ = build_prompt(path, PLUGINS)
-                pack = len(prompt) - len(ANALYST_CONTRACT)
+                prompt, _ = build_prompt(path, PLUGINS, contract=CONTRACT[name])
+                pack = len(prompt) - len(CONTRACTS[CONTRACT[name]])
                 self.assertLess(pack, PACK_CAP_CHARS)
                 self.assertLess(len(prompt), PACK_CAP_CHARS)
 
@@ -287,9 +289,11 @@ class DeveloperAgentPackTest(unittest.TestCase):
                 d = tempfile.mkdtemp()
                 out_prompt, out_schema = os.path.join(d, "prompt.md"), os.path.join(d, "schema.json")
                 proc = run_cli("prepare_agent.py", "--agent", path, "--plugins-root", PLUGINS,
-                               "--schema", SCHEMAS[name], "--out-prompt", out_prompt, "--out-schema", out_schema)
+                               "--contract", CONTRACT[name], "--schema", SCHEMAS[name],
+                               "--out-prompt", out_prompt, "--out-schema", out_schema)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertIn("tools: Glob,Grep,Read", proc.stdout)
+                self.assertIn("tools: Edit,Glob,Grep,Read,Write" if name == "developer" else "tools: Glob,Grep,Read",
+                              proc.stdout)
                 self.assertNotIn("$schema", load(out_schema))
 
 
