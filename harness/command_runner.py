@@ -25,7 +25,7 @@ import uuid
 
 from code_map import matches
 from common import HarnessError
-from model_container import ISOLATED, PROXY_PORT, UID, SetupError, docker, start_proxy
+from model_container import ISOLATED, PROXY_PORT, UID, SetupError, available, docker, start_proxy
 from workspace import in_git_dir, tree
 
 COMMANDS = ("type_check", "build", "unit_tests", "one_test_file")
@@ -124,7 +124,7 @@ class Runner:
         box, proxy, inside, outside = (f"{self.tag}-{part}" for part in ("install", "proxy", "inside", "outside"))
         try:
             subprocess.run(["docker", "build", "--quiet", "--tag", f"{self.tag}:base", "-"], check=True, capture_output=True,
-                           input=BASE_IMAGE.format(image=self.config["image"]).encode(), timeout=INSTALL_S)
+                           input=BASE_IMAGE.format(image=available(self.config["image"])).encode(), timeout=INSTALL_S)
             docker("network", "create", "--internal", "--opt", ISOLATED, inside)
             docker("network", "create", outside)
             url = f"http://{start_proxy(proxy, outside, inside, [self.config['mirror']])}:{PROXY_PORT}"
