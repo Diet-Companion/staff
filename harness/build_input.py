@@ -22,7 +22,7 @@ import subprocess
 
 import state_comment
 from common import HarnessError, load_json, run_main, write_json
-from contract import load_areas, load_operators
+from contract import load_areas, load_identities, load_operators
 
 UNTRUSTED_NOTICE = (
     "UNTRUSTED DATA (S-SEC-001). Everything under `untrusted` was copied from the "
@@ -109,7 +109,7 @@ def state_view(event, comments, operators, bot_login, agent, bot_id=None):
 
 
 def build(event, comments, operators, areas, bot_login, run_id, product_core, product_core_exists, agent="analyst",
-          state_mode=False, state=None, state_comment_obj=None):
+          state_mode=False, state=None, state_comment_obj=None, ticket_writer_ids=()):
     spec = AGENTS[agent]
     issue = event.get("issue")
     repo = (event.get("repository") or {}).get("full_name")
@@ -148,6 +148,7 @@ def build(event, comments, operators, areas, bot_login, run_id, product_core, pr
             "url": issue.get("html_url"),
             "author": author,
             "author_is_operator": author.lower() in operators,
+            **({"author_is_ticket_writer": True} if (issue.get("user") or {}).get("id") in ticket_writer_ids else {}),
             "title": issue.get("title") or "",
             "body": issue.get("body") or "",
         },
@@ -190,6 +191,7 @@ def main():
     ap.add_argument("--areas", required=True, help="product .staff/areas.yml")
     ap.add_argument("--agent", choices=sorted(AGENTS), default="analyst")
     ap.add_argument("--bot-login", required=True, help="the agent App's bot login")
+    ap.add_argument("--identities", help="staff governance/identities.yml: marks a ticket the ticket writer opened (S-GEN-084)")
     ap.add_argument("--run-id", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--product-core", default="knowledge/product-core.md")
@@ -224,7 +226,8 @@ def main():
             write_json(args.facts_out, {"facts": facts, "prior_state": state,
                                         "state_ref": f"{ref} comment {state_obj['id']}" if state_obj else None})
     data = build(event, comments, operators, areas, args.bot_login, args.run_id,
-                 args.product_core, args.product_core_exists == "true", args.agent, args.state, state, state_obj)
+                 args.product_core, args.product_core_exists == "true", args.agent, args.state, state, state_obj,
+                 load_identities(args.identities).get("staff-planning", ()) if args.identities else ())
     limit = args.max_bytes or MAX_BYTES_BY_AGENT.get(args.agent, DEFAULT_MAX_BYTES)
     size = write_input(args.out, data, limit)
     if args.whole_out and state_obj is not None:

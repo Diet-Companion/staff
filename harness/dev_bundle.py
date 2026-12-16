@@ -153,10 +153,15 @@ def bundle(data, product_dir, code_map, areas):
         raise HarnessError("input_invalid", "run.ticket_kind is not implement, fix or bootstrap")
     issue = data["untrusted"]["issue"]
     operator = bool(issue.get("author_is_operator"))
-    body = (issue.get("body") or "") if operator else ""
+    # A ticket the ticket writer opened is built only once the start gate found its text approved (S-GEN-085).
+    writer = bool(issue.get("author_is_ticket_writer")) and not operator
+    body = (issue.get("body") or "") if operator or writer else ""
     m = AREA_RE.search(body)
     area = m.group(1) if m else None
-    status, details = readiness(load_truth(product_dir), kind, body, operator)
+    status, details = readiness(load_truth(product_dir), kind, body, operator or writer)
+    if writer and (kind != "implement" or KIND_RE.search(body)):      # only an operator's ticket may be other work, which has no gate
+        details["work"], status = "feature" if kind == "implement" else kind, "waiting"
+        details["blockers"].append("a ticket from the ticket writer can only be a build, with no kind line")
     entry = (code_map["areas"].get(area) if area else None)
     if area is None or area not in areas:
         details["blockers"].insert(0, "the ticket names no valid area (a line `Area: <key>` from .staff/areas.yml)")

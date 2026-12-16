@@ -16,7 +16,6 @@ closes them. Model text is escaped as in render_comment.py (S-SEC-002).
 import argparse
 import json
 import os
-import re
 import subprocess
 
 from common import HarnessError, load_json, run_main, write_json
@@ -25,11 +24,10 @@ from render_comment import FOOTER_FORMATS, MAX_COMMENT_CHARS, attribution, esc, 
 from render_review import UNQUALIFIED
 from review_selection import ticket_version
 from start_gate import operator_lines
-from ticket_list import TICKET_TAG, ticket_body
-from ticket_plan import PLAN_TAG, approved, blocks, next_plan
+from ticket_list import ticket_body
+from ticket_plan import PLAN_TAG, TICKET_BLOCK, approved, blocks, next_plan
 
 AGENT = "ticket-writer"
-TICKET_BLOCK = re.compile(r"<!-- " + re.escape(TICKET_TAG) + r"\n(\{.*?\})\n-->", re.S)
 
 
 def gh(method, path, payload=None):
@@ -149,7 +147,7 @@ def post(data, api, args, app_ids, operator_ids):
     url = api("POST", thread, {"body": text(opened)})["html_url"]
     closed = []
     if opened:
-        counts, _ = approved(comments, app_ids, operator_lines(comments, operator_ids))
+        counts, _, _ = approved(comments, app_ids, operator_lines(comments, operator_ids))
         keep = {n for _, n, _ in opened} | {s["ticket"] for s in (counts or {"steps": []})["steps"]}
         closed = leftovers(api, repo, data["feature"], app_ids, keep)
     for n in closed:
