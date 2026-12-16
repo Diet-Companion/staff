@@ -55,6 +55,8 @@ REASONS = {
     "measures_unreadable",
     # the ticket list (ticket_list.py; S-GEN-084)
     "ac_unplanned", "hold_invalid", "ticket_too_big", "order_invalid", "file_named", "review_too_big",
+    # its posting (post_tickets.py): a ticket it would edit is not the one the ticket writer saw
+    "ticket_changed",
     # spec format versions (eval_format.py; S-GEN-036)
     "format_mismatch",
 }

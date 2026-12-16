@@ -2,10 +2,13 @@
 
 It runs in the write job, with the staff-planning app's token, on ticket_list.py's validated output only.
 
-  1. Each ticket is opened in the list's order, so a ticket can name the ones it comes after by number. Its version is the
-     hash of the title and body GitHub gives back: that is the text the start gate will read (S-GEN-085).
+  1. Each ticket is opened in the list's order, so a ticket can name the ones it comes after by number. One that continues
+     a ticket of the latest list edits that ticket instead, or leaves it alone when its text is the same. Before anything is
+     written, each of those must still read as the ticket writer saw it, and nobody may have started to build it. A
+     ticket's version is the hash of the title and body GitHub gives back: that is the text the start gate will read
+     (S-GEN-085), so an edited ticket waits for a new approval.
   2. The comment shows the list and holds it as a `staff-plan:v1` block: per step the ticket, its version, its ACs and the
-     tickets it waits for. Its `PL-n` is the next after the highest on the feature's ticket. Defect items (`D-n`) and
+     tickets it waits for. Tickets being built come first, with the step they had. Its `PL-n` is the next after the highest on the feature's ticket. Defect items (`D-n`) and
      design requests (`DR-n`) are in the `staff-items:v1` block every agent uses. An answer with every AC held has no list.
   3. Open tickets of this feature that the app opened and that neither this list nor the approved one names are closed:
      leftovers of a failed run or of a list that was turned down. A run that posts no list closes nothing.
@@ -50,13 +53,36 @@ def pages(api, path):
         n += 1
 
 
-def open_tickets(data, api, repo):
-    """[(ticket, number, version)], opened in order."""
-    out, numbers = [], {}
+def numbers_of(data, opened=()):
+    """{key: ticket number}: the tickets being built, and those opened so far."""
+    return {**{f"#{s['ticket']}": s["ticket"] for s in data.get("taken", [])}, **{t["key"]: n for t, n, _ in opened}}
+
+
+def check_unchanged(data, api, repo):
     for t in data["tickets"]:
+        if t.get("ticket"):
+            number = t["ticket"]
+            issue = api("GET", f"repos/{repo}/issues/{number}")
+            head = f"{repo.split('/')[0]}:agent/developer/{number}"
+            pulls = pages(api, f"repos/{repo}/pulls?state=all&head={head}")
+            if issue["state"] != "open" or ticket_version(issue["title"], issue["body"]) != data["versions"][str(number)] \
+                    or any(p["state"] == "open" or p.get("merged_at") for p in pulls):
+                raise HarnessError("ticket_changed", f"#{number} changed, or its build started, while the list was made")
+
+
+def open_tickets(data, api, repo):
+    """[(ticket, number, version)], opened or edited in order."""
+    out = []
+    for t in data["tickets"]:
+        numbers = numbers_of(data, out)
         body = ticket_body(t, area=data["area"], feature=data["feature"], after=[numbers[k] for k in t["after"]])
-        issue = api("POST", f"repos/{repo}/issues", {"title": " ".join(t["title"].split()), "body": body})
-        numbers[t["key"]] = issue["number"]
+        text = {"title": " ".join(t["title"].split()), "body": body}
+        if t.get("ticket") and ticket_version(text["title"], body) == data["versions"][str(t["ticket"])]:
+            issue = {"number": t["ticket"], **text}
+        elif t.get("ticket"):
+            issue = api("PATCH", f"repos/{repo}/issues/{t['ticket']}", text)
+        else:
+            issue = api("POST", f"repos/{repo}/issues", text)
         out.append((t, issue["number"], ticket_version(issue["title"], issue["body"])))
     return out
 
@@ -72,12 +98,12 @@ def numbered(data, comments):
 
 
 def plan_block(plan, data, opened, real, args):
-    number = {t["key"]: n for t, n, _ in opened}
+    number = numbers_of(data, opened)
     return hidden_block(PLAN_TAG, {
         "schema": PLAN_TAG, **attribution(AGENT, data["area"]), "id": plan, "phase": "build", "feature": data["feature"],
-        "steps": [{"ticket": n, "version": v, "acs": t["acs"], "after": [number[k] for k in t["after"]],
+        "steps": data.get("taken", []) + [{"ticket": n, "version": v, "acs": t["acs"], "after": [number[k] for k in t["after"]],
                    "fields": {k: t[k] for k in ("title", "goal", "left_out", "designs", "decisions")}} for t, n, v in opened],
-        "held": [{"ac": h["ac"], "items": [real[k] for k in h["items"]]} for h in data["held"]],
+        "held": [{"ac": h["ac"], "items": [real.get(k, k) for k in h["items"]]} for h in data["held"]],
         "product_sha": data["product_sha"], "run_id": args.run_id, "staff_sha": args.staff_sha})
 
 
@@ -97,16 +123,28 @@ def render_items(data, real):
     return out
 
 
-def render(plan, data, opened, real, lists, args):
-    number = {t["key"]: n for t, n, _ in opened}
+def since(number, version, counts, first):
+    """What happened to a ticket since the approved list. The first list has nothing to compare with."""
+    was = {s["ticket"]: s["version"] for s in (counts or {"steps": []})["steps"]}
+    return "" if first else " (new)" if number not in was else "" if was[number] == version else " (**changed**)"
+
+
+def render(plan, data, opened, real, lists, args, counts=None, first=True):
+    number = numbers_of(data, opened)
     title = f"ticket list {plan}, {len(opened)} tickets" if opened else "no tickets, every criterion is held"
     out = [f"### Ticket writer: {title}", "", UNQUALIFIED, "", "#### Decide first", "", quote(data["decision_summary"]), ""]
     if opened:
         out += ["#### Tickets, in order", "", "| Ticket | Builds | ACs | Comes after |", "| --- | --- | --- | --- |"]
-        out += [f"| #{n} | {esc(t['title'])} | {ids(t['acs'])} | {', '.join(f'#{number[k]}' for k in t['after']) or 'nothing'} |" for t, n, _ in opened]
+        out += [f"| #{s['ticket']} (being built) | {esc(s['fields']['title'])} | {ids(s['acs'])} | {', '.join(f'#{a}' for a in s['after']) or 'nothing'} |" for s in data.get("taken", [])]
+        out += [f"| #{n}{since(n, v, counts, first)} | {esc(t['title'])} | {ids(t['acs'])} | {', '.join(f'#{number[k]}' for k in t['after']) or 'nothing'} |" for t, n, v in opened]
+        if not first:
+            out += ["", "New and changed are against the list you approved last." if counts else "No earlier list is approved."]
         out += ["", f"To approve the whole list, comment this line: `verdict {plan}: confirmed`", "",
                 "Nothing is built before that. A ticket edited after this comment needs a new list.", ""]
     out += render_items(data, real)
+    waiting = [(h["ac"], [k for k in h["items"] if k not in real]) for h in data["held"]]
+    if any(k for _, k in waiting):
+        out += ["#### Still held by a problem sent on earlier", "", *(f"- {esc(ac)}: {ids(k)}" for ac, k in waiting if k), ""]
     if data["split_links"]:
         key = lambda s: ", ".join(f"#{number[k]}" for k in s["tickets"])
         out += ["<details><summary>Rules that more than one ticket builds on</summary>", "",
@@ -135,20 +173,21 @@ def post(data, api, args, app_ids, operator_ids):
     comments = pages(api, thread)
     plan = next_plan(comments, app_ids) if data["tickets"] else None
     real, lists = numbered(data, comments)
+    counts, _, _ = approved(comments, app_ids, operator_lines(comments, operator_ids))
 
     def text(opened):
-        out = render(plan, data, opened, real, lists, args)
+        out = render(plan, data, opened, real, lists, args, counts, plan == "PL-1")
         if len(out) > MAX_COMMENT_CHARS:
             raise HarnessError("render_too_large", f"the list has {len(out)} chars > {MAX_COMMENT_CHARS}")
         return out
 
     text([(t, 9_999_999, "0" * 64) for t in data["tickets"]])           # too long, or not renderable: before any ticket is opened
+    check_unchanged(data, api, repo)
     opened = open_tickets(data, api, repo)
     url = api("POST", thread, {"body": text(opened)})["html_url"]
     closed = []
     if opened:
-        counts, _, _ = approved(comments, app_ids, operator_lines(comments, operator_ids))
-        keep = {n for _, n, _ in opened} | {s["ticket"] for s in (counts or {"steps": []})["steps"]}
+        keep = {n for _, n, _ in opened} | {s["ticket"] for s in data.get("taken", [])} | {s["ticket"] for s in (counts or {"steps": []})["steps"]}
         closed = leftovers(api, repo, data["feature"], app_ids, keep)
     done = []
     for n in closed:

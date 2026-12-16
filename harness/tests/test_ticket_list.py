@@ -49,6 +49,37 @@ class Case(Selection):
         self.assertEqual(err.exception.reason, reason)
 
 
+class Again(Case):
+    """A later run: tickets that exist already (S-GEN-084)."""
+    def setUp(self):
+        super().setUp()
+        self.meta["current"] = {"open": {"12": {"version": "v", "acs": [ONE, TWO], "too_big": False}}, "taken": [], "items": {"D-1": None, "D-2": "rejected"}}
+
+    def test_a_ticket_continues_one_of_the_latest_list(self):
+        data, _ = self.check(answer(ticket(acs=[ONE, TWO], ticket=12)))
+        self.assertEqual((data["tickets"][0]["ticket"], data["versions"]), (12, {"12": "v"}))
+        self.refused("unknown_reference", answer(ticket(acs=[ONE, TWO], ticket=13)))
+        self.refused("duplicate_id", answer(ticket(ticket=12), ticket("T2", [TWO], ticket=12)))
+
+    def test_one_reported_too_big_gets_smaller(self):
+        self.meta["current"]["open"]["12"]["too_big"] = True
+        self.refused("ticket_too_big", answer(ticket(acs=[ONE, TWO], ticket=12)))
+        self.check(answer(ticket(ticket=12), ticket("T2", [TWO], ["T1"])))
+        self.meta["current"]["open"]["12"]["acs"] = [ONE]                                # one AC can't be split: the operator decides
+        self.check(answer(ticket(ticket=12), ticket("T2", [TWO], ["T1"])))
+
+    def test_a_ticket_may_wait_for_one_being_built(self):
+        self.meta["current"]["taken"] = [{"ticket": 9, "acs": [], "version": "v", "after": [], "fields": {"title": "x"}}]
+        data, _ = self.check(answer(ticket(acs=[ONE, TWO], after=["#9"])))
+        self.assertEqual(data["taken"][0]["ticket"], 9)
+        self.refused("unknown_reference", answer(ticket(acs=[ONE, TWO], after=["#8"])))
+
+    def test_an_item_sent_on_earlier_holds_until_it_is_rejected(self):
+        self.check(answer(ticket(), held=[{"ac": TWO, "items": ["D-1"]}]))
+        for item in ("D-2", "D-3"):
+            self.refused("hold_invalid", answer(ticket(), held=[{"ac": TWO, "items": [item]}]))
+
+
 class Body(Case):
     def body(self, **kw):
         return L.ticket_body(ticket(**kw), area="plans", feature="org/app#5", after=[12, 13])

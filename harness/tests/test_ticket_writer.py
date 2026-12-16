@@ -41,6 +41,27 @@ class Input(Selection):
         result = self.build(pulls=[pull(BOTH)])
         self.assertEqual((result["skip"], result["input"]), ("nothing_to_build", None))
 
+    def current(self, acs=("REQ-001/AC-001", "REQ-001/AC-002"), blockers=(), taken=(), items=(), **kw):
+        ticket = {"ticket": 12, "title": "T", "acs": list(acs), "after": [], "version": "v" * 64, "edited_text": "", "too_big": [], "turned_down": False,
+                  "review": {"reviewed": True, "open_blockers": list(blockers), "text": ""}, **kw}
+        return {"plan": "PL-1", "open": [ticket] if acs else [], "merged": [], "closed": [], "items": list(items),
+                "taken": [{"ticket": n, "acs": a, "after": [], "version": "v", "fields": {"title": "Being built"}} for n, a in taken]}
+
+    def test_a_list_that_still_stands_needs_no_run(self):
+        self.assertEqual(self.build(current=self.current())["skip"], "nothing_to_fix")
+        for current in (self.current(blockers=["x"]), self.current(too_big=[{}]), self.current(edited_text="x"), self.current(acs=["REQ-001/AC-001"]),
+                        self.current(acs=[])):
+            self.assertIsNone(self.build(current=current)["skip"])
+
+    def test_the_tickets_there_are(self):
+        item = {"id": "D-1", "about": "x", "holds": "", "text": "", "verdict": "rejected"}
+        found = self.build(current=self.current(acs=["REQ-001/AC-002"], blockers=["x"], taken=[(11, ["REQ-001/AC-001"])], items=[item]))
+        self.assertEqual([a["id"] for a in found["meta"]["measures"]["acs"]], ["REQ-001/AC-002"])           # not the one being built
+        given = found["input"]["untrusted"]
+        self.assertEqual((given["current_tickets"][0]["ticket"], given["tickets_being_built"]), (12, [{"ticket": 11, "title": "Being built", "acs": ["REQ-001/AC-001"]}]))
+        self.assertEqual((found["meta"]["current"]["open"]["12"]["acs"], found["meta"]["current"]["items"]), (["REQ-001/AC-002"], {"D-1": "rejected"}))
+        self.assertNotIn("current_tickets", self.build()["input"]["untrusted"])
+
     def test_a_feature_that_isnt_ready_waits(self):
         self.md["requirements/plans/REQ-001.md"]["status"] = "draft"
         result = self.build()

@@ -88,7 +88,22 @@ def accepted(records, ref):
                for v in (records["arch"].get(m.group(1)) or {}).get("versions") or [])
 
 
-def check_cover(out, acs):
+def check_current(out, current):
+    """A ticket with a number keeps, edits or narrows that open ticket of the latest list (S-GEN-084)."""
+    used = [t["ticket"] for t in out["tickets"] if t.get("ticket")]
+    if len(set(used)) != len(used):
+        raise HarnessError("duplicate_id", "two tickets continue the same ticket")
+    for n, t in enumerate(out["tickets"]):
+        if not t.get("ticket"):
+            continue
+        was = current["open"].get(str(t["ticket"]))
+        if was is None:
+            raise HarnessError("unknown_reference", f"/tickets/{n} continues a ticket that isn't one to change")
+        if was["too_big"] and len(was["acs"]) > 1 and set(was["acs"]) <= set(t["acs"]):
+            raise HarnessError("ticket_too_big", f"/tickets/{n} was reported too big and still has all its ACs")
+
+
+def check_cover(out, acs, earlier_items=None):
     tickets, held = out["tickets"], out["held"]
     keys = [t["key"] for t in tickets] + [i["key"] for i in out["defect_items"] + out["design_requests"]]
     placed = [a for t in tickets for a in t["acs"]] + [h["ac"] for h in held]
@@ -98,7 +113,8 @@ def check_cover(out, acs):
         raise HarnessError("unknown_reference", "a ticket or a hold names an AC that isn't one to build")
     if set(acs) - set(placed):
         raise HarnessError("ac_unplanned", f"{len(set(acs) - set(placed))} AC(s) are in no ticket and not held")
-    items = set(keys[len(tickets):])
+    # An item an earlier run sent on holds an AC as long as the operator didn't reject it.
+    items = set(keys[len(tickets):]) | {i for i, verdict in (earlier_items or {}).items() if verdict != "rejected"}
     if any(not h["items"] or set(h["items"]) - items for h in held):
         raise HarnessError("hold_invalid", "a held AC names no item of this answer")
 
@@ -128,13 +144,16 @@ def check_ticket(ticket, n, earlier, *, meta, records, names, product_dir):
 def check(out, meta, product_dir):
     """(the validated list, {counts for the run record}). `meta` is ticket_writer.py's --meta-out."""
     records = selection.load_records(product_dir)
-    check_cover(out, [a["id"] for a in meta["measures"]["acs"]])
+    current = meta.get("current") or {"open": {}, "taken": [], "items": {}}
+    check_cover(out, [a["id"] for a in meta["measures"]["acs"]], current["items"])
+    check_current(out, current)
+    being_built = {f"#{s['ticket']}": s["ticket"] for s in current["taken"]}
     order = {t["key"]: n for n, t in enumerate(out["tickets"])}
-    names, numbers = repo_names(product_dir), {k: n + 1 for k, n in order.items()}        # real numbers come at posting
+    names, numbers = repo_names(product_dir), {**being_built, **{k: n + 1 for k, n in order.items()}}        # real numbers come at posting
     for n, ticket in enumerate(out["tickets"]):
-        if set(ticket["after"]) - set(order):
+        if set(ticket["after"]) - set(order) - set(being_built):
             raise HarnessError("unknown_reference", f"/tickets/{n} waits for a ticket that isn't in the list")
-        if any(order[k] >= n for k in ticket["after"]):
+        if any(order.get(k, -1) >= n for k in ticket["after"]):
             raise HarnessError("order_invalid", f"/tickets/{n} comes before a ticket it waits for")
         check_ticket(ticket, n, numbers, meta=meta, records=records, names=names, product_dir=product_dir)
     home = {a: t["key"] for t in out["tickets"] for a in t["acs"]}
@@ -145,6 +164,7 @@ def check(out, meta, product_dir):
         "product_sha": meta["product_sha"], **{k: out[k] for k in ("decision_summary", "tickets", "held", "defect_items", "design_requests")},
         "built": meta["measures"]["built"], "split_links": [s for s in split if len(s["tickets"]) > 1],
         "left_out_sources": meta["left_out"],
+        "taken": current["taken"], "versions": {n: t["version"] for n, t in current["open"].items()},
     }
     return validated, {"tickets": len(out["tickets"]), "acs_held": len(out["held"])}
 
