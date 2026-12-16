@@ -82,6 +82,8 @@ def dev_outcome(validated):
         return None
     if str(validated.get("agent", "")).startswith("test-gen"):
         return "proposed" if validated["pr"] else "no_tests"
+    if validated.get("agent") == "ticket-writer":
+        return "list" if validated["tickets"] else "hand_offs"
     if validated.get("agent") != "developer":
         return None
     return ("proposed" if validated["pr"] else "code_map" if validated["code_map"]
@@ -154,6 +156,18 @@ def role_fields(validated):
             "private_reports": len(validated.get("private_reports_withheld") or []),
             "question_ids": [q["id"] for q in validated["questions"]],
         }
+    if validated.get("agent") == "ticket-writer":
+        return {  # S-GEN-084
+            "feature": validated["feature"],
+            "tickets": len(validated["tickets"]),
+            "acs_per_ticket": [len(t["acs"]) for t in validated["tickets"]],
+            "ac_ids": [a for t in validated["tickets"] for a in t["acs"]],
+            "ac_ids_held": [h["ac"] for h in validated["held"]],
+            "rules_split": len(validated["split_links"]),
+            "defect_items_raised": len(validated["defect_items"]),
+            "design_requests_raised": len(validated["design_requests"]),
+            "sources_left_out": len(validated["left_out_sources"]),
+        }
     if validated.get("agent") == "reviewer":
         return {
             "artifact_type": validated["artifact_type"],
@@ -223,7 +237,7 @@ def ended_at(given, now):
 def run_area(validated):
     if not validated:
         return None
-    if validated.get("artifact_type") == "ticket":
+    if validated.get("artifact_type") == "ticket" or validated.get("agent") == "ticket-writer":
         return validated["area"]
     return validated["intake"]["area"] if "intake" in validated else None
 

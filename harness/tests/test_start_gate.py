@@ -12,10 +12,13 @@ import render_ticket_review as V
 import start_gate as G
 import ticket_review as T
 from common import HarnessError
+from ticket_list import TICKET_TAG
+from ticket_plan import PLAN_TAG
+from render_comment import hidden_block
 from test_review_selection import BODY
 from test_ticket_review import ARGS, Reviewed, finding
 
-OPERATOR, REVIEWER = 7, 9
+OPERATOR, REVIEWER, APP = 7, 9, 900
 T0, T1, T2, T3, T4, T5 = (f"2026-01-01T0{n}:00:00Z" for n in range(6))
 
 
@@ -49,10 +52,10 @@ class Gate(Reviewed):
         meta["scope"].update({k.replace("__", "/"): v for k, v in changed.items()})
         return meta
 
-    def gate(self, *comments, events=None, edited=None, stages=None, scope_at=None, **issue):
+    def gate(self, *comments, events=None, edited=None, stages=None, scope_at=None, lists=None, **issue):
         return G.decide({**self.issue, **issue}, [label()] if events is None else events, list(comments), edited,
                         product_dir=self.dir, areas=["plans"], stages=stages or {}, operator_ids={OPERATOR}, reviewer_ids={REVIEWER},
-                        scope_at=scope_at or (lambda at: self.meta["scope"]))
+                        scope_at=scope_at or (lambda at: self.meta["scope"]), **(lists or {}))
 
     def holds(self, *reasons, on=(), **kw):
         result = self.gate(*on, **kw)
@@ -78,14 +81,74 @@ class Approval(Gate):
         self.holds(on=[self.review()], edited=T0)
         self.holds(on=[self.review()], events=[label(), renamed, label(at=T3)])     # applied again
 
-    def test_an_area_in_list_mode_waits(self):
-        self.holds("list_mode", on=[self.review()], stages={"ticket-writer": {"plans": 2}})
-        self.holds(on=[self.review()], stages={"ticket-writer": {"other": 2}, "developer": {"plans": 2}})
+    def test_only_the_areas_own_stage_switches_list_mode_on(self):
+        self.holds("not_listed", on=[self.review()], stages={"ticket-writer": {"plans": 1}})
+        self.holds(on=[self.review()], stages={"ticket-writer": {"other": 1}, "developer": {"plans": 2}})
+
+    def test_an_approval_from_before_the_area_left_list_mode(self):
+        self.holds("approval_lapsed", on=[self.review()], lists={"switched_at": lambda area: T1})
+        self.holds(on=[self.review()], lists={"switched_at": lambda area: T0})
 
     def test_only_an_open_ticket(self):
         for kw in ({"state": "closed"}, {"pull_request": {}}):
             with self.assertRaises(HarnessError):
                 self.gate(self.review(), **kw)
+
+
+class Lists(Gate):
+    """List mode (S-GEN-084): the approved list on the feature's ticket, #3, decides."""
+    def setUp(self):
+        super().setUp()
+        self.issue.update(user={"id": APP, "type": "Bot"}, body=BODY + "\n" + hidden_block(TICKET_TAG, {"schema": TICKET_TAG, "feature": "org/app#3"}))
+        self.version = self.meta["ticket_version"] = T.ticket_version("Plan", self.issue["body"])
+
+    def plan(self, n=1, at=T1, user=APP, edited=None, ticket=5, version=None, after=()):
+        block = hidden_block(PLAN_TAG, {"schema": PLAN_TAG, "id": f"PL-{n}", "steps": [{"ticket": ticket, "version": version or self.version, "after": list(after)}]})
+        return {"user": {"id": user, "type": "Bot"}, "created_at": at, "updated_at": edited or at, "body": block}
+
+    def listed(self, *reasons, thread=None, switched=None, done=(), **kw):
+        thread = [self.plan(), says("verdict PL-1: confirmed", at=T2)] if thread is None else thread
+        lists = {"repo": "org/app", "app_ids": {APP}, "switched_at": lambda area: switched, "comments_of": {3: thread}.__getitem__,
+                 "merged": lambda n: n in done}
+        # No `dev:implement` event: in list mode the label approves nothing.
+        self.holds(*reasons, on=[self.review()], events=[], stages={"ticket-writer": {"plans": 1}}, lists=lists, **kw)
+
+    def test_an_approved_list_starts_its_ticket(self):
+        self.listed()
+
+    def test_without_an_approval(self):
+        for thread in ([], [self.plan()], [self.plan(), says("verdict PL-1: rejected")], [self.plan(), says("verdict PL-1: confirmed", user=8)],
+                       [self.plan(user=8), says("verdict PL-1: confirmed")], [self.plan(), says("verdict PL-1: confirmed", at=T0)],
+                       [self.plan(), says("verdict PL-1: confirmed", updated_at=T4)]):
+            self.listed("not_approved", thread=thread)
+
+    def test_the_latest_approved_list_decides(self):
+        first = [self.plan(), says("verdict PL-1: confirmed", at=T2)]
+        self.listed(thread=[*first, self.plan(2, at=T3, ticket=6)])                      # PL-2 waits for its approval
+        self.listed("not_listed", thread=[*first, self.plan(2, at=T3, ticket=6), says("verdict PL-2: confirmed", at=T4)])
+        self.listed(thread=[*first, self.plan(2, at=T3, ticket=6), says("verdict PL-2: rejected", at=T4)])
+
+    def test_an_edited_list_or_ticket(self):
+        confirm = says("verdict PL-1: confirmed", at=T2)
+        self.listed("list_edited", thread=[self.plan(edited=T4), confirm])
+        self.listed("not_approved", thread=[self.plan(edited=T2), confirm])
+        self.listed("edited_after_approval", thread=[self.plan(version="0" * 64), confirm])
+        self.listed("edited_after_approval", "no_review", title="Another plan")
+
+    def test_its_order(self):
+        thread = [self.plan(after=[4, 6]), says("verdict PL-1: confirmed", at=T2)]
+        self.listed("not_in_order", thread=thread, done=[4])
+        self.listed(thread=thread, done=[4, 6])
+
+    def test_an_approval_from_before_list_mode_was_switched_on(self):
+        self.listed("approval_lapsed", switched=T2)
+        self.listed(switched=T1)
+
+    def test_a_ticket_nobody_listed(self):
+        self.listed("not_listed", user={"id": 8, "type": "User"})
+        for body in (BODY, self.issue["body"].replace("org/app#3", "eve/app#3"), self.issue["body"] * 2):
+            self.meta["ticket_version"] = T.ticket_version("Plan", body)
+            self.listed("not_listed", body=body)
 
 
 class Review(Gate):
@@ -148,7 +211,7 @@ class GoAhead(Gate):
 
     def test_it_releases_nothing_else(self):
         self.holds("not_approved", on=[says("go ahead")], events=[])
-        self.holds("list_mode", on=[says("go ahead")], stages={"ticket-writer": {"plans": 1}})
+        self.holds("not_listed", on=[says("go ahead")], stages={"ticket-writer": {"plans": 1}})
 
     def test_who_and_how(self):
         for name, comment in {"not an operator": says("go ahead", user=8), "edited": says("go ahead", updated_at=T4),
@@ -202,6 +265,14 @@ class Sorting(Gate):
         # Someone else's ticket can't call itself a refactor to skip the gate.
         self.assertIsNone(self.sort(body="Kind: refactor\n", user={"login": "eve"}))
 
+    def test_the_ticket_writers_ticket_is_always_a_gated_build(self):
+        app, entry = {"id": APP, "login": "planner[bot]"}, {"areas": {"plans": {}}}
+        blockers = lambda **kw: G.readiness_of({**self.issue, "user": app, **kw}, {"boss"}, self.dir, ["plans"], entry, {APP})["readiness"]["blockers"]
+        self.assertEqual(blockers(), [])
+        self.assertEqual(blockers(body=BODY + "\nKind: refactor\n"), ["a ticket from the ticket writer can only be a build, with no kind line"])
+        self.assertIsNone(self.sort(body=BODY + "\nKind: refactor\n", user=app))
+        self.assertIn("the ticket was not opened by an operator (S-BA-015)", G.readiness_of({**self.issue, "user": app}, {"boss"}, self.dir, ["plans"], entry)["readiness"]["blockers"])
+
     def test_a_build_with_a_pr(self):
         raw = base64.b64encode(json.dumps({"ticket_version": T.ticket_version("Plan", BODY)}).encode()).decode()
         still_open = {"state": "open", "merged_at": None, "body": f"<!-- staff-pr-block:v1 {raw} -->"}
@@ -248,6 +319,26 @@ class History(Gate):
         self.assertEqual(at(T4), now)
         self.holds("no_review", on=[says("go ahead", at=T2)], scope_at=at)
         self.holds(on=[says("go ahead", at=T4)], scope_at=at)
+
+
+    def test_when_list_mode_was_switched(self):
+        path, switched = os.path.join(self.dir, ".staff/stages.yml"), G.list_mode_switch(self.dir)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+
+        def commit(text, at):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            self.git("add", "-A")
+            self.git("commit", "-qm", "stages", at=at)
+
+        self.git("init", "-q")
+        commit("stages:\n  developer:\n    plans: 1\n", T0)
+        self.assertIsNone(switched("plans"))
+        commit("stages:\n  developer:\n    plans: 1\n  ticket-writer:\n    plans: 1\n", T1)
+        commit("stages:\n  developer:\n    plans: 2\n  ticket-writer:\n    plans: 1\n", T2)
+        self.assertEqual((switched("plans"), switched("other")), (T1, None))
+        commit("stages:\n  developer:\n    plans: 2\n", T3)
+        self.assertEqual(switched("plans"), T3)
 
 
 class Command(Gate):
