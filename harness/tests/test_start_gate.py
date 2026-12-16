@@ -190,6 +190,39 @@ class Fixup(Gate):
                 self.fixup(version, **kw)
 
 
+class Sorting(Gate):
+    """Which runs need the gate at all (S-DEV-047)."""
+    def sort(self, *pulls, **issue):
+        return G.sort_run({**self.issue, "user": {"login": "boss"}, **issue}, list(pulls), {"boss"})
+
+    def test_other_work_has_no_gate(self):
+        for issue in ({"labels": [{"name": "dev:fix"}]}, {"labels": [{"name": "dev:bootstrap"}]},
+                      {"body": "Area: plans\nKind: refactor\n"}):
+            self.assertTrue(self.sort(**issue)["start"])
+        # Someone else's ticket can't call itself a refactor to skip the gate.
+        self.assertIsNone(self.sort(body="Kind: refactor\n", user={"login": "eve"}))
+
+    def test_a_build_with_a_pr(self):
+        raw = base64.b64encode(json.dumps({"ticket_version": T.ticket_version("Plan", BODY)}).encode()).decode()
+        still_open = {"state": "open", "merged_at": None, "body": f"<!-- staff-pr-block:v1 {raw} -->"}
+        merged, closed = {"state": "closed", "merged_at": T1}, {"state": "closed", "merged_at": None}
+        self.assertTrue(self.sort(still_open, closed)["start"])
+        self.assertEqual(self.sort(still_open, title="Other")["reasons"], ["ticket_changed"])
+        self.assertEqual(self.sort(merged)["reasons"], ["taken"])
+        self.assertIsNone(self.sort(closed))
+        self.assertIsNone(self.sort())
+
+    def test_readiness(self):
+        issue = {**self.issue, "user": {"login": "boss"}}
+        entry = {"areas": {"plans": {}}}
+        ready = G.readiness_of(issue, {"boss"}, self.dir, ["plans"], entry)["readiness"]
+        self.assertEqual(ready["blockers"], [])
+        blockers = G.readiness_of({**issue, "body": BODY.replace("AC-002", "AC-999")}, {"boss"}, self.dir, ["plans"], entry)["readiness"]["blockers"]
+        self.assertEqual(blockers, ["REQ-001/AC-999 is retired or does not exist"])
+        self.assertIn("- REQ-001/AC-999 is retired", G.waiting_comment(blockers))
+        self.assertNotIn("@boss", G.waiting_comment(["@boss"]))
+
+
 class History(Gate):
     """`go ahead` against a real clone."""
     def git(self, *args, at=None):
@@ -223,10 +256,10 @@ class Command(Gate):
         env = {**os.environ, "PATH": "/nonexistent", "GITHUB_OUTPUT": os.path.join(self.dir, "gh")}
         harness = os.path.dirname(os.path.abspath(G.__file__))
         p = subprocess.run([sys.executable, os.path.join(harness, "start_gate.py"), "--repo", "org/app", "--issue", "5", "--product-dir", self.dir,
-                            "--operators", "x", "--identities", "x", "--areas", "x", "--stages", "x", "--out", out], capture_output=True, text=True, env=env)
+                            "--operators", "x", "--identities", "x", "--areas", "x", "--stages", "x", "--code-map-schema", "x", "--out", out], capture_output=True, text=True, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         with open(env["GITHUB_OUTPUT"], encoding="utf-8") as fh:
-            self.assertEqual(fh.read(), "start=false\nreasons=check_error\n")
+            self.assertEqual(fh.read(), "start=false\nreasons=check_error\nticket_version=\n")
 
 
 del Reviewed

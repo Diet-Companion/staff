@@ -1,6 +1,14 @@
 """The start gate of a Developer build (S-DEV-051, S-GEN-085): may the model start on this ticket? No model.
 
-Read after dev_bundle.py's readiness check (S-DEV-007) and the workflow's own checks of open PRs. It covers:
+First it sorts the run (S-DEV-047):
+  - other work (`dev:fix`, `dev:bootstrap`, or an operator's `kind: refactor`) has no start gate, so it starts;
+  - a build whose ticket has an open PR is a fix-up. It starts only while the ticket has the version its PR was built
+    from (`ticket_changed`);
+  - a build whose PR merged never starts again (`taken`).
+
+Any other build is checked:
+  0. ready (S-DEV-007): dev_bundle.py's readiness check names no blocker (`not_ready`). Its blockers go to
+     --comment-out, for the one comment a hold posts;
   1. the approved version, outside list mode: `dev:implement` is on the ticket, an operator applied it last, and neither
      title nor body changed since. A ticket of an area in list mode is held (`list_mode`), as there is no ticket writer
      yet;
@@ -11,14 +19,15 @@ Read after dev_bundle.py's readiness check (S-DEV-007) and the workflow's own ch
      - `go ahead`, alone on its line, releases condition 2 as it stood then. It stops counting when the ticket or a
        source in scope changes after it, and a blocker first posted after it still holds.
 
-A fix-up of a build's open PR (--pr-body) has no start gate. It runs only while the ticket still has the version its PR was
-built from (`ticket_changed`, S-DEV-047), so the checks above are skipped for it.
-
 Times have a precision of one second, and an edit or change in the same second counts as later: the gate then holds.
 Anything it can't read is a hold too (`check_error`). It posts nothing and prints only fixed words.
 
-The result file: {"start", "reasons", "go_ahead", "ticket", "ticket_version", "open_blockers"}. `--issue-out` gets the
-ticket as the gate read it, so the model sees exactly the text that was checked.
+Not checked here: a ticket whose PR was closed, or whose last run left nothing, needs an operator's comment or label before
+it runs again (held tickets, S-DEV-047). Without a router every start is one of those. Nor is the open-PR limit (S-DEV-024).
+
+The result file: {"start", "reasons", "go_ahead", "ticket", "ticket_version", "open_blockers", "waiting_for"}. The outputs
+`start`, `reasons` and `ticket_version` go to GITHUB_OUTPUT: the run compares the version with the ticket it gives the
+model, so the model sees exactly the text that was checked.
 
 GH_TOKEN must be set for `gh`. --product-dir must be a full clone, because `go ahead` is compared with the sources of its
 time.
@@ -34,14 +43,18 @@ import tempfile
 import review_selection as selection
 from build_review_input import gh_json
 from common import HarnessError, run_main, write_json
-from contract import load_areas, load_identities, load_operator_ids, load_stages
+from build_input import dev_ticket_kind
+from code_map import load_code_map
+from contract import load_areas, load_identities, load_operator_ids, load_operators, load_stages
+from dev_bundle import bundle
 from dev_contract_check import BLOCK_RE
+from render_comment import esc
 from ticket_review import counts, review_blocks, ticket_area, ticket_version
 from verdict_record import VERDICT_LINE
 
 LABEL = "dev:implement"
 GO_AHEAD = "go ahead"
-REASONS = ("list_mode", "not_approved", "edited_after_approval", "no_review", "open_blocker", "ticket_changed", "check_error")
+REASONS = ("taken", "not_ready", "list_mode", "not_approved", "edited_after_approval", "no_review", "open_blocker", "ticket_changed", "check_error")
 EDITED = "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){lastEditedAt}}}"
 
 
@@ -129,6 +142,19 @@ def last_change(events, body_edited_at):
                default=None)
 
 
+def is_build(issue, operators):
+    """A ticket that links ACs (S-DEV-047): `dev:implement`, unless its operator says it is a refactor."""
+    return dev_ticket_kind(issue) == "implement" and readiness_of(issue, operators)["work"] != "refactor"
+
+
+def readiness_of(issue, operators, product_dir=None, areas=(), code_map=None):
+    """dev_bundle.py's view of a `dev:implement` ticket (S-DEV-007)."""
+    by_operator = str((issue.get("user") or {}).get("login", "")).lower() in operators
+    data = {"run": {"ticket_kind": "implement"},
+            "untrusted": {"issue": {"author_is_operator": by_operator, "title": issue.get("title"), "body": issue.get("body")}}}
+    return bundle(data, product_dir or "/nonexistent", code_map or {"areas": {}}, areas)["developer"]
+
+
 def decide(issue, events, comments, body_edited_at, *, product_dir, areas, stages, operator_ids, reviewer_ids, scope_at):
     title, body = issue.get("title") or "", issue.get("body") or ""
     if "pull_request" in issue or issue.get("state") != "open":
@@ -191,16 +217,32 @@ def body_edit_time(repo, number):
         raise HarnessError("input_fetch_failed", "the ticket's edit time could not be read") from None
 
 
+def sort_run(issue, pulls, operators):
+    """The result for a run that needs no start gate, or None for a build that does."""
+    if not is_build(issue, operators):
+        return {"start": True, "reasons": [], "go_ahead": False, "ticket_version": None, "open_blockers": []}
+    still_open = [p for p in pulls if p.get("state") == "open"]
+    if still_open:
+        return fixup(issue, still_open[0].get("body") or "")
+    if any(p.get("merged_at") for p in pulls):
+        return {"start": False, "reasons": ["taken"], "go_ahead": False, "ticket_version": None, "open_blockers": []}
+    return None
+
+
+def waiting_comment(blockers):
+    """The one comment of S-DEV-007. The blockers are harness text with IDs from the ticket."""
+    return "\n".join(["This ticket is waiting (S-DEV-007), so the Developer didn't start:", "",
+                      *(f"- {esc(b)}" for b in blockers), "",
+                      "When that is solved, comment `/developer` to check it again."]) + "\n"
+
+
 def run(args):
-    base = f"repos/{args.repo}/issues/{args.issue}"
-    if args.pr_body:
-        with open(args.pr_body, encoding="utf-8") as fh:
-            body = fh.read()
-        issue = gh_json(base)
-        result = fixup(issue, body)
-        if args.issue_out and result["start"]:
-            write_json(args.issue_out, issue)
-        return result
+    base, operators = f"repos/{args.repo}/issues/{args.issue}", load_operators(args.operators)
+    head = f"{args.repo.split('/')[0]}:agent/developer/{args.issue}"
+    pulls = gh_json(f"repos/{args.repo}/pulls?state=all&per_page=100&head={head}", paginate=True)
+    sorted_run = sort_run(gh_json(base), pulls, operators)
+    if sorted_run is not None:
+        return sorted_run
     edited = body_edit_time(args.repo, args.issue)
     events = gh_json(f"{base}/events?per_page=100", paginate=True)
     comments = gh_json(f"{base}/comments?per_page=100", paginate=True)
@@ -212,8 +254,10 @@ def run(args):
         issue, events, comments, edited, product_dir=args.product_dir, areas=areas, stages=load_stages(args.stages),
         operator_ids=load_operator_ids(args.operators), reviewer_ids=load_identities(args.identities)["staff-review"],
         scope_at=scope_before(args.product_dir, issue.get("title") or "", issue.get("body") or "", areas))
-    if args.issue_out and result["start"]:
-        write_json(args.issue_out, issue)
+    code_map = load_code_map(os.path.join(args.product_dir, ".staff", "code.yml"), args.code_map_schema)
+    ready = readiness_of(issue, operators, args.product_dir, areas, code_map)["readiness"]
+    if ready["status"] != "ready":
+        result.update(start=False, reasons=["not_ready"] + result["reasons"], waiting_for=ready["blockers"])
     return result
 
 
@@ -227,19 +271,23 @@ def main():
     p.add_argument("--areas", required=True, help="product .staff/areas.yml")
     p.add_argument("--stages", required=True, help="product .staff/stages.yml")
     p.add_argument("--out", required=True)
-    p.add_argument("--issue-out")
-    p.add_argument("--pr-body", help="a fix-up round: the body of the ticket's open PR, as a file")
+    p.add_argument("--code-map-schema", required=True)
+    p.add_argument("--comment-out", help="write the waiting comment here, when the ticket isn't ready")
     args = p.parse_args()
     try:
         result = run(args)
     except (HarnessError, KeyError, TypeError, ValueError, AttributeError, OSError) as e:
         print(f"::warning::the start gate could not decide: {e.reason if isinstance(e, HarnessError) else type(e).__name__}")
         result = {"start": False, "reasons": ["check_error"], "go_ahead": False, "ticket_version": None, "open_blockers": []}
-    result["ticket"] = f"{args.repo}#{args.issue}"
+    result = {**result, "ticket": f"{args.repo}#{args.issue}", "waiting_for": result.get("waiting_for", [])}
+    if args.comment_out and result["waiting_for"]:
+        with open(args.comment_out, "w", encoding="utf-8") as fh:
+            fh.write(waiting_comment(result["waiting_for"]))
     write_json(args.out, result)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-            fh.write(f"start={str(result['start']).lower()}\nreasons={','.join(result['reasons'])}\n")
+            fh.write(f"start={str(result['start']).lower()}\nreasons={','.join(result['reasons'])}\n"
+                     f"ticket_version={result['ticket_version'] or ''}\n")
     print(f"start={str(result['start']).lower()} reasons={','.join(result['reasons']) or 'none'} go_ahead={str(result['go_ahead']).lower()}")
 
 
