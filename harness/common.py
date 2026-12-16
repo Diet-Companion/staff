@@ -103,6 +103,27 @@ def run_main(main):
         sys.exit(2)
 
 
+def current_version(truth_arch, iid, version):
+    """The version entry that a citation of IF-n@x.y.z is read as (S-ARCH-062), or None when there is none.
+
+    A `replaced` version's spec file is deleted and its entry names the `replacement`, so it is read as the
+    newest version its replacements lead to. Any other version is read as itself. None for an unknown
+    version, and for a replacement that is missing, unknown, of another interface or leads back."""
+    record = truth_arch.get(iid)
+    entries = record.get("versions") if isinstance(record, dict) else None
+    entries = [v for v in entries if isinstance(v, dict)] if isinstance(entries, list) else []
+    seen = set()
+    while version not in seen:
+        seen.add(version)
+        entry = next((v for v in entries if v.get("version") == version), None)
+        if entry is None or entry.get("status") != "replaced":
+            return entry
+        owner, _, version = str(entry.get("replacement")).partition("@")
+        if owner != iid:
+            return None
+    return None
+
+
 def load_json(path, reason):
     try:
         with open(path, encoding="utf-8") as fh:

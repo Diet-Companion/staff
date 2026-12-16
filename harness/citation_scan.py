@@ -8,6 +8,8 @@ QAS-n) that is:
     constraint, or QAS;
   - retired: a retired requirement, AC, rule, interface version or QAS, or a constraint of a rejected
     or superseded ADR.
+A replaced interface version is read as its replacement (S-ARCH-062): citing it is fine, unless the
+`#element` it names isn't in the replacement's spec any more. That counts as retired.
 A token in another form (an assumption A-n, a bare ADR-n, an interview or issue reference) is listed as a
 note and doesn't fail the scan: whether such a token may stand as a test's source is the human's call
 (S-DEV-016 names only the forms above).
@@ -20,7 +22,8 @@ Interpretations and deferrals:
   - A citation is the `cites:` token as dev_contract_check.tokens() reads it (in a name, tag or comment).
     Whether it sits within 3 lines of a test declaration is not checked here.
   - For REQ-n/AC-m/TC-k the AC is checked. Test-condition files (S-BA-050) aren't built yet, so TC-k isn't.
-  - An `#element` of an interface citation isn't resolved against the spec.
+  - An `#element` is looked up only for a replaced version, as any key or text value of the replacement's
+    spec. For any other version it isn't resolved against the spec.
 
 CLI:
   citation_scan.py --repo DIR --base SHA --head SHA --out result.json [--summary summary.md]
@@ -33,8 +36,10 @@ import re
 import sys
 import tempfile
 
+import yaml
+
 from code_map import classify, matches
-from common import HarnessError, run_main, write_json
+from common import HarnessError, current_version, run_main, write_json
 from dev_contract_check import SCHEMAS, live_acs, load_base_code_map, load_truth, tokens
 from dev_diff_check import changed_files, git, merge_base
 from render_comment import esc
@@ -86,8 +91,29 @@ def added_citations(repo, mb, head, changes, code_map, test_globs):
     return out
 
 
-def resolve(cid, truth):
-    """None when the citation is live at the base, else (check, why)."""
+def spec_names(repo, rev, spec):
+    """Every key and text value of a spec file at rev; empty when it can't be read."""
+    if not isinstance(spec, str) or not spec.startswith("architecture/") or ".." in spec.split("/"):
+        return set()
+    try:
+        todo = [yaml.safe_load(git(repo, "cat-file", "blob", f"{rev}:{spec}"))]       # JSON is YAML too
+    except (HarnessError, yaml.YAMLError):
+        return set()
+    names = set()
+    while todo:
+        node = todo.pop()
+        if isinstance(node, dict):
+            names.update(k for k in node if isinstance(k, str))
+            todo.extend(node.values())
+        elif isinstance(node, list):
+            todo.extend(node)
+        elif isinstance(node, str):
+            names.add(node)
+    return names
+
+
+def resolve(cid, truth, names_of=lambda spec: set()):
+    """None when the citation is live at the base, else (check, why). `names_of` gives the names in a spec file."""
     m = FORM.match(cid)
     if not m:
         return "form", "is not an S-DEV-016 form, so it isn't checked"
@@ -112,7 +138,20 @@ def resolve(cid, truth):
         version = next((v for v in versions if v.get("version") == m["version"]), None)
         if version is None:
             return "missing", f"{m['iface']}@{m['version']} doesn't exist"
-        return ("retired", f"{m['iface']}@{m['version']} is retired") if version.get("status") in RETIRED else None
+        if version.get("status") in RETIRED:
+            return "retired", f"{m['iface']}@{m['version']} is retired"
+        if version.get("status") != "replaced":
+            return None
+        # Read as its replacement (S-ARCH-062). An element that one no longer has counts as a retired ID.
+        current = current_version(truth["arch"], m["iface"], m["version"])
+        if current is None:
+            return "missing", f"{m['iface']}@{m['version']} is replaced, but its replacement doesn't exist"
+        if current.get("status") in RETIRED:
+            return "retired", f"{m['iface']}@{current['version']}, which replaces {m['version']}, is retired"
+        element = cid.partition("#")[2]
+        if element and element not in names_of(current.get("spec")):
+            return "retired", f"{element} isn't in {m['iface']}@{current['version']}, which replaces {m['version']}"
+        return None
     if m["adr"]:
         adr = truth["arch"].get(m["adr"])
         if adr is None:
@@ -134,10 +173,17 @@ def run_scan(repo, base, head, code_map_schema, test_map_schema):
     test_globs = load_base_test_globs(repo, base, test_map_schema)
     cited = added_citations(repo, mb, head, changed_files(repo, mb, head), code_map, test_globs)
     truth = load_truth(repo, base)
+    specs = {}
+
+    def names_of(spec):
+        if spec not in specs:
+            specs[spec] = spec_names(repo, base, spec)
+        return specs[spec]
+
     failures, notes = [], []
     for path, ids in sorted(cited.items()):
         for cid in ids:
-            bad = resolve(cid, truth)
+            bad = resolve(cid, truth, names_of)
             if bad:
                 (notes if bad[0] == "form" else failures).append(
                     {"check": bad[0], "path": path, "id": cid, "text": f"{cid} {bad[1]}"})

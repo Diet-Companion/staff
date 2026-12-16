@@ -43,6 +43,8 @@ id: IF-001
 versions:
   - {version: 1.0.0, status: approved}
   - {version: 1.1.0, status: proposed}
+  - {version: 0.8.0, status: replaced, replacement: IF-001@1.0.0}
+  - {version: 0.9.0, status: replaced, replacement: IF-001@1.1.0}
 ---
 """
 BASE = {
@@ -190,6 +192,11 @@ class DeclaredTest(ContractCase):
         result = self.check(block=self.block(implements=["IF-001@1.1.0"]))
         self.assertEqual(self.failures(result, "declared"),
                          ["IF-001@1.1.0 isn't an approved or deprecated interface version (S-ARCH-011)"])
+
+    def test_a_replaced_version_counts_as_its_replacement(self):
+        result = self.check(block=self.block(implements=["IF-001@0.8.0", "IF-001@0.9.0"]))
+        self.assertEqual(self.failures(result, "declared"),
+                         ["IF-001@0.9.0 isn't an approved or deprecated interface version (S-ARCH-011)"])
 
     def test_refactor_declaring_an_ac_fails(self):
         # The schema holds this rule; the check's own copy guards a schema that loses it.

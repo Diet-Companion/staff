@@ -91,6 +91,14 @@ class Operations(QaDiffCase):
         r = self.ops(["startPlan", "getPlan", "addMeal"], interfaces=["IF-001@1.9.0"])
         self.assertEqual((sorted(r["routes"]), r["unknown"]), (["getPlan"], ["addMeal", "startPlan"]))
 
+    def test_a_replaced_version_is_read_from_its_replacements_spec(self):
+        self.commit({"architecture/system/interfaces/IF-005.md": "---\n" + json.dumps({"id": "IF-005", "versions": [
+            {"version": "1.0.0", "status": "replaced", "replacement": "IF-005@2.0.0", "spec": "architecture/gone.json"},
+            {"version": "2.0.0", "status": "approved", "spec": "architecture/IF-005-2.0.0.json"}]}) + "\n---\n",
+            "architecture/IF-005-2.0.0.json": json.dumps({"paths": {"/new": {"get": {"operationId": "newOp"}}}})})
+        r = self.ops(["newOp"], ["IF-005@1.0.0#newOp"], interfaces=["IF-005@1.0.0"])
+        self.assertEqual((r["routes"], r["not_cited"]), ({"newOp": ("get", "/new")}, []))
+
     def test_an_id_in_two_interfaces_is_unknown(self):
         self.commit(interface("IF-003", ("1.0.0", "approved", {"ping": PLAN})))
         r = self.ops(["ping", "getPlan"])

@@ -21,7 +21,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from code_map import FLAGGED, classify, forbidden
-from common import HarnessError, load_json, run_main, write_json
+from common import HarnessError, current_version, load_json, run_main, write_json
 from contract import load_areas
 from dev_bundle import live_acs, load_truth
 from key_check import check_keys, glossary_terms
@@ -694,8 +694,7 @@ def cite_live(cid, truth):
     if cid.startswith("IF-"):
         iid, rest = cid.split("@", 1)
         version = rest.split("#", 1)[0]
-        return any(isinstance(v, dict) and v.get("version") == version and v.get("status") in ("approved", "deprecated")
-                   for v in (truth["arch"].get(iid) or {}).get("versions") or [])
+        return (current_version(truth["arch"], iid, version) or {}).get("status") in ("approved", "deprecated")
     if cid.startswith("ADR-"):
         return (truth["arch"].get(cid.split("/")[0]) or {}).get("status") == "accepted"
     return (truth["arch"].get(cid) or {}).get("status") == "accepted"  # QAS-n

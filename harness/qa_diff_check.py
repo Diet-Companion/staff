@@ -48,7 +48,7 @@ import sys
 from collections import Counter
 
 from code_map import classify, load_code_map, matches
-from common import HarnessError, run_main, write_json
+from common import HarnessError, current_version, run_main, write_json
 from contract import load_operators
 from dev_bundle import load_truth
 from dev_diff_check import (blob, changed_files, cite_tokens, file_hunks, first_match, git, hunk_elements, load_comments,
@@ -299,9 +299,9 @@ def retired(cid, truth):
 
 
 def version_status(cid, truth):
+    """The status of the version the citation is read as (S-ARCH-062)."""
     iid, _, rest = cid.partition("@")
-    versions = (truth["arch"].get(iid) or {}).get("versions") or []
-    return next((v.get("status") for v in versions if isinstance(v, dict) and v.get("version") == rest.split("#", 1)[0]), None)
+    return (current_version(truth["arch"], iid, rest.split("#", 1)[0]) or {}).get("status")
 
 
 def check_removed(res, file, tid, test, truth):
