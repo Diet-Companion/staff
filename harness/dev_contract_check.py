@@ -9,8 +9,12 @@ can't loosen what it is checked against. A PR fails when:
     characters, S-SEC-002);
   - ticket, area: the block's ticket isn't the one the branch names, or the diff touches more than one
     code-map area (S-GEN-060);
-  - size: more than 1000 changed lines (human decision 2026-11-26; starting value 500), not counting `generated` paths, which hold
-    the lockfile (S-DEV-030). Split a larger ticket into several PRs in AC order;
+  - build (S-DEV-047), for a `feature` when --ticket gives the ticket: the ticket's title or body changed since the run
+    (`ticket_version`), the block declares an AC the ticket doesn't link, or one of the ticket's ACs isn't in exactly
+    one of `implements_acs` and `left_out_acs`. The AC limit per ticket (S-DEV-048) isn't checked: its register
+    doesn't exist yet;
+  - size: more than 1,000 changed lines (S-DEV-010), not counting `generated` paths, which hold the lockfile
+    (S-DEV-030). A larger ticket goes back to be split (S-DEV-008);
   - declared: a declared AC isn't a live AC of a ready requirement, its requirement's quality targets
     have no accepted QAS, or a declared interface version isn't approved or deprecated (S-DEV-007).
     A `feature` declares at least one AC; a `refactor` or `upkeep` declares none;
@@ -30,7 +34,7 @@ Interpretations and deferrals:
 
 CLI:
   dev_contract_check.py --repo DIR --base SHA --head SHA --head-ref REF --repo-name OWNER/NAME
-                        --body body.md --out result.json [--summary summary.md]
+                        --body body.md --out result.json [--summary summary.md] [--ticket issue.json]
                         [--code-map-schema F] [--pr-schema F]
 The code map is read from the base commit's .staff/code.yml. Exit 0 when passed, 1 when any check
 fails, 2 on a harness error (fail closed).
@@ -48,9 +52,11 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from code_map import classify, load_code_map
-from common import HarnessError, current_version, run_main, write_json
+from common import HarnessError, current_version, load_json, run_main, write_json
+from dev_bundle import ac_text, AC_RE, REQ_RE
 from dev_diff_check import changed_files, git, merge_base
 from render_comment import esc
+from review_selection import ticket_version
 from validate_output import CITE_RE
 
 STAFF = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -149,6 +155,37 @@ def check_ticket(block, head_ref, repo_name, fail):
             fail("ticket", f"the block's ticket is {block['ticket'] or 'none'}, the branch names {want}")
 
 
+def linked_acs(truth, body):
+    """The ACs a ticket links, as the readiness check reads them (dev_bundle.readiness): each AC it names, and every
+    live AC of a requirement it names without one."""
+    text = ac_text(body)
+    named = set(AC_RE.findall(text))
+    for rid in set(REQ_RE.findall(text)):
+        if not any(a.startswith(rid + "/") for a in named):
+            named |= set(live_acs(truth["reqs"].get(rid) or {}))
+    return named
+
+
+def check_build(block, ticket, truth, fail):
+    """One ticket, one build (S-DEV-047): the same text the run was started on, and every AC accounted for."""
+    version = block.get("ticket_version")
+    if version is None or "left_out_acs" not in block:
+        fail("build", "a build's block names no ticket_version or no left_out_acs")
+        return
+    if version != ticket_version(ticket.get("title"), ticket.get("body")):
+        fail("build", "the ticket's title or body changed since this PR was built. Restore the text, or close the PR and "
+                      "approve the new version")
+        return    # its ACs may have changed with it
+    linked = linked_acs(truth, (ticket.get("body") or ""))
+    built, left = {a["ac"] for a in block["implements_acs"]}, set(block["left_out_acs"])
+    for ac in sorted((built | left) - linked):
+        fail("build", f"{ac} isn't an AC of the ticket")
+    for ac in sorted(linked - built - left):
+        fail("build", f"{ac} is on the ticket, but the PR neither implements it nor leaves it out with a question")
+    for ac in sorted(linked & built & left):
+        fail("build", f"{ac} is both implemented and left out")
+
+
 def changed_lines(repo, mb, head):
     """{path: added + removed}, binary files counting 0, with the same rename detection as the diff."""
     out = {}
@@ -176,8 +213,7 @@ def check_scope(code_map, changes, lines, fail):
     if len(areas) > 1:
         fail("area", f"the diff touches {len(areas)} code-map areas: {', '.join(sorted(areas))}")
     if counted > MAX_LINES:
-        fail("size", f"{counted} changed lines, over the {MAX_LINES}-line cap; split the ticket into "
-                     "several PRs in AC order")
+        fail("size", f"{counted} changed lines, over the {MAX_LINES}-line cap; the ticket has to be split")
     return areas, counted
 
 
@@ -273,7 +309,7 @@ def check_kind(block, repo, mb, head, changes, code_map, fail):
         fail("drift", "the conformance check (S-ARCH-027) isn't built, so a drift PR can't pass yet")
 
 
-def run_check(repo, base, head, head_ref, repo_name, body, code_map_schema, pr_schema):
+def run_check(repo, base, head, head_ref, repo_name, body, code_map_schema, pr_schema, ticket=None):
     failures = []
 
     def fail(check, text):
@@ -287,7 +323,10 @@ def run_check(repo, base, head, head_ref, repo_name, body, code_map_schema, pr_s
     cited, untested = [], []
     if block is not None:
         check_ticket(block, head_ref, repo_name, fail)
-        check_declared(block, load_truth(repo, base), fail)
+        truth = load_truth(repo, base)
+        check_declared(block, truth, fail)
+        if ticket is not None and block["kind"] == "feature":
+            check_build(block, ticket, truth, fail)
         cited, untested = check_tested(block, head_citations(repo, head, code_map), fail)
         check_kind(block, repo, mb, head, changes, code_map, fail)
     return {"passed": not failures, "failures": failures, "lines_changed": counted, "max_lines": MAX_LINES,
@@ -324,6 +363,7 @@ def main():
     ap.add_argument("--head-ref", required=True, help="the PR's head branch")
     ap.add_argument("--repo-name", required=True, help="owner/name, for the ticket reference")
     ap.add_argument("--body", required=True, help="the PR body as a file")
+    ap.add_argument("--ticket", help="the ticket the branch names, as the API returns the issue")
     ap.add_argument("--code-map-schema", default=os.path.join(SCHEMAS, "code-map.schema.json"))
     ap.add_argument("--pr-schema", default=os.path.join(SCHEMAS, "developer-output.schema.json"))
     ap.add_argument("--out", required=True, help="result JSON")
@@ -334,8 +374,11 @@ def main():
             body = fh.read().replace("\r\n", "\n")
     except (OSError, UnicodeDecodeError):
         raise HarnessError("input_invalid", "cannot read --body") from None
+    ticket = load_json(args.ticket, "input_invalid") if args.ticket else None
+    if ticket is not None and (not isinstance(ticket, dict) or not isinstance(ticket.get("title"), str)):
+        raise HarnessError("input_invalid", "--ticket is not an issue")
     result = run_check(os.path.abspath(args.repo), args.base, args.head, args.head_ref, args.repo_name, body,
-                       args.code_map_schema, args.pr_schema)
+                       args.code_map_schema, args.pr_schema, ticket)
     write_json(args.out, result)
     if args.summary:
         with open(args.summary, "w", encoding="utf-8") as fh:

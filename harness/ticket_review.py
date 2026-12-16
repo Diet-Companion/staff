@@ -33,6 +33,7 @@ from build_review_input import DEFAULT_MAX_BYTES, classify, gh_json
 from common import HarnessError, current_version, load_json, run_main, write_json
 from contract import load_areas, load_identities, load_operators
 from dev_bundle import AREA_RE
+from review_selection import ticket_version
 from state_comment import ANSWER_LINE
 
 NOTICE = (
@@ -54,11 +55,6 @@ def text_of(data):
 
 def size(data):
     return len(text_of(data).encode("utf-8"))
-
-
-def ticket_version(title, body):
-    """S-GEN-085: the hash of the ticket's title and body."""
-    return selection.digest({"title": title or "", "body": body or ""})
 
 
 def review_blocks(comments, account_ids):

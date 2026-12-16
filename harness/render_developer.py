@@ -36,9 +36,11 @@ from render_architect import fenced
 from item_ids import Numbering
 from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, VERDICT_HINT, esc, footer, ids, items_block,
                             question_entries, quote, render_questions)
-from work_sandbox import check_result
+from size_over import is_build
+from work_sandbox import MAX_LINES, check_result
 
 AGENT = "developer"
+STOP_KINDS = ("invents_behaviour", "changes_design", "conflict")   # S-DEV-008
 TITLES = {"proposed": "draft change", "code_map": "code-map draft",
           "too_big": "ticket too big for one PR", "no_code": "no change proposed"}
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text); then comment `/developer` to continue. "
@@ -153,7 +155,7 @@ def render_main(data, meta, applied, sandbox, args, items=None):
         out += ["Evidence: " + "; ".join(f"{esc(e['pattern_class'])} ({esc(e['stack'])}): {int(e['match_count'])} matches"
                                          for e in cm["evidence"]), ""]
     if data["too_big"]:
-        out += render_too_big(data["too_big"])
+        out += render_too_big(data["too_big"], data.get("size_over"))
     if data["questions"]:
         out += render_questions(data["questions"], ANSWER_HINT) + [""]
     if data["assumptions"]:
@@ -176,10 +178,14 @@ def render_main(data, meta, applied, sandbox, args, items=None):
     return "\n".join(out) + "\n"
 
 
-def render_too_big(report):
-    """The too-big report (S-DEV-008): AC IDs and numbers only."""
-    out = ["#### Too big for one PR (S-DEV-008)", "", "No code was written. Split the ticket; these ACs belong together:",
-           "", "| ACs | Estimated changed lines |", "| --- | --- |"]
+def render_too_big(report, dropped=None):
+    """The too-big report (S-DEV-008): AC IDs and numbers only. `dropped`: the lines of a finished change that was
+    over the cap, so the harness dropped it and wrote the report (S-DEV-047)."""
+    why = ("No code was written. Split the ticket; these ACs belong together:" if dropped is None else
+           f"The Developer finished a change of {int(dropped)} lines, over the {MAX_LINES}-line cap, so the harness dropped "
+           "it: what the summary above describes is in no PR. Split the ticket:")
+    out = ["#### Too big for one PR (S-DEV-008)", "", why, "",
+           f"| ACs | {'Estimated c' if dropped is None else 'C'}hanged lines |", "| --- | --- |"]
     out += [f"| {ids(g['acs'])} | {int(g['changed_lines'])} |" for g in report["groups"]]
     return out + [""]
 
@@ -194,6 +200,24 @@ def turn_limit_note(data):
         return []
     return [f"> **Turn limit reached:** this run used {turns} of {cap} turns (MAX_TURNS), so its output may be cut "
             "short. Check that the files match the summary before review.", ""]
+
+
+def left_out(data, meta):
+    """[(AC, question IDs)] for the ticket's ACs the run stopped on (S-DEV-008), in the ticket's order."""
+    by_ac = {}
+    for q in data["questions"]:
+        for b in q["blocks"]:
+            if q["kind"] in STOP_KINDS:
+                by_ac.setdefault(b, []).append(q["id"])
+    return [(ac, by_ac[ac]) for ac in meta["readiness"]["acs"] if ac in by_ac]
+
+
+def pr_block(data, meta):
+    """The product-PR block as the write stage posts it (S-DEV-009): a build's also holds the ticket version it was
+    built from and the ACs it left out."""
+    if not is_build(meta):
+        return data["pr"]
+    return {**data["pr"], "ticket_version": meta["ticket_version"], "left_out_acs": [ac for ac, _ in left_out(data, meta)]}
 
 
 def pr_block_marker(pr):
@@ -227,9 +251,13 @@ def render_pr_body(data, meta, applied, sandbox, args):
            "#### Decide first", "", quote(data["decision_summary"]), ""] + turn_limit_note(data)
     out += render_pr(data["pr"]) + render_files(applied, data["proposed_files"])
     out += render_sandbox(sandbox, (meta.get("code_map_entry") or {}).get("sandbox"))
+    stopped = left_out(data, meta) if is_build(meta) else []
+    if stopped:
+        out += ["#### ACs left out (S-DEV-008)", "", "The questions are on the ticket."]
+        out += ["", *(f"- {esc(ac)}: {', '.join(esc(q) for q in qs)}" for ac, qs in stopped), ""]
     if data["assumptions"]:
         out += ["#### Assumptions", ""] + [f"- **{esc(a['id'])}**: {esc(a['text'])}" for a in data["assumptions"]] + [""]
-    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", pr_block_marker(data["pr"])]
+    out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", pr_block_marker(pr_block(data, meta))]
     return "\n".join(out) + "\n"
 
 

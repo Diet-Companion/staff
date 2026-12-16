@@ -622,6 +622,9 @@ def check_case_clash(files, base_dir=None):
             raise HarnessError("case_clash", f"/proposed_files/{i}/path: {clash} only in letter case; rename one")
 
 
+HARNESS_PR_FIELDS = ("ticket_version", "left_out_acs")   # render_developer.py writes them into the block (S-DEV-009)
+
+
 def check_too_big(report, dev):
     """A too-big report (S-DEV-008) splits a feature build's own ACs into groups, each AC once."""
     if dev.get("ticket_kind") != "implement" or dev.get("work") != "feature":
@@ -679,6 +682,8 @@ def check_developer(out, expect, base_dir=None):
         return
     if readiness.get("status") != "ready" or entry is None:
         raise HarnessError("not_ready", "code is proposed for a ticket that is not ready or has no code-map entry")
+    if any(field in pr for field in HARNESS_PR_FIELDS):
+        raise HarnessError("schema_invalid", f"/pr: {' and '.join(HARNESS_PR_FIELDS)} come from the harness")
     if pr["kind"] != {"implement": work, "fix": "fix"}.get(kind):
         raise HarnessError("kind_mismatch", "/pr/kind does not match the ticket")
     if pr["ticket"] != run["intake_ref"]:

@@ -146,6 +146,7 @@ def readiness(truth, kind, body, operator):
 
 
 def bundle(data, product_dir, code_map, areas):
+    from review_selection import ticket_version   # it imports this module
     run = data["run"]
     kind = run.get("ticket_kind")
     if kind not in KINDS:
@@ -168,6 +169,7 @@ def bundle(data, product_dir, code_map, areas):
         "ticket_kind": kind,
         "work": details.pop("work"),
         "readiness": dict(status=status, **details),
+        "ticket_version": ticket_version(issue.get("title"), issue.get("body")),
         "code_map_entry": entry,
         "code_map_path": ".staff/code.yml",
     }
@@ -189,7 +191,8 @@ def main():
     write_json(args.input, data)
     if args.meta_out:
         dev = data["developer"]
-        write_json(args.meta_out, {k: dev[k] for k in ("area", "ticket_kind", "work", "readiness", "code_map_entry")})
+        write_json(args.meta_out, {k: dev[k] for k in ("area", "ticket_kind", "work", "readiness", "ticket_version",
+                                                    "code_map_entry")})
     r = data["developer"]["readiness"]
     print(f"developer: area={data['developer']['area']} kind={data['developer']['ticket_kind']} "
           f"work={data['developer']['work']} readiness={r['status']} blockers={len(r['blockers'])}")
