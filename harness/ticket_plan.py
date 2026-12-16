@@ -39,6 +39,12 @@ def next_plan(comments, app_ids):
     return f"PL-{max((n for n, _, _ in plans(comments, app_ids)), default=0) + 1}"
 
 
+def judged(prefix_id, posted, lines):
+    """(value, time) of the last verdict on an item since it was posted, or (None, None). `lines`: start_gate.operator_lines."""
+    said = [(m.group(2), at) for at, line in lines for m in [VERDICT_LINE.match(line)] if m and m.group(1) == prefix_id and at >= posted]
+    return said[-1] if said else (None, None)
+
+
 def approved(comments, app_ids, lines):
     """(block, whether its comment was edited, approval time) of the latest approved list, or (None, False, None).
     `lines`: start_gate.operator_lines.
@@ -46,9 +52,8 @@ def approved(comments, app_ids, lines):
     The last verdict after a list was posted stands. An edit before the approval makes the approval void. After one, the list
     still counts, so no older list takes its place, but nothing may start from it (S-GEN-080, Edited plan comments)."""
     for n, c, block in reversed(plans(comments, app_ids)):
-        said = [(at, m.group(2)) for at, line in lines for m in [VERDICT_LINE.match(line)]
-                if m and m.group(1) == f"PL-{n}" and at >= c["created_at"]]
+        value, at = judged(f"PL-{n}", c["created_at"], lines)
         edited = c["updated_at"] != c["created_at"]
-        if said and said[-1][1] == "confirmed" and not (edited and c["updated_at"] <= said[-1][0]):
-            return block, edited, said[-1][0]
+        if value == "confirmed" and not (edited and c["updated_at"] <= at):
+            return block, edited, at
     return None, False, None
