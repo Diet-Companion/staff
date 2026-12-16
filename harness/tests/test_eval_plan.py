@@ -14,9 +14,9 @@ WORKFLOW = "name: eval-architect\nenv:\n  CLAUDE_CODE_VERSION: 2.1.329\n  MAX_RU
            "  MODEL: ${{ vars.ARCHITECT_MODEL }}\njobs: {}\n"
 SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 40
 DEV_ENV = {"CLAUDE_CODE_VERSION": "2.1.329", "MAX_RUN_USD": "6", "MAX_TURNS": "40",
-           "DEVELOPER_BOT_LOGIN": "diet-companion-engineering[bot]"}
+           "DEVELOPER_BOT_LOGIN": "diet-companion-engineering[bot]", "WORK_COMMANDS": "{}"}
 DEV_WORKFLOW = "name: eval\nenv:\n  CLAUDE_CODE_VERSION: 2.1.329\n  MAX_RUN_USD: \"6\"\n  MAX_TURNS: \"40\"\n" \
-               "  DEVELOPER_BOT_LOGIN: diet-companion-engineering[bot]\n  MODEL: ${{ vars.DEVELOPER_MODEL }}\njobs: {}\n"
+               "  DEVELOPER_BOT_LOGIN: diet-companion-engineering[bot]\n  WORK_COMMANDS: \"{}\"\n  MODEL: ${{ vars.DEVELOPER_MODEL }}\njobs: {}\n"
 
 
 def staff_copy():
@@ -155,7 +155,8 @@ class DeveloperFingerprintTest(unittest.TestCase):
         for skill in ("staff-core/skills/strategy-shared", "staff-engineering/skills/developer-change-contract",
                       "staff-engineering/skills/developer-implementation", "staff-engineering/skills/developer-reference"):
             self.assertIn(f"plugins/{skill}/SKILL.md", files)
-        for script in AGENT_INPUTS["developer"]["entry_scripts"] + ("common.py", "code_map.py", "contract.py", "test_map.py"):
+        for script in AGENT_INPUTS["developer"]["entry_scripts"] + ("common.py", "code_map.py", "contract.py", "test_map.py", "command_runner.py", "model_container.py",
+                                                                      "egress_proxy.py"):
             self.assertIn(f"harness/{script}", files)
         self.assertFalse([f for f in files if "/skills/architecture-" in f])
         for scorer in ("eval_score.py", "work_sandbox.py", "seed_check.py", "eval_aggregate.py", "arch_eval.py"):

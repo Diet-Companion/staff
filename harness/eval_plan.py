@@ -72,17 +72,17 @@ AGENT_INPUTS = {
     # The Developer's agent job in eval.yml, for its golden set (S-DEV-036; the eval cost controls are an operator
     # decision, 2026-12-04): its agent file and preloaded skills, the two schemas the job reads (its output schema,
     # and the code-map schema dev_bundle.py checks the area's entry against), the plugin manifest, and the scripts
-    # the job runs. The bot login goes into build_input.py's input, so it is a run parameter too. The scorer
+    # the job runs, its command tool's included (S-DEV-052; egress_proxy.py is read by path, so it is listed). The bot login goes into build_input.py's input, so it is a run parameter too. The scorer
     # (eval_score.py and work_sandbox.py) runs in the score job and is not an input.
     "developer": {
         "agent_file": "plugins/staff-engineering/agents/developer.md",
         "extra_skills": ("staff-engineering:developer-reference",),
         "paths": ("plugins/staff-engineering/schemas/developer-output.schema.json",
                   "plugins/staff-engineering/schemas/code-map.schema.json",
-                  "plugins/staff-engineering/.claude-plugin", "harness/requirements.txt"),
+                  "plugins/staff-engineering/.claude-plugin", "harness/requirements.txt", "harness/egress_proxy.py"),
         "entry_scripts": ("eval_task.py", "build_input.py", "redact_check.py", "dev_bundle.py", "workspace.py",
-                          "prepare_agent.py", "validate_output.py", "run_record.py"),
-        "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "DEVELOPER_BOT_LOGIN"),
+                          "prepare_agent.py", "command_tool.py", "validate_output.py", "run_record.py"),
+        "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "DEVELOPER_BOT_LOGIN", "WORK_COMMANDS"),
     },
     # test-gen-api's agent job, matching the product's staff-qa.yml read stage (S-QA-049): its agent file and
     # preloaded skills, its schemas (output, test map and code lists, and the code-map schema qa_bundle.py checks
