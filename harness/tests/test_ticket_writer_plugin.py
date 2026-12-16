@@ -26,11 +26,14 @@ class Plugin(unittest.TestCase):
     def test_the_schema_takes_the_answers_the_check_takes(self):
         check_schema(answer(), SCHEMA)
         check_schema({**answer(ticket(), held=[{"ac": TWO, "items": ["D1", "R1"]}], defect_items=[DEFECT], design_requests=[REQUEST])}, SCHEMA)
+        later = answer(ticket(ticket=12, after=["#9"]), held=[{"ac": TWO, "items": ["D-1", "DR-2"]}])          # a later run
+        check_schema(later, SCHEMA)
         self.assertEqual(cli_schema(SCHEMA)["required"], SCHEMA["required"])
 
     def test_the_schema_refuses(self):
         for name, bad in {"no AC": ticket(acs=[]), "an AC twice": ticket(acs=[TWO, TWO]), "a design without version": ticket(designs=["IF-001"]),
-                          "an extra field": {**ticket(), "files": []}, "a link as decision": ticket(decisions=["https://example.com"])}.items():
+                          "an extra field": {**ticket(), "files": []}, "a link as decision": ticket(decisions=["https://example.com"]),
+                          "a number as key": ticket(after=["9"]), "ticket zero": ticket(ticket=0)}.items():
             with self.subTest(name), self.assertRaises(HarnessError):
                 check_schema(answer(bad), SCHEMA)
 

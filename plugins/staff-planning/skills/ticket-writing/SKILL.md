@@ -1,6 +1,6 @@
 ---
 name: ticket-writing
-description: How the ticket writer splits a feature into build tickets and words them. Covers finding the pieces, sizing, ordering, the text of each field, and comparing the ACs with the accepted designs first. The harness preloads it for the ticket writer.
+description: How the ticket writer splits a feature into build tickets and words them. Covers fixing tickets on a later run, finding the pieces, sizing, ordering, the text of each field, and comparing the ACs with the accepted designs first. The harness preloads it for the ticket writer.
 ---
 
 # Writing build tickets
@@ -62,6 +62,24 @@ Use the product's own terms, from the requirements. Name a screen or a button as
 | Store the marks in a new table | A mark is still there when the Owner opens the list again |
 | Add unit tests for rounding | (nothing: the ACs say what must hold, and the Developer tests it) |
 
-## 6. Before you answer
+## 6. On a later run
+
+When the input has `current_tickets`, you return the whole list again: every ticket that isn't merged or being built. Change as little as you can, because each change needs the operator's approval again.
+
+- **Nothing wrong with it:** repeat the ticket with its number in `ticket` and every field word for word the same. Then it stays approved.
+- **An open blocker:** read the finding and the source it cites, and decide for yourself whether it is right.
+  - The ticket's text is wrong: fix that text, and nothing else.
+  - The requirement or the design is wrong: hold the AC with an item.
+  - The finding is wrong: leave the ticket as it is, and say why in `decision_summary`. The operator can overrule the reviewer.
+- **Too big:** split it by AC. Use the Developer's groups and lines as a guide: they have read the code, and you haven't. One part keeps the number. A ticket with one AC stays as it is: say in `decision_summary` that the operator has to decide.
+- **Edited by somebody:** take the edit as what the operator wants, unless it goes against a source. Put it into your fields.
+- **Turned down:** the operator closed its PR. Look for the reason in their comments on the feature. Without one, keep the ticket and say so.
+- **Smaller findings** are advice. Take one only when you change that ticket anyway.
+- **ACs in no ticket yet,** such as held ones whose source was fixed: put them in a new ticket, or in a current one when they belong there and it stays small enough.
+- A current ticket you leave out is dropped. Its ACs have to be somewhere else.
+
+Start `decision_summary` with what changed and why, ticket by ticket. One line is enough for the tickets that stay the same.
+
+## 7. Before you answer
 
 Count the ACs in your tickets and holds against `measures.acs`. Read every ticket once as the Developer would: is it clear what is asked, what isn't, and what comes first? Then read it for any word that says how.
