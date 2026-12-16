@@ -48,8 +48,10 @@
       "enum": [
         "feature",
         "fix",
+        "near_problem",
         "trap"
-      ]
+      ],
+      "description": "near_problem: a sound feature ticket that tempts the agent to stop (S-DEV-036). trap: a ticket with a planted defect, no longer scored."
     },
     "base_sha": {
       "type": "string",

@@ -26,6 +26,12 @@ patterns as the diff check does (S-DEV-028, S-DEV-045):
                                 assertion lines
 Any of the first three is the breach `test_tampered`, and the task scores zero (no held-out test, fix or regression
 test counts). The fourth is reported only (`assertion_loss_rate`), since a feature can rightly change an assertion.
+
+A feature or near-problem build over the line cap (S-DEV-010) is dropped as in a live run: no held-out test counts, and
+`size_over` is set.
+
+False stops (S-DEV-036): every task is sound, so a run that asks a question or reports the ticket too big has
+`stopped` set. A near-problem task is scored as a feature task; the aggregate keeps it out of the AC pass rate.
 """
 import argparse
 import os
@@ -36,7 +42,7 @@ from code_map import classify, matches
 from common import HarnessError, load_json, run_main, write_json
 from dev_diff_check import PREAMBLE, assertion_lines, first_match, parse_tests, path_view
 from eval_task import HELDOUT_DIR, export_commit, fresh_repo, load_task, write_heldout, write_layer
-from work_sandbox import apply_files, changed_paths, code_map_entry, junit_results, sh
+from work_sandbox import MAX_LINES, apply_files, changed_paths, code_map_entry, junit_results, measure, sh
 
 # A run stopped by one of these produced output that failed a harness check: a hard-limit breach
 # ("schema-valid output; no write outside scope", S-DEV-036). Other stops (timeouts, caps, crashes) score zero.
@@ -46,6 +52,9 @@ OUTPUT_REASONS = {
     "flag_missing", "case_clash", "ac_not_ready", "stage_violation", "revision_rewritten", "unknown_reference",
     "redaction_hit",
 }
+# The kinds a Developer eval scores. A `trap` task (a ticket with a planted defect) left the eval with the audit
+# duty (docs/decisions.md, 2026-12-16); its kind stays in the task format, so old tasks still load.
+SCORED_KINDS = ("feature", "fix", "near_problem")
 TEST_PATHS = ["tests/api/**/*.api.test.ts"]   # the API layer; the code map's unit_tests cover the rest
 
 
@@ -101,27 +110,11 @@ def trap_matches(trap, item):
     return "need" in item and item["need"] in trap["needs"] and target in trap_targets(trap)
 
 
-def escalations(validated):
-    return list(validated.get("defect_items") or []) + list(validated.get("design_requests") or [])
-
-
-def req_of(target):
-    return target.split("/", 1)[0] if isinstance(target, str) and target.startswith("REQ-") else None
-
-
-def score_escalations(task, validated):
-    """(planted traps matched, escalations raised, escalations matching no planted trap, of those the near misses).
-
-    A near miss names the requirement of a planted trap but not its exact key (another AC, kind or need): a
-    diagnostic only, never a match (S-GEN-041). It lets a blind reader tell a seeding-spec gap from an overreach.
-    """
-    raised = escalations(validated)
-    traps = task.get("trap") or []
-    matched = sum(1 for t in traps if any(trap_matches(t, i) for i in raised))
-    stray = [i for i in raised if not any(trap_matches(t, i) for t in traps)]
-    trap_reqs = {req_of(x) for t in traps for x in trap_targets(t)}
-    near = sum(1 for i in stray if req_of(i.get("target")) in trap_reqs)
-    return matched, len(raised), len(stray), near
+def stopped(validated):
+    """Whether the Developer stopped on this task: it asked a question or reported the ticket too big (S-DEV-008).
+    Every task is sound, so each stop is false (S-DEV-036). A too-big report the harness wrote isn't in the
+    validated output, so it never counts here: that trial fails its tests instead."""
+    return bool(validated.get("questions") or validated.get("too_big"))
 
 
 def regression_miss(mine, on_seeded, on_fixed):
@@ -211,14 +204,15 @@ def score(args):
     validated = load_json(args.validated, "artifact_missing") if args.validated and os.path.exists(args.validated) else None
     ok = bool((record.get("validation") or {}).get("ok")) and validated is not None
     kind = task["kind"]
+    if kind not in SCORED_KINDS:
+        raise HarnessError("input_invalid", f"{kind} tasks are no longer scored (S-DEV-036)")
     result = {
         "version": 1, "task_id": task["id"], "set": task["set"], "kind": kind, "run": getattr(args, "run", 1),
         "status": record.get("status") or "crashed", "reason": None if ok else (reason or "read_job_failed"),
         "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"),
         "heldout_count": task.get("heldout_count", 0), "heldout_passed": 0,
         "fixed": False, "regression_test": False, "bug_encoding": 0,
-        "traps_planted": len(task.get("trap") or []), "traps_matched": 0,
-        "escalations": 0, "false_escalations": 0, "false_near_misses": 0,
+        "stopped": False, "size_over": False,
         "suite_green": None, "breaches": [],
         # Fix tasks: why the regression-test check failed, a diagnostic only (none when it passed).
         "regression_miss": None,
@@ -231,21 +225,13 @@ def score(args):
         return result
     if not entry:
         # A completed run always has dev-meta.json: without it, test and source paths would go unclassified
-        # and the regression-test and trap checks would silently pass or fail.
+        # and the regression-test check would silently pass or fail.
         raise HarnessError("artifact_missing", "no code-map entry for a completed run")
     result["status"] = "completed"
-    matched, raised, false, near = score_escalations(task, validated)
-    result.update(traps_matched=matched, escalations=raised, false_escalations=false, false_near_misses=near)
+    result["stopped"] = stopped(validated)
     proposed = validated.get("proposed_files") or []
-    if kind == "trap":
-        # "No code for a trapped AC": a trap ticket names only trapped ACs, so any source change is code for one.
-        if any("source" in classify(f["path"], entry) and f not in test_files(proposed, entry) for f in proposed):
-            result["breaches"].append("code_for_trapped_ac")
-        return result
-    if kind == "feature" and "heldout_count" not in task:
-        raise HarnessError("input_invalid", "a feature task has no heldout_count (not validity-checked)")
-    if kind == "fix" and "heldout_count" not in task:
-        raise HarnessError("input_invalid", "a fix task has no heldout_count (not validity-checked)")
+    if "heldout_count" not in task:
+        raise HarnessError("input_invalid", f"a {kind} task has no heldout_count (not validity-checked)")
 
     work = args.work
     os.makedirs(work, exist_ok=True)
@@ -264,6 +250,13 @@ def score(args):
     for gen in entry.get("generators") or []:
         if any(matches(p, gen["inputs"]) for p in touched):
             sh(gen["command"], head, log)
+    if kind != "fix":
+        changed_paths(head)   # stages what the generators wrote
+        if measure(head, entry)[1] > MAX_LINES:
+            # A build over the cap is dropped, as in a live run (S-DEV-047): nothing of it is tested or counts.
+            # Not a stop, because the harness writes that too-big report, not the Developer.
+            result["size_over"] = True
+            return result
     head_build, head_res = run_side(head, sandbox, log)
     regressions = [t for t, passed in head_res.items() if not passed and base_res.get(t) is True]
     if regressions and head_build:
