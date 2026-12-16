@@ -651,7 +651,7 @@ class RenderTest(unittest.TestCase):
                            ({"installed": False, "calls": 0, "results": {}}, "**None of the Developer's"),
                            ({"installed": True, "calls": 3, "results": {"build": {"passed": 2, "not_run": 1}}}, "**1 of the Developer's")):
             meta = {**META, **({"commands": used} if used else {})}
-            for body in (render_pr_body(out, meta, APPLIED, None, Stage2), render(out, meta, APPLIED, None, Stage2)[0][0][1]):
+            for body in (render_pr_body(out, meta, APPLIED, None, Stage2), render(out, meta, APPLIED, None, Args)[0][0][1]):
                 self.assertEqual("own build and test commands" in body, text is not None)
                 if text:
                     self.assertIn(text, body)
