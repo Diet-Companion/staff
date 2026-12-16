@@ -139,7 +139,7 @@ def render_main(data, meta, applied, sandbox, args, items=None):
     out = [f"### Developer (stage {args.stage}): {TITLES[outcome(data)]}", "",
            f"Ticket kind: {esc(meta['ticket_kind'])} ({esc(meta['work'])}) · Area: {esc(meta['area'] or 'none')}"
            f" · Readiness: {esc(r['status'])}", "",
-           "#### Decide first", "", quote(data["decision_summary"]), ""] + turn_limit_note(data)
+           "#### Decide first", "", quote(data["decision_summary"]), ""] + turn_limit_note(data) + commands_note(meta)
     if r["blockers"]:
         out += ["#### Blockers (S-DEV-007)", ""] + [f"- {esc(b)}" for b in r["blockers"]] + [""]
     if data["pr"]:
@@ -202,6 +202,18 @@ def turn_limit_note(data):
             "short. Check that the files match the summary before review.", ""]
 
 
+def commands_note(meta):
+    """When the Developer's own commands couldn't run (S-DEV-052): `commands` holds command_tool.py's counts, or is absent
+    when the area declares none."""
+    used = meta.get("commands")
+    failed = used and sum(r.get("not_run", 0) for r in used["results"].values())
+    if not used or (used["installed"] and not failed):
+        return []
+    what = "None of the Developer's own build and test commands ran" if not used["calls"] or not used["installed"] \
+        else f"{failed} of the Developer's own build and test commands didn't run"
+    return [f"**{what}** in this run: their container failed. Only the work sandbox tested the change.", ""]
+
+
 def left_out(data, meta):
     """[(AC, question IDs)] for the ticket's ACs the run stopped on (S-DEV-008), in the ticket's order."""
     by_ac = {}
@@ -248,7 +260,7 @@ def pr_title(pr, issue):
 def render_pr_body(data, meta, applied, sandbox, args):
     out = [f"Developer change for #{args.issue} (stage 2, S-GEN-052). Ticket kind: {esc(meta['ticket_kind'])}"
            f" ({esc(meta['work'])}) · Area: {esc(meta['area'] or 'none')}", "",
-           "#### Decide first", "", quote(data["decision_summary"]), ""] + turn_limit_note(data)
+           "#### Decide first", "", quote(data["decision_summary"]), ""] + turn_limit_note(data) + commands_note(meta)
     out += render_pr(data["pr"]) + render_files(applied, data["proposed_files"])
     out += render_sandbox(sandbox, (meta.get("code_map_entry") or {}).get("sandbox"))
     stopped = left_out(data, meta) if is_build(meta) else []
