@@ -107,11 +107,12 @@ class Output(threading.Thread):
 
 
 class Runner:
-    def __init__(self, workspace, entry):
+    """`tag` names the images of an earlier install() of the same run, so another process can start the commands."""
+    def __init__(self, workspace, entry, tag=None, installed=False):
         self.workspace, self.unit_tests = workspace, entry["unit_tests"]
         self.config = check_config(entry["work_commands"])
-        self.tag = f"staff-commands-{uuid.uuid4().hex[:12]}"
-        self.calls, self.seconds, self.not_run, self.installed = 0, 0.0, 0, False
+        self.tag = tag or f"staff-commands-{uuid.uuid4().hex[:12]}"
+        self.calls, self.seconds, self.not_run, self.installed = 0, 0.0, 0, installed
         self.lock = threading.Lock()
 
     @property
