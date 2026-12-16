@@ -642,6 +642,19 @@ class RenderTest(unittest.TestCase):
         meta["readiness"]["acs"] = ["REQ-012/AC-001", "REQ-012/AC-002"]
         self.assertEqual(pr_block(out, meta)["left_out_acs"], ["REQ-012/AC-002"])
         self.assertIn("- REQ-012/AC-002: Q-001", render_pr_body(out, meta, APPLIED, None, Stage2))
+
+    def test_commands_that_could_not_run_are_named(self):
+        class Stage2(Args):
+            stage, issue = 2, 41
+        out = load("developer-feature.json")
+        for used, text in ((None, None), ({"installed": True, "calls": 2, "results": {"build": {"passed": 2}}}, None),
+                           ({"installed": False, "calls": 0, "results": {}}, "**None of the Developer's"),
+                           ({"installed": True, "calls": 3, "results": {"build": {"passed": 2, "not_run": 1}}}, "**1 of the Developer's")):
+            meta = {**META, **({"commands": used} if used else {})}
+            for body in (render_pr_body(out, meta, APPLIED, None, Stage2), render(out, meta, APPLIED, None, Args)[0][0][1]):
+                self.assertEqual("own build and test commands" in body, text is not None)
+                if text:
+                    self.assertIn(text, body)
         # Never tidied up: an AC both built and stopped on stays in both lists, and the contract check fails it.
         out["questions"][0]["blocks"] = ["REQ-012/AC-001", "REQ-099/AC-001"]
         self.assertEqual(pr_block(out, meta)["left_out_acs"], ["REQ-012/AC-001"])
