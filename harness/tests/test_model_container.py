@@ -122,6 +122,34 @@ class Launcher(unittest.TestCase):
             self.assertRegex(image, r"^[a-z]+@sha256:[0-9a-f]{64}$")
 
 
+class Available(unittest.TestCase):
+    """Where an image comes from, with a Docker that answers as told."""
+    def found(self, image, *works):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd[-1] if cmd[1] == "pull" else "local")
+            ok = calls[-1] in works
+            return subprocess.CompletedProcess(cmd, 0 if ok else 1, "", "" if ok else "unauthorized")
+        with mock.patch.object(M.subprocess, "run", run):
+            try:
+                return M.available(image), calls
+            except M.SetupError as err:
+                return str(err), calls
+
+    def test_the_hub_then_the_mirror(self):
+        image = M.PROXY_IMAGE
+        mirror = "mirror.gcr.io/library/" + image
+        self.assertEqual(self.found(image, "local"), (image, ["local"]))
+        self.assertEqual(self.found(image, image, mirror), (image, ["local", image]))
+        self.assertEqual(self.found(image, mirror), (mirror, ["local", image, mirror]))
+        self.assertIn("unauthorized", self.found(image)[0])
+
+    def test_only_a_pinned_official_image_comes_from_the_mirror(self):
+        for image in ("node:22", "staff-model:run", "evil.example/node@sha256:" + "0" * 64):
+            self.assertEqual(self.found(image)[1], ["local", image])
+
+
 @unittest.skipUnless(docker_ready(), "needs Docker 28 or later")
 class InDocker(unittest.TestCase):
     def setUp(self):
