@@ -1,0 +1,13 @@
+#!/bin/sh
+# The one use of `ps` the mutation tool makes, to stop a hanging test with its children. The container's image has no
+# `ps`, and nothing is installed from a system package source for it.  ps -o pid --no-headers --ppid PID
+[ "$#" -eq 5 ] && [ "$1 $2 $3 $4" = "-o pid --no-headers --ppid" ] || exit 2
+parent=$5 found=1
+for stat in /proc/[0-9]*/stat; do
+  read -r line 2>/dev/null < "$stat" || continue
+  set -- ${line##*) }
+  if [ "$2" = "$parent" ]; then
+    pid=${stat#/proc/}; echo "${pid%/stat}"; found=0
+  fi
+done
+exit $found
