@@ -45,6 +45,25 @@ def docker(*args, check=True, timeout=300):
     return done.stdout.strip()
 
 
+PINNED = re.compile(r"[a-z]+@sha256:[0-9a-f]{64}")
+MIRROR = "mirror.gcr.io/library/"
+
+
+def available(image):
+    """The name under which the runner has this image, fetched when it is missing. An official image pinned by its digest
+    also comes from Google's public mirror of Docker Hub when the Hub fails: the digest makes it the same image."""
+    if subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=60).returncode == 0:
+        return image
+    names = [image, MIRROR + image] if PINNED.fullmatch(image) else [image]
+    for name in names:
+        try:
+            docker("pull", "--quiet", name)
+            return name
+        except (SetupError, subprocess.TimeoutExpired) as err:
+            failed = err
+    raise SetupError(f"no registry gave the image: {failed}")
+
+
 def agent_args(name, network, proxy_ip, image, workdir, env, memory, cpus):
     """`docker create` for the model's container, up to the command."""
     url = f"http://{proxy_ip}:{PROXY_PORT}"
@@ -65,7 +84,7 @@ def start_proxy(name, outside, inside, hosts):
     with open(PROXY_SCRIPT, encoding="utf-8") as fh:
         script = fh.read()
     docker("create", "--name", name, "--network", outside, *LOCKED, "--memory", "256m", "--cpus", "1", "--pids-limit", "256",
-           PROXY_IMAGE, "python3", "-c", script, str(PROXY_PORT), *hosts)
+           available(PROXY_IMAGE), "python3", "-c", script, str(PROXY_PORT), *hosts)
     docker("network", "connect", inside, name)
     docker("start", name)
     for _ in range(100):
@@ -89,7 +108,7 @@ def run(args):
         docker("network", "create", "--internal", "--opt", ISOLATED, inside)
         docker("network", "create", outside)
         ip = start_proxy(proxy, outside, inside, args.allow)
-        docker(*agent_args(agent, inside, ip, args.image, args.workdir, args.env, args.memory, args.cpus), *args.command)
+        docker(*agent_args(agent, inside, ip, available(args.image), args.workdir, args.env, args.memory, args.cpus), *args.command)
         for pair in args.copy:
             src, _, dst = pair.rpartition(":")
             if not os.path.exists(src) or not dst.startswith("/work/"):
