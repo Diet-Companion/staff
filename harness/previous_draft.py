@@ -61,7 +61,10 @@ def attach(data, validated, run_id):
         if size > MAX_BYTES:
             truncated = True
             text = None
-        files.append({"path": f["path"], "op": f.get("op"), "content": text})
+        entry = {"path": f["path"], "op": f.get("op"), "content": text}
+        if isinstance(f.get("from"), str):
+            entry["from"] = f["from"]  # a rename's old path, so the draft can be applied again
+        files.append(entry)
     if not isinstance(data.get("untrusted"), dict):
         raise HarnessError("input_invalid", "the input has no untrusted section")
     data["untrusted"]["previous_draft"] = {"run_id": run_id, "truncated": truncated, "files": files}
