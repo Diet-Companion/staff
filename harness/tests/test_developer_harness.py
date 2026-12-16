@@ -205,7 +205,7 @@ class InputTest(unittest.TestCase):
 class PromptTest(unittest.TestCase):
     def test_contract_and_reference_within_budget(self):
         prompt, tools = build_prompt(AGENT, PLUGINS, ["staff-engineering:developer-reference"], contract="developer")
-        self.assertEqual(tools, ["Edit", "Glob", "Grep", "Read", "Write"])
+        self.assertEqual(tools, ["Edit", "Glob", "Grep", "Read", "Write", "mcp__commands__run_command"])
         for part in ("The work sandbox", "The workspace", "`developer.workspace.draft`", "deleted_files"):
             self.assertIn(part, prompt)
         self.assertLess(len(prompt), CAP_CHARS)

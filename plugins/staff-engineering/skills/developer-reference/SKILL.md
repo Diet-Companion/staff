@@ -32,7 +32,7 @@ On-demand items come from the fetched bundle and the checkout. A run that needs 
 - **Work (read stage):** the model runs in the S-GEN-066 sandbox profile: model credential and test-only credentials, no repo, tracker or private-store token; egress only to the model endpoint, the package mirror and the area's test environment. A draft or push needs: the build passes, no base-passing unit test of the area fails on the head, the added tests pass. Base failures are listed in the decision summary. A base-passing test that fails is re-run once; if it then passes, it is listed as flaky for the QA healer. Otherwise nothing is pushed, the failures are reported and the digest lists the run.
 - **Hand-off:** the harness derives `files[]` from the workspace diff and validates it with the structured output. The write stage commits it byte for byte and never passes it to a model.
 
-For now the gate runs after you, in its own job: you edit the workspace but can't build or test in it (see developer-change-contract).
+The gate runs after you, in its own job, from a fresh checkout. While you work, `run_command` runs the area's `work_commands` (S-DEV-052): `type_check`, `build`, `unit_tests` and `one_test_file`, each on a fresh copy of your workspace with no network and no credential. Nothing a command writes comes back.
 
 ## DEV check scripts
 
