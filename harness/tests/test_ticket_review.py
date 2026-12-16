@@ -5,8 +5,10 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import append_run_log
 import render_ticket_review as V
 import run_record
 import ticket_review as T
@@ -14,6 +16,7 @@ from experience_report import CodeLists
 from validate_output import check_schema
 from verdict_record import ITEM_ID, REVIEW_BLOCK, verdict_lines
 from common import HarnessError, load_json
+from contract import load_identities
 from test_review_selection import BODY, Selection
 
 REPO = "org/app"
@@ -233,6 +236,97 @@ class Output(Reviewed):
             run({"verdict": "ready"})
         self.assertFalse(os.path.exists(os.path.join(self.dir, "o.json")))
         self.assertEqual(load_json(os.path.join(self.dir, "r.json"), "input_invalid")["reason"], "schema_invalid")
+
+
+class Counting(Reviewed):
+    """Which review the Developer may start on (S-GEN-085)."""
+    def comment(self, *findings, block=None, **kw):
+        text = V.render_review(self.check(*findings)[0], ARGS)
+        for old, new in (block or {}).items():
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        return {"user": {"id": 9}, "created_at": "t1", "updated_at": "t1", "body": text, **kw}
+
+    def counts(self, *comments, version=None, scope=None):
+        return T.counting_review(comments, {9}, version or self.meta["ticket_version"], scope or self.meta["scope"])
+
+    def test_a_complete_review_of_this_version_counts(self):
+        self.assertEqual(self.counts(self.comment())["verdict"], "ready")
+        self.assertEqual(self.counts(self.comment(finding()))["verdict"], "not_ready")  # its blocker holds the start, not this
+
+    def test_the_latest_one_is_taken(self):
+        self.assertEqual(self.counts(self.comment(), self.comment(finding()))["verdict"], "not_ready")
+
+    def test_what_does_not_count(self):
+        cases = {"another account": self.comment(user={"id": 8}), "an edited comment": self.comment(updated_at="t2"),
+                 "a broken block": self.comment(block={'{"agent"': '{{"agent"'}),
+                 "another checklist": self.comment(block={'"agent":"reviewer/ticket"': '"agent":"reviewer/tests"'})}
+        for name, comment in cases.items():
+            with self.subTest(name):
+                self.assertIsNone(self.counts(comment))
+        self.assertIsNone(self.counts(self.comment(), version="0" * 64))
+        self.assertIsNone(self.counts())
+
+    def test_a_changed_or_added_source_outdates_it(self):
+        scope = self.meta["scope"]
+        self.assertIsNone(self.counts(self.comment(), scope={**scope, "ADR-001": "0" * 64}))
+        self.assertIsNone(self.counts(self.comment(), scope={**scope, "ADR-007": "0" * 64}))   # a design accepted later
+        fewer = {k: v for k, v in scope.items() if k != "R-001"}
+        self.assertIsNotNone(self.counts(self.comment(), scope=fewer))
+
+    def test_a_replaced_version_with_the_same_text_still_counts(self):
+        scope = dict(self.meta["scope"])
+        scope["IF-001@1.11.0"] = rev = scope.pop("IF-001@1.10.0")
+        self.assertIsNotNone(self.counts(self.comment(), scope=scope))
+        self.assertIsNone(self.counts(self.comment(), scope={**scope, "IF-001@1.11.0": rev[::-1]}))
+
+
+class RunLog(Reviewed):
+    def test_a_review_fits_the_ledger(self):
+        args = argparse.Namespace(
+            run_id="1-11", attempt=1, identity="app-reviewer", plugin="staff-review", agent="reviewer", stage=1, model="m",
+            staff_sha="b" * 40, product_sha="a" * 40, trigger_type="dispatch", trigger_ref="org/app#5", input=None, reason=None,
+            plugins_root=None, result=os.path.join(self.dir, "r.json"), validated=os.path.join(self.dir, "v.json"))
+        for path, data in ((args.result, {"ok": True, "cost_usd": 0.1, "num_turns": 3, "duration_ms": 1000}),
+                           (args.validated, self.check(finding(), finding("TR-5", "missing", "minor", ()))[0])):
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+        record = run_record.build(args)
+        self.assertEqual((record["area"], record["outcome"], record["role"]["complete"]), ("plans", "not_ready", True))
+        self.assertIsNone(append_run_log.schema_error(dict(record, log_version=1, logged_at="2026-01-01T00:00:00Z")))
+
+
+class Command(Selection):
+    def test_no_input_when_a_review_counts(self):
+        self.select()
+        path = lambda name: os.path.join(self.dir, name)
+        os.makedirs(path("c"))
+        os.makedirs(path(".staff"), exist_ok=True)
+        with open(path(".staff/areas.yml"), "w", encoding="utf-8") as fh:
+            fh.write("areas:\n  plans:\n    paths: [x]\n")
+        with open(path("i.json"), "w", encoding="utf-8") as fh:
+            json.dump({"number": 5, "title": "Plan", "body": BODY, "state": "open"}, fh)
+        args = argparse.Namespace(
+            repo=REPO, issue=5, product_dir=self.dir, product_sha="a" * 40, operators=os.path.join(STAFF, "governance/operators.yml"),
+            identities=os.path.join(STAFF, "governance/identities.yml"), areas=path(".staff/areas.yml"), run_id="1-1", trigger="dispatch",
+            out=path("in.json"), meta_out=path("meta.json"), max_bytes=150_000, issue_file=path("i.json"), comments_dir=path("c"))
+
+        def run(comments):
+            with open(path("c/5.json"), "w", encoding="utf-8") as fh:
+                json.dump(comments, fh)
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": path("gh")}):
+                T.write_input(args)
+            with open(path("gh"), encoding="utf-8") as fh:
+                return fh.read().splitlines()[-2:]
+        version = T.ticket_version("Plan", BODY)
+        self.assertEqual(run([]), ["skip=false", f"version={version[:12]}"])
+        meta = load_json(args.meta_out, "input_invalid")
+        out = {"verdict": "ready", "findings": [], "read": list(meta["scope"]), "operations_checked": []}
+        text = V.render_review(T.check(out, meta, T.selection.load_records(self.dir))[0], ARGS)
+        reviewer = next(iter(load_identities(args.identities)["staff-review"]))
+        os.remove(args.out)
+        self.assertEqual(run([{"id": 1, "user": {"id": reviewer, "type": "Bot"}, "created_at": "t", "updated_at": "t", "body": text}])[0], "skip=true")
+        self.assertFalse(os.path.exists(args.out))
 
 
 class Comment(Reviewed):
