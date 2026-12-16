@@ -79,6 +79,11 @@ def digest(value):
     return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
 
 
+def ticket_version(title, body):
+    """S-GEN-085: the hash of a ticket's title and body."""
+    return digest({"title": title or "", "body": body or ""})
+
+
 def named_ids(value):
     """Every requirement, AC, ADR, constraint and rule ID a value names, ranges and AC lists expanded."""
     text = value if isinstance(value, str) else canonical(value)

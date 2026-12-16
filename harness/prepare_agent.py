@@ -384,7 +384,11 @@ def build_prompt(agent_path, plugins_root, extra_skills=(), contract="analyst"):
 
 def workspace_schema(schema):
     """The schema for an agent that edits a workspace (workspace.py): the harness fills in proposed_files, so the
-    model returns only deleted_files."""
+    model returns only deleted_files. The PR block's harness-written fields are left out too (S-DEV-009)."""
+    defs = {k: v for k, v in schema["$defs"].items() if k not in ("proposed_file", "chunk")}
+    pr = defs["pr"]
+    defs["pr"] = {**pr, "properties": {k: v for k, v in pr["properties"].items()
+                                       if k not in ("ticket_version", "left_out_acs")}}
     files = schema["properties"]["proposed_files"]
     props = {k: v for k, v in schema["properties"].items() if k != "proposed_files"}
     props["deleted_files"] = {
@@ -393,7 +397,7 @@ def workspace_schema(schema):
                        "change is read from the workspace."}
     return {**schema, "properties": props,
             "required": [k for k in schema["required"] if k != "proposed_files"] + ["deleted_files"],
-            "$defs": {k: v for k, v in schema["$defs"].items() if k not in ("proposed_file", "chunk")}}
+            "$defs": defs}
 
 
 def cli_schema(schema, artifact_type=None):

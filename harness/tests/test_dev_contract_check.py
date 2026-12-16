@@ -12,6 +12,7 @@ import unittest
 from helpers import FIXTURES, STAFF, run_cli
 
 from dev_contract_check import MARKER, run_check, summary, tokens
+from review_selection import ticket_version
 
 SCHEMAS = os.path.join(STAFF, "plugins", "staff-engineering", "schemas")
 MAP_SCHEMA = os.path.join(SCHEMAS, "code-map.schema.json")
@@ -256,6 +257,49 @@ class KindTest(ContractCase):
         result = self.check(block=self.block(kind="drift", implements_acs=[],
                                              fixes={"ticket": f"{REPO}#7", "target": "ADR-001/C-001"}))
         self.assertEqual(len(self.failures(result, "drift")), 1)
+
+
+class BuildTest(ContractCase):
+    """One ticket, one build (S-DEV-047): the ticket is the one the run read, and every AC is accounted for."""
+    def build(self, text="ACs: REQ-001/AC-001, REQ-001/AC-002", built=("REQ-001/AC-001",), left=("REQ-001/AC-002",),
+              now=None, **changes):
+        ticket = {"title": "Log a meal", "body": text}
+        block = self.block(implements_acs=[{"ac": a, "part": "full"} for a in built], left_out_acs=list(left),
+                           untested_acs=[{"ac": a, "reason": "other-layer"} for a in built if a != "REQ-001/AC-001"],
+                           ticket_version=ticket_version(ticket["title"], ticket["body"]))
+        block.update(changes)
+        block = {k: v for k, v in block.items() if v is not None or k in BLOCK}
+        head = self.commit({TEST_PATH: CITING_TEST})
+        result = run_check(self.repo, self.base, head, BRANCH, REPO, body(block), MAP_SCHEMA, PR_SCHEMA, now or ticket)
+        return self.failures(result, "build")
+
+    def test_every_ac_accounted_for(self):
+        self.assertEqual(self.build(), [])
+        self.assertEqual(self.build(text="ACs: REQ-001", built=("REQ-001/AC-001", "REQ-001/AC-002"), left=()), [])
+
+    def test_an_ac_in_neither_or_both_lists(self):
+        self.assertEqual(self.build(left=()), [
+            "REQ-001/AC-002 is on the ticket, but the PR neither implements it nor leaves it out with a question"])
+        self.assertEqual(self.build(left=("REQ-001/AC-001", "REQ-001/AC-002")),
+                         ["REQ-001/AC-001 is both implemented and left out"])
+
+    def test_an_ac_the_ticket_does_not_link(self):
+        self.assertEqual(self.build(text="ACs: REQ-001/AC-001\n\nNot here: REQ-001/AC-002"),
+                         ["REQ-001/AC-002 isn't an AC of the ticket"])
+
+    def test_the_ticket_changed(self):
+        for now in ({"title": "Log a meal", "body": "ACs: REQ-001/AC-001"},
+                    {"title": "Log a meal fast", "body": "ACs: REQ-001/AC-001, REQ-001/AC-002"}):
+            [text] = self.build(now=now)
+            self.assertIn("changed since this PR was built", text)
+
+    def test_a_block_without_the_harness_fields(self):
+        for field in ("ticket_version", "left_out_acs"):
+            self.assertEqual(self.build(**{field: None}), ["a build's block names no ticket_version or no left_out_acs"])
+
+    def test_other_kinds_and_no_ticket_are_not_checked(self):
+        self.assertEqual(self.build(kind="refactor"), [])
+        self.assertTrue(self.check()["passed"])
 
 
 class CliTest(ContractCase):

@@ -223,6 +223,7 @@
       "refs": [
         "S-DEV-010",
         "S-DEV-007",
+        "S-DEV-047",
         "S-DEV-027",
         "S-DEV-046"
       ],
@@ -232,7 +233,10 @@
         "prose_over_limit": {},
         "multi_ticket": {},
         "multi_area": {},
+        "ticket_changed": {},
         "size_over": {},
+        "slice_over": {},
+        "ac_unaccounted": {},
         "unknown_id": {},
         "ac_not_ready": {},
         "design_pending": {},

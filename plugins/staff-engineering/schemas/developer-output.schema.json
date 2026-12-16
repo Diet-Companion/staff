@@ -421,6 +421,12 @@
             }
           ]
         },
+        "ticket_version": {
+          "description": "A build's ticket text: the hash of its title and body (S-GEN-085). Harness-written, never the model's.",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
         "implements_acs": {
           "type": "array",
           "items": {
@@ -444,6 +450,14 @@
           },
           "maxItems": 20,
           "description": "Required for feature. full only when every part of the AC is built (S-DEV-044)."
+        },
+        "left_out_acs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ac_id"
+          },
+          "maxItems": 20,
+          "description": "The ticket's ACs the run stopped on (S-DEV-008). Harness-written from the questions, never the model's."
         },
         "implements": {
           "type": "array",

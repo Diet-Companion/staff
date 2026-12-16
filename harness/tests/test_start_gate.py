@@ -1,5 +1,7 @@
 """The start gate (S-DEV-051, S-GEN-085): which ticket a Developer build may start on."""
+import base64
 import copy
+import json
 import os
 import subprocess
 import sys
@@ -165,6 +167,27 @@ class GoAhead(Gate):
     def test_a_blocker_posted_after_it(self):
         self.holds("open_blocker", on=[says("go ahead"), self.review(self.blocker, at=T4)])
         self.holds(on=[self.review(self.blocker), says("go ahead"), self.review(self.blocker, at=T4)])
+
+
+class Fixup(Gate):
+    """A fix-up keeps the approved text (S-DEV-047)."""
+    def fixup(self, version, blocks=1, **issue):
+        raw = base64.b64encode(json.dumps({"ticket_version": version}).encode()).decode()
+        return G.fixup({**self.issue, **issue}, "Change.\n" + f"<!-- staff-pr-block:v1 {raw} -->\n" * blocks)
+
+    def test_the_same_text_starts(self):
+        version = T.ticket_version("Plan", BODY)
+        self.assertEqual(self.fixup(version)["reasons"], [])
+        for changed in ({"title": "Plans"}, {"body": BODY + "\nMore."}):
+            result = self.fixup(version, **changed)
+            self.assertEqual((result["start"], result["reasons"]), (False, ["ticket_changed"]))
+        self.assertEqual(self.fixup(None)["reasons"], ["ticket_changed"])
+
+    def test_what_it_cannot_read(self):
+        version = T.ticket_version("Plan", BODY)
+        for kw in ({"blocks": 0}, {"blocks": 2}, {"state": "closed"}):
+            with self.assertRaises(HarnessError):
+                self.fixup(version, **kw)
 
 
 class History(Gate):

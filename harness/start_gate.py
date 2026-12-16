@@ -11,6 +11,9 @@ Read after dev_bundle.py's readiness check (S-DEV-007) and the workflow's own ch
      - `go ahead`, alone on its line, releases condition 2 as it stood then. It stops counting when the ticket or a
        source in scope changes after it, and a blocker first posted after it still holds.
 
+A fix-up of a build's open PR (--pr-body) has no start gate. It runs only while the ticket still has the version its PR was
+built from (`ticket_changed`, S-DEV-047), so the checks above are skipped for it.
+
 Times have a precision of one second, and an edit or change in the same second counts as later: the gate then holds.
 Anything it can't read is a hold too (`check_error`). It posts nothing and prints only fixed words.
 
@@ -21,6 +24,7 @@ GH_TOKEN must be set for `gh`. --product-dir must be a full clone, because `go a
 time.
 """
 import argparse
+import base64
 import datetime
 import json
 import os
@@ -31,12 +35,13 @@ import review_selection as selection
 from build_review_input import gh_json
 from common import HarnessError, run_main, write_json
 from contract import load_areas, load_identities, load_operator_ids, load_stages
+from dev_contract_check import BLOCK_RE
 from ticket_review import counts, review_blocks, ticket_area, ticket_version
 from verdict_record import VERDICT_LINE
 
 LABEL = "dev:implement"
 GO_AHEAD = "go ahead"
-REASONS = ("list_mode", "not_approved", "edited_after_approval", "no_review", "open_blocker", "check_error")
+REASONS = ("list_mode", "not_approved", "edited_after_approval", "no_review", "open_blocker", "ticket_changed", "check_error")
 EDITED = "query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issue(number:$n){lastEditedAt}}}"
 
 
@@ -137,6 +142,19 @@ def decide(issue, events, comments, body_edited_at, *, product_dir, areas, stage
     return {"start": not reasons, "reasons": reasons, "go_ahead": released, "ticket_version": version, "open_blockers": blockers}
 
 
+def fixup(issue, pr_body):
+    """A fix-up keeps the approved text (S-DEV-047): the ticket still has the version in its PR's block."""
+    if "pull_request" in issue or issue.get("state") != "open":
+        raise HarnessError("input_invalid", "the target is not an open ticket")
+    found = BLOCK_RE.findall(pr_body)
+    if len(found) != 1:
+        raise HarnessError("input_invalid", "the PR holds no single PR block")
+    built = json.loads(base64.b64decode(found[0], validate=True)).get("ticket_version")
+    version = ticket_version(issue.get("title"), issue.get("body"))
+    reasons = [] if built == version else ["ticket_changed"]
+    return {"start": not reasons, "reasons": reasons, "go_ahead": False, "ticket_version": version, "open_blockers": []}
+
+
 def scope_before(product_dir, title, body, areas):
     """scope_at(time) from the clone's history: the sources as of the last commit on the branch before that second."""
     def at(moment):
@@ -175,6 +193,14 @@ def body_edit_time(repo, number):
 
 def run(args):
     base = f"repos/{args.repo}/issues/{args.issue}"
+    if args.pr_body:
+        with open(args.pr_body, encoding="utf-8") as fh:
+            body = fh.read()
+        issue = gh_json(base)
+        result = fixup(issue, body)
+        if args.issue_out and result["start"]:
+            write_json(args.issue_out, issue)
+        return result
     edited = body_edit_time(args.repo, args.issue)
     events = gh_json(f"{base}/events?per_page=100", paginate=True)
     comments = gh_json(f"{base}/comments?per_page=100", paginate=True)
@@ -202,10 +228,11 @@ def main():
     p.add_argument("--stages", required=True, help="product .staff/stages.yml")
     p.add_argument("--out", required=True)
     p.add_argument("--issue-out")
+    p.add_argument("--pr-body", help="a fix-up round: the body of the ticket's open PR, as a file")
     args = p.parse_args()
     try:
         result = run(args)
-    except (HarnessError, KeyError, TypeError, ValueError, AttributeError) as e:
+    except (HarnessError, KeyError, TypeError, ValueError, AttributeError, OSError) as e:
         print(f"::warning::the start gate could not decide: {e.reason if isinstance(e, HarnessError) else type(e).__name__}")
         result = {"start": False, "reasons": ["check_error"], "go_ahead": False, "ticket_version": None, "open_blockers": []}
     result["ticket"] = f"{args.repo}#{args.issue}"

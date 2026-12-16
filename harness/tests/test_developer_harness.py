@@ -15,8 +15,9 @@ from code_map import classify, glob_re, load_code_map
 from common import HarnessError
 from dev_bundle import bundle, load_truth, readiness
 from prepare_agent import CONTRACTS, build_prompt, cli_schema, workspace_schema
-from render_developer import pr_title, render, render_pr_body
+from render_developer import pr_block, pr_title, render, render_pr_body
 from run_record import role_fields
+from size_over import drop, mark
 from validate_output import check_developer, drop_too_big_code, check_schema
 from work_sandbox import check_result, clean_line, junit_results
 
@@ -349,6 +350,14 @@ class CheckDeveloperTest(unittest.TestCase):
         check_developer(stop, fix)
         self.assert_reason(stop, "kind_mismatch")  # a build ticket has no defect fields
 
+    def test_the_model_cannot_write_the_harness_fields(self):
+        for field, value in (("ticket_version", "a" * 64), ("left_out_acs", [])):
+            out = load("developer-feature.json")
+            out["pr"][field] = value
+            with self.assertRaises(HarnessError) as e:
+                check_developer(out, feature_input())
+            self.assertEqual(e.exception.reason, "schema_invalid")
+
     def test_too_big_report(self):
         acs = feature_input()["developer"]["readiness"]["acs"]
         out = load("developer-feature.json")
@@ -504,7 +513,8 @@ class Args:
     model, staff_sha, patch_artifact = "claude-sonnet-5-5", "c" * 40, "developer-patch-123-1"
 
 
-META = {"area": "system", "ticket_kind": "implement", "work": "feature",
+VERSION = "a" * 64
+META = {"area": "system", "ticket_kind": "implement", "work": "feature", "ticket_version": VERSION,
         "readiness": {"status": "ready", "acs": ["REQ-012/AC-001"], "reqs": ["REQ-012"], "interfaces": [], "blockers": []}}
 APPLIED = {"version": 1, "files": [{"path": "src/orders/cancel.py", "added": 7, "removed": 0, "generated": False}],
            "lines_changed": 7, "max_lines": 500, "over_cap": False, "generators": []}
@@ -619,7 +629,24 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(pr_title(bare, 98), "Developer #98: refactor")
         marker = re.search(r"<!-- staff-pr-block:v1 ([A-Za-z0-9+/=]+) -->\n\Z", body)
         self.assertIsNotNone(marker)
-        self.assertEqual(json.loads(base64.b64decode(marker.group(1))), out["pr"])
+        self.assertEqual(json.loads(base64.b64decode(marker.group(1))),
+                         {**out["pr"], "ticket_version": VERSION, "left_out_acs": []})
+
+    def test_the_pr_names_the_acs_left_out(self):
+        class Stage2(Args):
+            stage, issue = 2, 41
+        out = load("developer-feature.json")
+        out["pr"]["implements_acs"] = [{"ac": "REQ-012/AC-001", "part": "full"}]
+        out["questions"] = [dict(id="Q-001", kind="invents_behaviour", text="Which?", blocks=["REQ-012/AC-002"])]
+        meta = copy.deepcopy(META)
+        meta["readiness"]["acs"] = ["REQ-012/AC-001", "REQ-012/AC-002"]
+        self.assertEqual(pr_block(out, meta)["left_out_acs"], ["REQ-012/AC-002"])
+        self.assertIn("- REQ-012/AC-002: Q-001", render_pr_body(out, meta, APPLIED, None, Stage2))
+        # Never tidied up: an AC both built and stopped on stays in both lists, and the contract check fails it.
+        out["questions"][0]["blocks"] = ["REQ-012/AC-001", "REQ-099/AC-001"]
+        self.assertEqual(pr_block(out, meta)["left_out_acs"], ["REQ-012/AC-001"])
+        fix = dict(meta, ticket_kind="fix", work="fix")
+        self.assertEqual(pr_block(out, fix), out["pr"])     # only a build has them
 
     def test_cli(self):
         d = tempfile.mkdtemp()
@@ -644,6 +671,44 @@ class RenderTest(unittest.TestCase):
             self.assertTrue(fh.read().startswith("Developer #41: "))
         res = run_cli("render_developer.py", "pr", "--in", paths["v"], "--meta", paths["m"], "--out-dir", d, *footer)
         self.assertEqual(res.returncode, 2)  # --issue is required for a PR
+
+
+class SizeOverTest(unittest.TestCase):
+    """S-DEV-047: a finished build over the cap loses its code and becomes a too-big report."""
+    OVER = dict(APPLIED, lines_changed=1200, max_lines=1000, over_cap=True)
+
+    def test_an_over_cap_build_is_dropped(self):
+        out = load("developer-feature.json")
+        self.assertTrue(drop(out, META, self.OVER))
+        self.assertEqual((out["pr"], out["proposed_files"]), (None, []))
+        self.assertEqual(out["too_big"], {"groups": [{"acs": ["REQ-012/AC-001"], "changed_lines": 1200}]})
+        main = dict(render(out, META, None, None, Args)[0])["00-main.md"]
+        self.assertIn("finished a change of 1200 lines, over the 1000-line cap", main)
+        self.assertNotIn("No code was written", main)
+
+    def test_anything_else_stays(self):
+        for meta, applied in ((META, APPLIED), (dict(META, work="refactor"), self.OVER),
+                              (dict(META, ticket_kind="fix", work="fix"), self.OVER)):
+            out = load("developer-feature.json")
+            self.assertFalse(drop(out, meta, applied))
+            self.assertEqual(out, load("developer-feature.json"))
+
+    def test_the_record_keeps_its_status(self):
+        record = mark({"status": "completed", "refusal_codes": ["x"], "outcome": "pr"})
+        self.assertEqual(record, {"status": "completed", "refusal_codes": ["size_over", "x"], "outcome": "too_big"})
+
+    def test_cli(self):
+        d = tempfile.mkdtemp()
+        paths = {}
+        for name, data in (("validated", load("developer-feature.json")), ("meta", META), ("applied", self.OVER),
+                           ("record", {"status": "completed", "refusal_codes": [], "outcome": "pr"})):
+            paths[name] = os.path.join(d, name + ".json")
+            with open(paths[name], "w") as fh:
+                json.dump(data, fh)
+        res = run_cli("size_over.py", *(a for n, p in paths.items() for a in ("--" + n, p)))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(paths["validated"]) as v, open(paths["record"]) as r:
+            self.assertEqual((json.load(v)["size_over"], json.load(r)["refusal_codes"]), (1200, ["size_over"]))
 
 
 class RunRecordTest(unittest.TestCase):
