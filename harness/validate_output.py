@@ -27,6 +27,7 @@ from dev_bundle import live_acs, load_truth
 from key_check import check_keys, glossary_terms
 from ready_gate import COMMENT_REF, INT_REF, ISSUE_REF, LOCAL_REF, REQ_REF, RULE_REF
 from test_map import is_test_file, writable
+from workspace import fill
 
 SUBTYPE_REASONS = {"error_max_turns": "max_turns", "error_max_budget_usd": "budget_exceeded"}
 
@@ -876,6 +877,8 @@ def main():
     ap.add_argument("--stage", type=int, default=1)
     ap.add_argument("--key-v2", action="store_true",
                     help="run the key check on the output (analyst; S-BA-064), once the product's Analyst writes v2")
+    ap.add_argument("--workspace", help="the directory the model edited (developer; workspace.py): proposed_files is "
+                    "derived from its difference with --product-dir, never taken from the output (S-DEV-021)")
     ap.add_argument("--out", required=True, help="validated output, written only on success")
     ap.add_argument("--result", required=True, help="validation result for the run record")
     args = ap.parse_args()
@@ -887,6 +890,10 @@ def main():
             result.update(metrics(env))
         check_run(env, args.max_run_usd)
         out = extract(env)
+        if args.workspace:
+            if args.agent != "developer" or not args.product_dir:
+                raise HarnessError("input_invalid", "--workspace needs --agent developer and --product-dir")
+            out = fill(out, args.product_dir, args.workspace)
         schema = load_json(args.schema, "agent_invalid")
         check_schema(out, schema)
         if args.agent == "reviewer":
