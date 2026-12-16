@@ -62,7 +62,7 @@ def ticket_version(title, body):
 
 
 def review_blocks(comments, account_ids):
-    """The blocks of the ticket's reviews, oldest first. An edited comment or a broken block is no review."""
+    """[(posted at, block)] of the ticket's reviews, oldest first. An edited comment or a broken block is no review."""
     out = []
     for c in comments:
         if (c.get("user") or {}).get("id") not in account_ids or c.get("created_at") != c.get("updated_at"):
@@ -73,7 +73,7 @@ def review_blocks(comments, account_ids):
             except ValueError:
                 continue
             if isinstance(block, dict) and block.get("agent") == "reviewer/ticket":
-                out.append(block)
+                out.append((c["created_at"], block))
     return out
 
 
@@ -90,7 +90,7 @@ def counts(block, version, scope):
 
 def counting_review(comments, account_ids, version, scope):
     """The block of the latest review that counts, or None."""
-    return next((b for b in reversed(review_blocks(comments, account_ids)) if counts(b, version, scope)), None)
+    return next((b for _, b in reversed(review_blocks(comments, account_ids)) if counts(b, version, scope)), None)
 
 
 def cited_issues(text):
@@ -153,6 +153,14 @@ def cited_decisions(repo, number, text, operators, fetch_issue_comments, fetch_c
     return out, empty
 
 
+def ticket_area(records, body, areas):
+    """The area the ticket names, else its first requirement's: it only sets which constraints are context."""
+    named = AREA_RE.search(body)
+    if named and named.group(1) in areas:
+        return named.group(1)
+    return next((r for i, r in sorted(records["reqs"].items()) if i in selection.named_ids(body)), {}).get("area")
+
+
 def build(issue, product_dir, *, repo, operators, areas, run_id, trigger, product_sha, fetch_issue_comments,
           fetch_comment, plan_block=None, max_bytes=DEFAULT_MAX_BYTES):
     """(input, meta)."""
@@ -162,11 +170,7 @@ def build(issue, product_dir, *, repo, operators, areas, run_id, trigger, produc
         raise HarnessError("input_invalid", "the ticket is not open")
     number, title, body = issue["number"], issue.get("title") or "", issue.get("body") or ""
     records = selection.load_records(product_dir)
-    named = AREA_RE.search(body)
-    picked_area = named.group(1) if named and named.group(1) in areas else None
-    if picked_area is None:                                         # the area only sets context, so fall back on its ACs'
-        first = next((r for i, r in sorted(records["reqs"].items()) if i in selection.named_ids(body)), {})
-        picked_area = first.get("area")
+    picked_area = ticket_area(records, body, areas)
     chosen = selection.select(product_dir, picked_area, title, body, records)
     decisions, empty = cited_decisions(repo, number, f"{title}\n{body}", operators, fetch_issue_comments, fetch_comment)
     version = ticket_version(title, body)
