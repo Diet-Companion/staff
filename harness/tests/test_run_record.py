@@ -218,6 +218,17 @@ class RunRecordTest(unittest.TestCase):
         with open(out) as fh:
             self.assertEqual(json.load(fh), rec)
 
+    def test_a_ticket_list(self):
+        import run_record as R
+        held = [{"ac": "REQ-001/AC-003", "items": ["R1"]}]
+        data = {"agent": "ticket-writer", "area": "plans", "feature": "org/app#5", "held": held, "split_links": [], "defect_items": [],
+                "design_requests": [{"key": "R1"}], "left_out_sources": [],
+                "tickets": [{"acs": ["REQ-001/AC-001", "REQ-001/AC-002"], "goal": "Some text."}]}
+        role = R.role_fields(data)
+        self.assertEqual((role["acs_per_ticket"], role["ac_ids_held"], role["design_requests_raised"]), ([2], ["REQ-001/AC-003"], 1))
+        self.assertNotIn("Some text.", str(role))                    # no model text (S-SEC-004)
+        self.assertEqual((R.run_area(data), R.dev_outcome(data), R.dev_outcome({**data, "tickets": []})), ("plans", "list", "hand_offs"))
+
 
 if __name__ == "__main__":
     unittest.main()

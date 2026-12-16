@@ -18,7 +18,7 @@ import json
 import os
 import subprocess
 
-from common import HarnessError, load_json, run_main, write_json
+from common import REASONS, HarnessError, load_json, run_main, write_json
 from item_ids import highest
 from render_comment import FOOTER_FORMATS, MAX_COMMENT_CHARS, attribution, esc, footer, hidden_block, ids, items_block, quote
 from render_review import UNQUALIFIED
@@ -150,18 +150,32 @@ def post(data, api, args, app_ids, operator_ids):
         counts, _, _ = approved(comments, app_ids, operator_lines(comments, operator_ids))
         keep = {n for _, n, _ in opened} | {s["ticket"] for s in (counts or {"steps": []})["steps"]}
         closed = leftovers(api, repo, data["feature"], app_ids, keep)
+    done = []
     for n in closed:
-        api("PATCH", f"repos/{repo}/issues/{n}", {"state": "closed", "state_reason": "not_planned"})
-    return {"comment_url": url, "plan": plan, "tickets": [n for _, n, _ in opened], "closed": closed}
+        try:
+            api("PATCH", f"repos/{repo}/issues/{n}", {"state": "closed", "state_reason": "not_planned"})
+            done.append(n)
+        except HarnessError:
+            print(f"::warning::#{n} could not be closed; the next list closes it")     # the list is posted, so the run is fine
+    return {"comment_url": url, "plan": plan, "tickets": [n for _, n, _ in opened], "closed": done}
+
+
+def render_failure(reason, args):
+    code = reason if reason in REASONS else "read_job_failed"
+    logs = f"[the run's logs]({args.run_url})" if args.run_url else "the run's logs"
+    return (f"Ticket writer {args.run_id} failed: `{code}`. See {logs}. No ticket list was posted. Tickets it may have opened "
+            f"are in no list, so they can't be built, and the next list closes them.\n\n{footer(args)}\n")
 
 
 def main():
     from contract import load_identities, load_operator_ids
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--in", dest="path", required=True, help="ticket_list.py check's validated list")
-    ap.add_argument("--identities", required=True, help="staff governance/identities.yml")
-    ap.add_argument("--operators", required=True, help="staff governance/operators.yml")
-    ap.add_argument("--out", required=True, help="what was posted, for the run record")
+    ap.add_argument("mode", choices=["list", "failure"])
+    ap.add_argument("--in", dest="path", help="list: ticket_list.py check's validated list")
+    ap.add_argument("--identities", help="list: staff governance/identities.yml")
+    ap.add_argument("--operators", help="list: staff governance/operators.yml")
+    ap.add_argument("--reason", help="failure: the reason code")
+    ap.add_argument("--out", required=True, help="list: what was posted, as JSON; failure: the comment's text, which the caller posts")
     ap.add_argument("--run-id", required=True)
     ap.add_argument("--run-url", default="")
     ap.add_argument("--stage", type=int, default=1)
@@ -171,6 +185,12 @@ def main():
     for name, rx in FOOTER_FORMATS.items():
         if getattr(args, name) and not rx.fullmatch(getattr(args, name)):
             raise HarnessError("render_failed", f"--{name.replace('_', '-')} has an unexpected format")
+    if args.mode == "failure":
+        with open(args.out, "w", encoding="utf-8") as fh:
+            fh.write(render_failure(args.reason, args))
+        return
+    if not (args.path and args.identities and args.operators):
+        raise HarnessError("render_failed", "list needs --in, --identities and --operators")
     data = load_json(args.path, "artifact_missing")
     if data.get("agent") != AGENT:
         raise HarnessError("render_failed", "not a ticket list")
