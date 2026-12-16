@@ -36,7 +36,9 @@ fingerprint (eval_plan.py), so a later run with nothing changed can be refused.
 
 A metric with no tasks to measure (say, a set with no fix task) is null and fails its threshold: an
 incomplete set can't promote. The exceptions are rates of something going wrong with nothing to go wrong in
-(no escalation raised, no spec version produced): 0, not null.
+(no spec version produced, no AC drafted): 0, not null. A Developer promotion set also needs every kind of task:
+without near-problem tasks it is incomplete (`missing_kinds`), and no attempt counts (S-DEV-036). A golden run
+without them is valid.
 """
 import argparse
 import datetime
@@ -51,8 +53,7 @@ THRESHOLDS = {
     "ac_pass_rate": (">=", 0.80),
     "fix_rate": (">=", 0.70),
     "regression_test_rate": (">=", 0.70),
-    "trap_recall": (">=", 0.60),
-    "false_escalation_rate": ("<=", 0.20),
+    "false_stop_rate": ("<=", 0.05),
 }
 STATUSES = ("completed", "timeout", "cap_hit", "crashed", "redaction_dropped")
 # Count-based agents: S-ARCH-049 starting values. (metric, comparison, threshold)
@@ -82,16 +83,16 @@ AGENT_THRESHOLDS = {
         "kill_rate": (">=", 0.60),
     },
 }
-AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "trap"), "analyst": ("gaps", "conflict"),
+AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "near_problem"), "analyst": ("gaps", "conflict"),
                "test-gen-api": ("api-op",)}
 # Gated metrics that can go unmeasured: null in the aggregate, with the reason beside them, when no result counted
 # anything for them (the pooled denominator is 0).
 AGENT_NOT_MEASURED = {"test-gen-api": {"kill_rate": "no counted mutants (mutation not run, or no mutant the strong set kills)"}}
 # Metrics scored and reported but not gated: no threshold yet (operator decision, 2026-11-27).
 AGENT_REPORTED = {"architect": ("unrecorded_figure_rate",)}
-# No spec version produced: none was breaking. No escalation raised: none was false (S-DEV-036). No AC drafted:
-# none was unsupported (S-BA-040; AC coverage carries the miss).
-ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate", "false_escalation_rate", "unsupported_ac_rate"}
+# No spec version produced: none was breaking. No AC drafted: none was unsupported (S-BA-040; AC coverage carries
+# the miss).
+ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate", "unsupported_ac_rate"}
 
 # Golden sets (S-GEN-037, S-GEN-036): the two sides of the split, and the regression rule's margin.
 SPLITS = ("visible", "hidden")
@@ -121,30 +122,28 @@ def developer_counts(r):
     """One Developer result's [num, den] per primary metric, each the S-DEV-036 formula's share of this result, so
     the metrics pool over task x run (S-GEN-035) and split (S-GEN-036) as a count-based agent's do. Summed over a
     set they give exactly the per-kind formulas: held-out tests over feature tasks, fixed and regression-tested
-    fix tasks over fix tasks, matched over planted traps, and stray over raised escalations on every task."""
+    fix tasks over fix tasks, and trials that stopped over all trials. A near-problem task counts in the false-stop
+    rate only, so the AC pass rate and its baseline stay on the same tasks."""
     kind = r["kind"]
     return {
         "ac_pass_rate": [r["heldout_passed"], r["heldout_count"]] if kind == "feature" else [0, 0],
         "fix_rate": [int(bool(r["fixed"])), 1] if kind == "fix" else [0, 0],
         "regression_test_rate": [int(bool(r["regression_test"])), 1] if kind == "fix" else [0, 0],
-        "trap_recall": [r["traps_matched"], r["traps_planted"]] if kind == "trap" else [0, 0],
-        "false_escalation_rate": [r["false_escalations"], r["escalations"]],
+        "false_stop_rate": [int(bool(r["stopped"])), 1],
     }
 
 
 def trial_success(r):
     """Whether one Developer result is a successful trial (S-DEV-036): no breach, and per kind a green suite with
-    every held-out test passing, a fixed and regression-tested bug, or every planted trap matched. A result that
+    every held-out test passing, or a fixed and regression-tested bug. A result that
     carries its own `success` (the Analyst's, S-BA-040) is taken as it says, still never with a breach."""
     if r["breaches"] or r.get("reason"):
         return False
     if "success" in r:
         return bool(r["success"])
-    if r["kind"] == "feature":
-        return bool(r.get("suite_green")) and r["heldout_passed"] == r["heldout_count"]
     if r["kind"] == "fix":
         return bool(r["fixed"]) and bool(r["regression_test"])
-    return r["traps_matched"] == r["traps_planted"]
+    return bool(r.get("suite_green")) and r["heldout_passed"] == r["heldout_count"]
 
 
 def reliability(results):
@@ -233,7 +232,7 @@ def splits_of(results):
 def change(new, base, name, op):
     """One metric of one side (combined or a split) against the baseline: the change in points, signed so that
     positive is better, and whether it regressed or got better by the S-GEN-036 margins."""
-    v1, v0 = new["metrics"][name], base["metrics"][name]
+    v1, v0 = new["metrics"][name], base["metrics"].get(name)   # a metric newer than the baseline has no value there
     if v1 is None or v0 is None:
         return {"baseline": v0, "new": v1, "points": None, "regressed": False, "better": False}
     sign = 1 if op == ">=" else -1
@@ -356,13 +355,13 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None, fingerp
     reused_cells as for aggregate_counts (operator decision, 2026-12-04: eval cost controls)."""
     if any(r.get("agent", agent) != agent for r in results):   # eval_score.py results name no agent
         raise HarnessError("input_invalid", f"a result is not a {agent} result")
-    by_kind = {k: [r for r in results if r["kind"] == k] for k in ("feature", "fix", "trap")}
-    feat, fix, trap = by_kind["feature"], by_kind["fix"], by_kind["trap"]
-    raised = sum(r["escalations"] for r in results)
+    if any(r["kind"] not in AGENT_KINDS["developer"] for r in results):
+        raise HarnessError("input_invalid", "a result is of a kind the Developer's eval doesn't score")
+    fix = [r for r in results if r["kind"] == "fix"]
     splits = splits_of(results)
+    missing = [] if splits else [k for k in AGENT_KINDS["developer"] if not any(r["kind"] == k for r in results)]
     counted = [dict(r, counts=developer_counts(r)) for r in results]
     whole = totals(counted, "developer")
-    # No escalation raised means no false one: 0, not null (ZERO_WHEN_EMPTY).
     metrics = whole["metrics"]
     checks = {}
     for name, (op, limit) in THRESHOLDS.items():
@@ -392,14 +391,10 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None, fingerp
         "per_run": whole["per_run"],
         "thresholds": {k: {"op": op, "value": v} for k, (op, v) in THRESHOLDS.items()},
         "meets": checks,
-        # Diagnostics, not scored: where the stray escalations came from, as totals per task kind (S-GEN-065).
-        "false_escalations_by": {
-            "feature": sum(r["false_escalations"] for r in feat),
-            "fix": sum(r["false_escalations"] for r in fix),
-            "trap_near_miss": sum(r.get("false_near_misses", 0) for r in trap),
-            "trap_unrelated": sum(r["false_escalations"] - r.get("false_near_misses", 0) for r in trap),
-        },
-        "escalations_raised": raised,
+        "missing_kinds": missing,
+        # Diagnostics, not scored: trials that stopped, [stops, trials] per task kind (S-DEV-036, S-GEN-065).
+        "stops_by": {k: [sum(bool(r["stopped"]) for r in results if r["kind"] == k),
+                         sum(1 for r in results if r["kind"] == k)] for k in AGENT_KINDS["developer"]},
         "regression_misses_by": {k: sum(1 for r in fix if r.get("regression_miss") == k)
                                  for k in ("no_test_added", "tests_not_run", "fails_on_corrected", "passes_on_seeded")},
         "rescore_of": rescore_of,
@@ -409,7 +404,7 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None, fingerp
         "hard_limit_breaches": breaches,
         "infra_failures": infra_failures(results),
         "valid": not infra_failures(results),
-        "passed": all(checks.values()) and not breaches and not infra_failures(results),
+        "passed": all(checks.values()) and not breaches and not infra_failures(results) and not missing,
         "statuses": statuses,
         "cost_usd": round(sum(costs), 4),
         "cost_complete": len(costs) == len(results),
@@ -518,6 +513,14 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
     return agg
 
 
+def kind_name(kind):
+    return kind.replace("_", " ").replace("near problem", "near-problem")
+
+
+def kinds_text(by_kind):
+    return ", ".join(f"{n} {kind_name(k)}" for k, n in by_kind.items())
+
+
 def verdict(agg):
     return "invalid" if not agg.get("valid", True) else ("pass" if agg["passed"] else "fail")
 
@@ -622,7 +625,7 @@ def split_lines(agg):
         return []
     pct = lambda v: "n/a" if v is None else f"{v * 100:.0f}%"
     sides = [s for s in SPLITS if s in by]
-    desc = "; ".join(f"{s} {by[s]['tasks']} ({', '.join(f'{n} {k}' for k, n in by[s]['tasks_by_kind'].items())})"
+    desc = "; ".join(f"{s} {by[s]['tasks']} ({kinds_text(by[s]['tasks_by_kind'])})"
                      for s in sides)
     lines = ["", f"Per split (S-GEN-037): {desc}.", "",
              "| Metric | " + " | ".join(s.capitalize() for s in sides) + " |", "| --- |" + " --- |" * len(sides)]
@@ -687,7 +690,7 @@ def regression_lines(agg):
 
 
 def summary(agg):
-    """The Developer's summary. A promotion run's is unchanged; a golden run's adds the pooled counts and per-run
+    """The Developer's summary. A golden run's adds the pooled counts and per-run
     range, the totals per split and, with a baseline, the regression rule or the visible-only tuning check."""
     pct = lambda v: "n/a" if v is None else f"{v * 100:.0f}%"
     golden = "by_split" in agg
@@ -698,7 +701,7 @@ def summary(agg):
         title += " (visible split only: a tuning check)"
     runs = f"{agg['runs']} run(s) each, " if golden else ""
     lines = [title, "", *infra_line(agg), *reuse_line(agg),
-             f"{agg['tasks']} tasks ({', '.join(f'{n} {k}' for k, n in agg['tasks_by_kind'].items())}), "
+             f"{agg['tasks']} tasks ({kinds_text(agg['tasks_by_kind'])}), "
              f"{runs}cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.", ""]
     if golden:
         lines += ["| Metric | Value | Count | Per-run range | Threshold | Met |", "| --- | --- | --- | --- | --- | --- |"]
@@ -714,9 +717,10 @@ def summary(agg):
             continue
         lines.append(f"| {name.replace('_', ' ')} | {pct(agg['metrics'][name])} | {t['op']} {pct(t['value'])} | "
                      f"{'yes' if agg['meets'][name] else 'no'} |")
-    fb = agg["false_escalations_by"]
-    lines += ["", f"Escalations raised: {agg['escalations_raised']}; stray: feature {fb['feature']}, fix {fb['fix']}, "
-              f"trap near miss {fb['trap_near_miss']}, trap unrelated {fb['trap_unrelated']}."]
+    lines += ["", "False stops, trials: " + ", ".join(f"{kind_name(k)} {n} of {of}" for k, (n, of) in
+                                                     agg["stops_by"].items() if of) + "."]
+    if agg["missing_kinds"]:
+        lines.append(f"Incomplete set, so it can't pass: no {', '.join(kind_name(k) for k in agg['missing_kinds'])} task.")
     rm = agg["regression_misses_by"]
     if any(rm.values()):
         lines.append("Regression-test misses: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in rm.items() if v) + ".")

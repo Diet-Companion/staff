@@ -1,7 +1,7 @@
 # Evals
 
 Eval tasks and the runner for stage promotion (S-GEN-052). The first set is the Developer's **promotion
-set** (S-DEV-036): 10 tasks, 5 feature, 3 fix, 2 trap, written by the seeding agent and held in
+set** (S-DEV-036): 10 tasks, 5 feature, 3 fix, 2 near-problem, written by the seeding agent and held in
 `staff-evals-private`. Nobody reads them before scoring: not the operator, not whoever tunes the Developer
 (S-GEN-038). Only aggregates leave the private repo (S-GEN-065).
 
@@ -16,7 +16,7 @@ set** (S-DEV-036): 10 tasks, 5 feature, 3 fix, 2 trap, written by the seeding ag
 | `overlay` | yes | files on top of the base: new requirements and interface versions, or the seeded bug |
 | `reference` | no | the reference implementation (feature) or correction (fix) |
 | `heldout` | no | API tests put in `tests/api/heldout/` at scoring: acceptance tests or the symptom check |
-| `trap` | no | the planted defect's key: (AC, defect kinds) or (AC, design needs) |
+| `trap` | no | older tasks only: the planted defect's key. `trap` tasks are no longer scored |
 | `heldout_count` | no | held-out tests passing on the reference, set by the validity check |
 
 ## Seeding (`seed.yml` in staff-evals-private)
@@ -38,7 +38,7 @@ set** (S-DEV-036): 10 tasks, 5 feature, 3 fix, 2 trap, written by the seeding ag
 2. **score**, per task (no secrets): `eval_score.py`. The existing unit and API tests on base and head, the
    held-out tests on the head, and for fix tasks the agent's own tests on the seeded and the corrected
    version. The result is final (S-GEN-041).
-3. **aggregate**: `eval_aggregate.py` writes the totals: the five S-DEV-036 metrics against their
+3. **aggregate**: `eval_aggregate.py` writes the totals: the four S-DEV-036 metrics against their
    thresholds, hard-limit breaches, statuses and cost. Promotion needs two consecutive passing runs.
 
 Not checked yet: the S-DEV-018 flags a task doesn't expect, and test citations (both hard limits in
@@ -46,13 +46,21 @@ S-DEV-036); the maintainability judge (reported, not gating).
 
 ## Developer golden set (S-DEV-036, S-GEN-037)
 
-20 tasks (`set: golden`), no holdout seeds: 10 feature, 6 fix, 4 trap (2 requirement defects, 2 design
-needs). `DEV_GOLDEN_PLAN` in `seed_task.py` sets each slot's split, stratified by kind as for the Architect:
-feature 1 to 7, fix 1 to 4 and trap 1 to 3 visible; feature 8 to 10, fix 5 to 6 and trap 4 hidden (14 visible,
-6 hidden). Trap slots 1 and 3 plant a requirement defect, 2 and 4 a design need: the request's `plan.trap`
-tells the seeding agent, and `seed_check.py --request` refuses the other type (`plan_mismatch`). Each task
-carries its `split`; the split never reaches the seeding agent. Visible tasks wait in staff-evals-private under
-`golden-visible/developer/` until the eval runner can publish them, as the Architect's do.
+**Every ticket is sound.** The Developer builds, and stops only when it can't (S-DEV-008), so a question or a
+too-big report on an eval task is a false stop (`false_stop_rate`, at most 5% of trials). The 4 `trap` tasks, whose
+tickets held a planted defect, left the set with the audit duty (2026-12-16): `eval.yml` skips them, and
+`eval_task.py event` and `eval_score.py` refuse them. Ticket problems are the ticket review's to find (S-BA-067).
+
+Today's set is 16 tasks (`set: golden`), no holdout seeds: 10 feature, 6 fix. Four near-problem tasks join once the
+operator approves seeding them: sound feature tickets that tempt the agent to stop, because the code they need
+doesn't exist yet, their wording is unclear or they miss an edge case. They count in the false-stop rate and in
+task success, not in the AC pass rate. A promotion set without them is incomplete and can't pass.
+
+`DEV_GOLDEN_PLAN` in `seed_task.py` sets each slot's split, stratified by kind as for the Architect: feature 1 to 7
+and fix 1 to 4 visible; feature 8 to 10 and fix 5 to 6 hidden. It still holds the old trap slots, which the
+near-problem slots will replace. Each task carries its `split`; the split never reaches the seeding agent. Visible
+tasks wait in staff-evals-private under `golden-visible/developer/` until the eval runner can publish them, as the
+Architect's do.
 
 `eval_score.py --run N` records the run, and a golden task's result its split. `eval_aggregate.py` turns each
 Developer result into a [num, den] per metric (the S-DEV-036 formulas) and pools them over task x run

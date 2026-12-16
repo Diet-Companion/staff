@@ -83,6 +83,7 @@ def load_task(path, schema_path):
     has = {layer: bool(task[layer]) for layer in LAYERS}
     rules = {
         "feature": has["reference"] and has["heldout"] and not task.get("trap"),
+        "near_problem": has["reference"] and has["heldout"] and not task.get("trap"),
         "fix": has["overlay"] and has["reference"] and has["heldout"] and not task.get("trap"),
         "trap": has["overlay"] and not has["reference"] and not has["heldout"] and bool(task.get("trap")),
     }
@@ -254,6 +255,9 @@ def synthetic_event(task, repo, operator):
 
 def cmd_event(args):
     task = load_task(args.task, args.schema)
+    if task["agent"] == "developer" and task["kind"] == "trap":
+        # Before any model run: these tasks left the Developer's eval (S-DEV-036; docs/decisions.md, 2026-12-16).
+        raise HarnessError("input_invalid", "a trap task is no longer part of the Developer's eval")
     event, comments = synthetic_event(task, args.repo, args.operator)
     write_json(args.out_event, event)
     write_json(args.out_comments, comments)
