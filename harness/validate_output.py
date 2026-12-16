@@ -306,7 +306,7 @@ def check_assumption_ids(out, truth):
 ARCH_STATUSES = {"adr": {"proposed", "accepted", "rejected", "superseded", "deprecated"},
                  "component": {"proposed", "active", "deprecated", "retired"},
                  "qas": {"draft", "accepted", "retired"}}
-ARCH_VERSION_STATUSES = {"draft", "approved", "deprecated", "retired"}
+ARCH_VERSION_STATUSES = {"draft", "approved", "deprecated", "replaced", "retired"}
 
 
 def _plain(value):
@@ -379,7 +379,8 @@ def normalise_architect(out, truth, stage=1):
     Operator decision 2026-12-04: the harness does step 10's bookkeeping, so the model can't get it wrong.
     - Status (stage 1): an ID with a file on main gets main's status, else the stage-1 draft status. An
       ADR with no file and a decision keeps its status: check_architect holds it to decision.outcome and
-      the decision to a cited operator answer. Each interface version: main's status, else draft.
+      the decision to a cited operator answer. Each interface version: main's status, else draft. A version
+      replaced on main keeps its `replacement` too (S-ARCH-062).
     - Revision: an ID whose file on main has revision entries gets those entries verbatim, then the
       agent's last new entry: the last one not equal to any entry on main. With none, main's entries only.
     It only ever copies main's value or lowers to the stage-1 status, never another value, so it can't
@@ -401,11 +402,14 @@ def normalise_architect(out, truth, stage=1):
             elif not (a["type"] == "adr" and a.get("decision")):
                 set_status(a, ARCH_DRAFT_STATUS[a["type"]])
         if stage == 1 and a["type"] == "interface":
-            kept = {v.get("version"): v.get("status") for v in cur.get("versions") or [] if isinstance(v, dict)}
+            main_versions = {v.get("version"): v for v in cur.get("versions") or [] if isinstance(v, dict)}
             for v in a["versions"]:
-                status = kept.get(v["version"], "draft")
-                if status in ARCH_VERSION_STATUSES:
-                    set_status(v, status)
+                kept = main_versions.get(v["version"], {"status": "draft"})
+                if kept.get("status") in ARCH_VERSION_STATUSES:
+                    set_status(v, kept["status"])
+                if kept.get("status") == "replaced" and v.get("replacement") != kept.get("replacement"):
+                    v["replacement"] = kept.get("replacement")
+                    counts["status"] += 1
         old = cur.get("revision")
         if isinstance(old, list) and old:
             old = _plain(old)
@@ -516,8 +520,8 @@ def check_architect(out, expect, stage=1, truth=None):
         if adr is None or c["option_key"] not in {o["key"] for o in adr["options"]}:
             raise HarnessError("unknown_reference", f"/conflicts/{i} names an ADR option not in this run")
 
-    # Every spec belongs to a drafted interface version and parses (S-ARCH-021, -037).
-    versions = {(a["id"], v["version"]) for a in arts if a["type"] == "interface" for v in a["versions"]}
+    # Every spec belongs to a drafted interface version and parses (S-ARCH-021, -037). A replaced one has none (-062).
+    versions = {(a["id"], v["version"]) for a in arts if a["type"] == "interface" for v in a["versions"] if v["status"] != "replaced"}
     for i, s in enumerate(out["spec_versions"]):
         if (s["if_id"], s["version"]) not in versions:
             raise HarnessError("unknown_reference", f"/spec_versions/{i} is not a drafted interface version")

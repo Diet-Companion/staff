@@ -624,8 +624,8 @@
       "properties": {
         "version": { "$ref": "#/$defs/semver" },
         "status": {
-          "description": "New versions are draft (S-ARCH-011).",
-          "enum": ["draft", "approved", "deprecated", "retired"]
+          "description": "New versions are draft (S-ARCH-011). A version replaced on main stays replaced, and its spec file is gone: read its replacement instead. Never set replaced yourself.",
+          "enum": ["draft", "approved", "deprecated", "replaced", "retired"]
         },
         "spec": {
           "description": "The spec file of this version (S-ARCH-013).",

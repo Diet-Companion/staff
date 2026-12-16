@@ -422,6 +422,34 @@ class NormaliseArchitectTest(unittest.TestCase):
         self.assertEqual([v["status"] for v in iface["versions"]], ["approved", "draft"])
         self.passes(doc, truth)
 
+    def test_a_version_replaced_on_main_stays_replaced(self):
+        doc = load("architect-design.json")
+        iface = self.art(doc, "interface")
+        new = iface["versions"][0]
+        old = dict(new, version="0.9.0", status="approved", replacement=None)
+        iface["versions"] = [old, new]
+        truth = {"IF-003": {"id": "IF-003", "versions": [
+            {"version": "0.9.0", "status": "replaced", "replacement": f"IF-003@{new['version']}"},
+            {"version": new["version"], "status": "approved"}]}}
+        normalise_architect(doc, truth)
+        self.assertEqual((old["status"], old["replacement"]), ("replaced", f"IF-003@{new['version']}"))
+        self.assertEqual(normalise_architect(doc, truth)["status"], 0)
+        with open(SCHEMA, encoding="utf-8") as fh:
+            check_schema(doc, json.load(fh))
+        self.passes(doc, truth)
+        # Its spec file is gone, so a run can't write one again.
+        doc["spec_versions"] = [dict(doc["spec_versions"][0], if_id="IF-003", version="0.9.0")]
+        with self.assertRaises(HarnessError) as err:
+            self.passes(doc, truth)
+        self.assertEqual(err.exception.reason, "unknown_reference")
+
+    def test_a_run_cannot_replace_a_version_itself(self):
+        doc = load("architect-design.json")
+        version = self.art(doc, "interface")["versions"][0]
+        version["status"] = "replaced"
+        normalise_architect(doc, {})
+        self.assertEqual(version["status"], "draft")
+
     def test_rewritten_revision_becomes_main_plus_one_new_entry(self):
         doc = load("architect-design.json")
         cmp_ = self.art(doc, "component")
