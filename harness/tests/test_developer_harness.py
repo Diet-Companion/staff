@@ -14,7 +14,7 @@ from build_input import build
 from code_map import classify, glob_re, load_code_map
 from common import HarnessError
 from dev_bundle import bundle, load_truth, readiness
-from prepare_agent import build_prompt
+from prepare_agent import CONTRACTS, build_prompt, cli_schema, workspace_schema
 from render_developer import pr_title, render, render_pr_body
 from run_record import role_fields
 from validate_output import check_developer, check_schema
@@ -198,9 +198,28 @@ class InputTest(unittest.TestCase):
 class PromptTest(unittest.TestCase):
     def test_contract_and_reference_within_budget(self):
         prompt, tools = build_prompt(AGENT, PLUGINS, ["staff-engineering:developer-reference"], contract="developer")
-        self.assertEqual(tools, ["Glob", "Grep", "Read"])
-        self.assertIn("The work sandbox", prompt)
+        self.assertEqual(tools, ["Edit", "Glob", "Grep", "Read", "Write"])
+        for part in ("The work sandbox", "The workspace", "`developer.workspace.draft`", "deleted_files"):
+            self.assertIn(part, prompt)
         self.assertLess(len(prompt), CAP_CHARS)
+
+    def test_only_the_developer_contract_allows_editing(self):
+        for contract in CONTRACTS:
+            if contract != "developer":
+                with self.subTest(contract), self.assertRaises(HarnessError) as ctx:
+                    build_prompt(AGENT, PLUGINS, contract=contract)
+                self.assertEqual(ctx.exception.reason, "agent_invalid")
+
+    def test_the_cli_schema_asks_for_deleted_files_instead_of_contents(self):
+        with open(SCHEMA, encoding="utf-8") as fh:
+            full = json.load(fh)
+        out = cli_schema(workspace_schema(full))
+        self.assertEqual(set(full["required"]) - set(out["required"]), {"proposed_files"})
+        self.assertEqual(set(out["required"]) - set(full["required"]), {"deleted_files"})
+        self.assertNotIn("proposed_files", out["properties"])
+        refs = set(re.findall(r"#/\$defs/(\w+)", json.dumps(out)))
+        self.assertLessEqual(refs, set(out["$defs"]))
+        self.assertIn("proposed_files", full["properties"])
 
 
 def feature_input():

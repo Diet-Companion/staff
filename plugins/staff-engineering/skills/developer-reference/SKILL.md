@@ -32,7 +32,7 @@ On-demand items come from the fetched bundle and the checkout. A run that needs 
 - **Work (read stage):** the model runs in the S-GEN-066 sandbox profile: model credential and test-only credentials, no repo, tracker or private-store token; egress only to the model endpoint, the package mirror and the area's test environment. A draft or push needs: the build passes, no base-passing unit test of the area fails on the head, the added tests pass. Base failures are listed in the decision summary. A base-passing test that fails is re-run once; if it then passes, it is listed as flaky for the QA healer. Otherwise nothing is pushed, the failures are reported and the digest lists the run.
 - **Hand-off:** the harness derives `files[]` from the workspace diff and validates it with the structured output. The write stage commits it byte for byte and never passes it to a model.
 
-In the read-only form you propose `proposed_files[]`; the harness applies it in this sandbox and runs the gate (see developer-change-contract).
+For now the gate runs after you, in its own job: you edit the workspace but can't build or test in it (see developer-change-contract).
 
 ## DEV check scripts
 
@@ -64,7 +64,7 @@ Re-runs each `tool_runs[]` entry with the base branch's `upkeep_tools` at its pi
 ### S-DEV-043 Generated code
 `generated` paths change only as the output of a `generators` entry. The generator check re-runs a generator (base declaration, head inputs) when a PR touches its `outputs`, or when a DEV agent PR changes its `inputs`. Head outputs that differ byte for byte from the re-run are a hand edit, which is blocked. A PR that changes only inputs is never a hand edit; the regeneration arrives in the implementing Developer PR. Where a stack doesn't commit generated code, `generated` is empty.
 
-In the read-only form you can't run a generator. Change its inputs, say which generator must run in `decision_summary`, and never write its outputs by hand.
+You can't run a generator. Change its inputs, say which generator must run in `decision_summary`, and never write its outputs by hand.
 
 ### S-DEV-044 Implementation status
 An AC is `implemented` once a merged PR declares it `full`, `partial` while merged PRs only declare it `partial`. A changed AC has a new ID and starts unimplemented. A revert withdraws its PR's declarations. So declare `full` only when the AC is fully built.

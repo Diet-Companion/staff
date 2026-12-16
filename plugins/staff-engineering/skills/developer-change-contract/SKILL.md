@@ -76,10 +76,11 @@ Never weaken a verification artifact to make a change pass (G3). A flag is a req
 
 ## The read-stage proposed change (S-DEV-021, S-DEV-042)
 
-You run read-only: Read, Glob, Grep. You cannot edit, build or run anything. You return a **proposed change** as JSON; you never edit through tools.
+You can't build or run anything. Your change reaches the harness in one of two forms:
 
-- **`proposed_files[] {path, op, from, content[]}`**: `op` is `add`, `modify`, `delete` or `rename`; `from` only for `rename`. `content` is the file's **full new content**, never a diff or a reference, as ordered chunks of at most 2,000 characters. Concatenated in order, the chunks are the file byte for byte. A `delete` has no content. Paths are repo-relative and normalised.
-- **After you:** the harness applies the proposal to a fresh checkout of the base in the work sandbox, builds it and runs the tests there (S-DEV-042). It then derives `files[]` from that workspace diff, never from your output, and checks each file: path in scope, the stack's parser accepts it, the secret scan passes, no binary content, the size limit. The write stage commits that `files[]` byte for byte (stage 2) or attaches it as a patch artifact (stage 1).
+- **Developer: the workspace.** Edit and write the files in your working directory. The harness derives every changed file from the difference with the base, so you never return file contents. `deleted_files[]` lists the repo-relative paths to remove, since no tool deletes; a move is a new file plus its old path there.
+- **`dev-upkeep`: `proposed_files[] {path, op, from, content[]}`**, read-only. `op` is `add`, `modify`, `delete` or `rename`; `from` only for `rename`. `content` is the file's **full new content**, never a diff or a reference, as ordered chunks of at most 2,000 characters. Concatenated in order, the chunks are the file byte for byte. A `delete` has no content. Paths are repo-relative and normalised.
+- **After you:** the harness applies the change to a fresh checkout of the base in the work sandbox, builds it and runs the tests there (S-DEV-042). It checks each file: path in scope, the stack's parser accepts it, the secret scan passes, no binary content, the size limit. The write stage commits that `files[]` byte for byte (stage 2) or attaches it as a patch artifact (stage 1).
 - **The sandbox gate:** a draft or push needs the build to pass, no unit test of the area that passes on the base to fail on the head, and your added tests to pass. Tests already failing on the base, and flaky tests, are listed by the harness. You can't run them, so reason about them from the code and the CI results you were given, and say what you could not verify.
 
 ## Stage-1 output (S-DEV-022) and load (S-DEV-024)
