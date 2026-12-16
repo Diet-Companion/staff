@@ -138,6 +138,7 @@ class InDocker(unittest.TestCase):
              "--allow", "api.anthropic.com", "--env", "T_PASSED", "--timeout", timeout, "--stdout", out,
              "--stderr", os.path.join(self.dir, "err"), "--", *command],
             capture_output=True, text=True, env={**os.environ, "T_PASSED": "1", "T_KEPT": "2"})
+        self.assertNotEqual(done.returncode, 125, done.stderr)                  # the container never ran: say why
         with open(out, encoding="utf-8") as fh:
             return done, fh.read()
 
