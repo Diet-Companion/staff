@@ -27,11 +27,14 @@ A ticket is **one behaviour the Owner could notice or an operator could check**,
 
 ## 3. Size
 
-The Developer's PR may have at most 1,000 changed lines, tests included, and a review has to read all of it. You can't see the code, so judge by the work the ACs describe:
-- **3 to 8 ACs** suit most tickets. The limit in `measures.limits` is a ceiling, not a target. Past 8, a ticket's sources may also be more than its review can read, and then the harness refuses the whole list.
-- **Fewer** when an AC brings something new to the product: a new screen, new stored data, a new outside service, or a new kind of calculation.
-- **More** when the ACs are small variations of one behaviour.
-- Don't split further than that. Every ticket costs a build, a review and a merge.
+The Developer's PR may have at most 1,000 changed lines, tests included. A bigger one is dropped, and the whole run is lost. You can't see the code, so estimate from the ACs *(starting values, from merged PRs)*:
+- **About 150 lines for each AC,** server, screen and tests together.
+- **About 300 more** for each thing the product doesn't have yet: a screen or a new part of one, stored data, a call to an outside service, a kind of calculation.
+- **Less** when ACs are small variations of one behaviour: count a group of those as one or two.
+
+**Aim for 600 to 800 lines.** That is 3 to 5 ACs for most tickets, and 1 to 3 when the ticket brings something new. Over 900, split it by behaviour. Under 400, join it to a neighbour, unless it stands on its own. The limit in `measures.limits` is a ceiling, never a target.
+
+When one AC alone is over the limit, leave it alone in its ticket and say so in `decision_summary`.
 
 ## 4. Order
 
