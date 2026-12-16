@@ -370,7 +370,7 @@ class SandboxTest(unittest.TestCase):
     def test_apply_refuses_escapes(self):
         repo = git_repo({"src/a.py": "a\n"})
         os.symlink("/tmp", os.path.join(repo, "src", "link"))
-        from work_sandbox import safe_target
+        from workspace import safe_target
         with self.assertRaises(HarnessError):
             safe_target(repo, "src/link/x.py")
         with self.assertRaises(HarnessError):

@@ -19,7 +19,6 @@ import re
 import shutil
 
 from common import HarnessError, load_json, run_main, write_json
-from work_sandbox import apply_files
 
 CHUNK = 2000        # the schema's chunk limit (S-DEV-021)
 MAX_CHUNKS = 50     # the schema's chunks per file
@@ -142,6 +141,37 @@ def fill(out, base, workspace):
         raise HarnessError("no_output", "a pr block is set but no file in the workspace changed")
     out["proposed_files"] = files
     return out
+
+
+def safe_target(repo, path):
+    """repo/path, refusing anything that resolves outside repo or through a symlink."""
+    root = os.path.realpath(repo)
+    parts = path.split("/")
+    cur = root
+    for part in parts:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            raise HarnessError("path_out_of_scope", "a proposed path goes through a symlink")
+    full = os.path.realpath(os.path.join(root, path))
+    if not full.startswith(root + os.sep):
+        raise HarnessError("path_out_of_scope", "a proposed path resolves outside the repo")
+    return full
+
+
+def apply_files(repo, files):
+    for f in files:
+        target = safe_target(repo, f["path"])
+        if f["op"] == "rename":
+            src = safe_target(repo, f["from"])
+            if os.path.isfile(src):
+                os.remove(src)
+        if f["op"] == "delete":
+            if os.path.isfile(target):
+                os.remove(target)
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8", newline="") as fh:
+            fh.write("".join(f["content"]))
 
 
 def prepare(product, out, data=None):

@@ -28,7 +28,8 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 from code_map import classify, matches
-from common import HarnessError, load_json, run_main, write_json
+from common import load_json, run_main, write_json
+from workspace import apply_files
 
 MAX_LINES = 1000          # S-DEV-010: raised from the 500 starting value by the human, 2026-11-26
 CMD_TIMEOUT = 15 * 60     # seconds per command
@@ -80,37 +81,6 @@ def is_expected(tid, expected):
         return True
     path, _, name = tid.partition("::")
     return any(e.partition("::")[0] == path and name.endswith(e.partition("::")[2]) for e in expected)
-
-
-def safe_target(repo, path):
-    """repo/path, refusing anything that resolves outside repo or through a symlink."""
-    root = os.path.realpath(repo)
-    parts = path.split("/")
-    cur = root
-    for part in parts:
-        cur = os.path.join(cur, part)
-        if os.path.islink(cur):
-            raise HarnessError("path_out_of_scope", "a proposed path goes through a symlink")
-    full = os.path.realpath(os.path.join(root, path))
-    if not full.startswith(root + os.sep):
-        raise HarnessError("path_out_of_scope", "a proposed path resolves outside the repo")
-    return full
-
-
-def apply_files(repo, files):
-    for f in files:
-        target = safe_target(repo, f["path"])
-        if f["op"] == "rename":
-            src = safe_target(repo, f["from"])
-            if os.path.isfile(src):
-                os.remove(src)
-        if f["op"] == "delete":
-            if os.path.isfile(target):
-                os.remove(target)
-            continue
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "w", encoding="utf-8", newline="") as fh:
-            fh.write("".join(f["content"]))
 
 
 def clean_line(line, root):

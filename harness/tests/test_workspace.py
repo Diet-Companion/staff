@@ -11,8 +11,7 @@ from helpers import FIXTURES, STAFF, run_cli
 from common import HarnessError
 from previous_draft import attach
 from validate_output import check_schema
-from work_sandbox import apply_files
-from workspace import CHUNK, MAX_CHUNKS, chunks, derive, fill, prepare
+from workspace import CHUNK, MAX_CHUNKS, apply_files, chunks, derive, fill, prepare
 
 SCHEMA = os.path.join(STAFF, "plugins", "staff-engineering", "schemas", "developer-output.schema.json")
 FEATURE = os.path.join(FIXTURES, "developer", "developer-feature.json")
