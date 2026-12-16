@@ -85,14 +85,14 @@ def changed_tests(repo, old, head, entry, pats):
         was = TestFile(ch["new"], text_lines(blob(repo, old, ch["old"])) or [], pats)
         now = TestFile(ch["new"], text_lines(blob(repo, head, ch["new"])) or [], pats)
         fresh = [t for tid, t in now.tests.items()
-                 if not (was.derivable and now.derivable) or tid not in was.tests or body(was, tid) != body(now, tid)]
+                 if not (was.derivable and now.derivable) or tid not in was.tests or test_code(was, tid) != test_code(now, tid)]
         if fresh:
             files[ch["new"]] = ch["old"]
             cites |= {c for t in fresh for c in t["cites"]}
     return files, cites
 
 
-def body(f, tid):
+def test_code(f, tid):
     """A test's code, comments left out, and its citations."""
     t = f.tests[tid]
     later = [x["line"] for x in f.tests.values() if x["line"] > t["line"]]
@@ -292,10 +292,12 @@ def details(title, head, lines):
 
 
 def render(r, pr, head, staff, run_url=""):
-    checked(r)
-    out = [MARKER, "### Mutation report (S-QA-060)", "",
-           "Report only: it blocks nothing. The script breaks the code of the operations under test in small ways and "
-           "checks whether the tests notice.", ""]
+    return f"{MARKER}\n### Mutation report (S-QA-060)\n\nReport only: it blocks nothing. " + body(checked(r), pr, head, staff, run_url)
+
+
+def body(r, pr, head, staff, run_url=""):
+    """The figures of a checked result, the same for the report and for the gate (staff-qa checks/mutation_gate.py)."""
+    out = ["The script breaks the code of the operations under test in small ways and checks whether the tests notice.", ""]
     if r["status"] == "measured":
         narrow, wide = share(r, ("handlers", "own")), share(r, scope.GROUPS)
         out += ["| Share caught by this PR's tests | |", "| --- | --- |",
@@ -349,6 +351,12 @@ def render(r, pr, head, staff, run_url=""):
     return "\n".join(out) + "\n"
 
 
+def check_names(pr, head, staff, run_url):
+    if not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (head, staff)) or not re.fullmatch(r"[1-9][0-9]{0,9}", pr) \
+            or not re.fullmatch(r"(https://github\.com/[\w./-]+)?", run_url):
+        raise HarnessError("input_invalid", "--pr, --head, --staff or --run-url has an unexpected format")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -387,9 +395,7 @@ def main():
         write_json(args.out, result)
         print(f"mutation report: {result['status']} {result['reason'] or ''}".rstrip())
         return
-    if not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (args.head, args.staff)) or not re.fullmatch(r"[1-9][0-9]{0,9}", args.pr) \
-            or not re.fullmatch(r"(https://github\.com/[\w./-]+)?", args.run_url):
-        raise HarnessError("input_invalid", "--pr, --head, --staff or --run-url has an unexpected format")
+    check_names(args.pr, args.head, args.staff, args.run_url)
     with open(args.out, "w", encoding="utf-8") as fh:
         fh.write(render(load_json(args.path, "artifact_missing"), args.pr, args.head, args.staff, args.run_url))
 
