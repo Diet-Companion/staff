@@ -15,6 +15,8 @@ identities:
     - 360844771               # diet-companion-qa[bot]
   staff-review:               # the shared reviewer
     - 359872956               # diet-companion-reviewer[bot]
+  staff-planning:             # the ticket writer (S-GEN-084)
+    - 370030387               # diet-companion-planning[bot]
   recorder:                   # the record level's ledger writer app (S-DEVOPS-059)
     - 365502996               # diet-companion-ledger-writer[bot]
   improver: []
