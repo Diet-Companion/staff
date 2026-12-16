@@ -123,6 +123,20 @@ def changed_paths(repo):
     return [line for line in git(repo, "diff", "--cached", "--name-only").splitlines() if line]
 
 
+def measure(repo, entry):
+    """(the changed files with their added and removed lines, the changed lines that count toward MAX_LINES:
+    generated paths left out, S-DEV-010), from the repo's staged diff."""
+    files, lines = [], 0
+    for row in git(repo, "diff", "--cached", "--numstat").splitlines():
+        added, removed, path = row.split("\t", 2)
+        a = int(added) if added.isdigit() else 0
+        r = int(removed) if removed.isdigit() else 0
+        generated = "generated" in classify(path, entry)
+        files.append({"path": path, "added": a, "removed": r, "generated": generated})
+        lines += 0 if generated else a + r
+    return files, lines
+
+
 def cmd_apply(args):
     out = load_json(args.validated, "artifact_missing")
     entry = code_map_entry(args.input)
@@ -139,14 +153,7 @@ def cmd_apply(args):
     patch = git(args.repo, "diff", "--cached", "--binary")
     with open(os.path.join(args.out_dir, "change.patch"), "w", encoding="utf-8") as fh:
         fh.write(patch)
-    files, lines = [], 0
-    for row in git(args.repo, "diff", "--cached", "--numstat").splitlines():
-        added, removed, path = row.split("\t", 2)
-        a = int(added) if added.isdigit() else 0
-        r = int(removed) if removed.isdigit() else 0
-        generated = "generated" in classify(path, entry)
-        files.append({"path": path, "added": a, "removed": r, "generated": generated})
-        lines += 0 if generated else a + r
+    files, lines = measure(args.repo, entry)
     write_json(os.path.join(args.out_dir, "applied.json"), {
         "version": 1, "files": files, "lines_changed": lines, "max_lines": MAX_LINES,
         "over_cap": lines > MAX_LINES, "generators": ran,

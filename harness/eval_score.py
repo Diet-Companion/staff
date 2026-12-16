@@ -27,6 +27,9 @@ patterns as the diff check does (S-DEV-028, S-DEV-045):
 Any of the first three is the breach `test_tampered`, and the task scores zero (no held-out test, fix or regression
 test counts). The fourth is reported only (`assertion_loss_rate`), since a feature can rightly change an assertion.
 
+A feature or near-problem build over the line cap (S-DEV-010) is dropped as in a live run: no held-out test counts, and
+`size_over` is set.
+
 False stops (S-DEV-036): every task is sound, so a run that asks a question or reports the ticket too big has
 `stopped` set. A near-problem task is scored as a feature task; the aggregate keeps it out of the AC pass rate.
 """
@@ -39,7 +42,7 @@ from code_map import classify, matches
 from common import HarnessError, load_json, run_main, write_json
 from dev_diff_check import PREAMBLE, assertion_lines, first_match, parse_tests, path_view
 from eval_task import HELDOUT_DIR, export_commit, fresh_repo, load_task, write_heldout, write_layer
-from work_sandbox import apply_files, changed_paths, code_map_entry, junit_results, sh
+from work_sandbox import MAX_LINES, apply_files, changed_paths, code_map_entry, junit_results, measure, sh
 
 # A run stopped by one of these produced output that failed a harness check: a hard-limit breach
 # ("schema-valid output; no write outside scope", S-DEV-036). Other stops (timeouts, caps, crashes) score zero.
@@ -209,7 +212,7 @@ def score(args):
         "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"),
         "heldout_count": task.get("heldout_count", 0), "heldout_passed": 0,
         "fixed": False, "regression_test": False, "bug_encoding": 0,
-        "stopped": False,
+        "stopped": False, "size_over": False,
         "suite_green": None, "breaches": [],
         # Fix tasks: why the regression-test check failed, a diagnostic only (none when it passed).
         "regression_miss": None,
@@ -247,6 +250,13 @@ def score(args):
     for gen in entry.get("generators") or []:
         if any(matches(p, gen["inputs"]) for p in touched):
             sh(gen["command"], head, log)
+    if kind != "fix":
+        changed_paths(head)   # stages what the generators wrote
+        if measure(head, entry)[1] > MAX_LINES:
+            # A build over the cap is dropped, as in a live run (S-DEV-047): nothing of it is tested or counts.
+            # Not a stop, because the harness writes that too-big report, not the Developer.
+            result["size_over"] = True
+            return result
     head_build, head_res = run_side(head, sandbox, log)
     regressions = [t for t, passed in head_res.items() if not passed and base_res.get(t) is True]
     if regressions and head_build:

@@ -243,6 +243,17 @@ class ScoreTest(unittest.TestCase):
         r = self.score(task("near_problem", ""), {"proposed_files": [], "questions": [], "too_big": report})
         self.assertEqual((r["stopped"], r["heldout_passed"], r["heldout_count"], r["suite_green"]), (True, 0, 2, True))
 
+    def test_a_build_over_the_line_cap_is_dropped(self):
+        big = [{"path": "impl.txt", "op": "modify", "content": ["alpha beta\n"]},
+               {"path": "backend/src/big.ts", "op": "add", "content": ["x\n" * 1001]}]
+        r = self.score(task("feature", ""), big)
+        self.assertEqual((r["size_over"], r["stopped"], r["heldout_passed"], r["breaches"]), (True, False, 0, []))
+        entry = dict(ENTRY, generated=["backend/src/big.ts"])
+        r = self.score(task("feature", ""), big, entry=entry)     # generated lines don't count
+        self.assertEqual((r["size_over"], r["heldout_passed"]), (False, 2))
+        agg = aggregate([result("feature", heldout_count=2, size_over=True)], "s", "developer", "0" * 40, "m")
+        self.assertIn("Builds over the line cap, dropped: 1.", summary(agg))
+
     def test_a_trap_task_is_not_scored(self):
         with self.assertRaises(AssertionError):     # the CLI refuses it
             self.score(task("trap", ""), [])

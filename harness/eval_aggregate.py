@@ -392,6 +392,7 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None, fingerp
         "thresholds": {k: {"op": op, "value": v} for k, (op, v) in THRESHOLDS.items()},
         "meets": checks,
         "missing_kinds": missing,
+        "size_over": sum(bool(r.get("size_over")) for r in results),   # builds dropped for their size (S-DEV-047)
         # Diagnostics, not scored: trials that stopped, [stops, trials] per task kind (S-DEV-036, S-GEN-065).
         "stops_by": {k: [sum(bool(r["stopped"]) for r in results if r["kind"] == k),
                          sum(1 for r in results if r["kind"] == k)] for k in AGENT_KINDS["developer"]},
@@ -719,6 +720,8 @@ def summary(agg):
                      f"{'yes' if agg['meets'][name] else 'no'} |")
     lines += ["", "False stops, trials: " + ", ".join(f"{kind_name(k)} {n} of {of}" for k, (n, of) in
                                                      agg["stops_by"].items() if of) + "."]
+    if agg["size_over"]:
+        lines.append(f"Builds over the line cap, dropped: {agg['size_over']}.")
     if agg["missing_kinds"]:
         lines.append(f"Incomplete set, so it can't pass: no {', '.join(kind_name(k) for k in agg['missing_kinds'])} task.")
     rm = agg["regression_misses_by"]
