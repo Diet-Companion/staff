@@ -6,6 +6,7 @@ from verdict_record import VERDICT_LINE
 
 PLAN_TAG = "staff-plan:v1"
 PLAN_BLOCK = re.compile(r"<!-- staff-plan:v1\n(\{.*?\})\n-->", re.S)
+TICKET_BLOCK = re.compile(r"<!-- staff-ticket:v1\n(\{.*?\})\n-->", re.S)       # ticket_list.ticket_body
 PLAN_ID = re.compile(r"PL-([1-9][0-9]{0,5})")
 
 
@@ -39,7 +40,8 @@ def next_plan(comments, app_ids):
 
 
 def approved(comments, app_ids, lines):
-    """(block, whether its comment was edited) of the latest approved list, or (None, False). `lines`: start_gate.operator_lines.
+    """(block, whether its comment was edited, approval time) of the latest approved list, or (None, False, None).
+    `lines`: start_gate.operator_lines.
 
     The last verdict after a list was posted stands. An edit before the approval makes the approval void. After one, the list
     still counts, so no older list takes its place, but nothing may start from it (S-GEN-080, Edited plan comments)."""
@@ -48,5 +50,5 @@ def approved(comments, app_ids, lines):
                 if m and m.group(1) == f"PL-{n}" and at >= c["created_at"]]
         edited = c["updated_at"] != c["created_at"]
         if said and said[-1][1] == "confirmed" and not (edited and c["updated_at"] <= said[-1][0]):
-            return block, edited
-    return None, False
+            return block, edited, said[-1][0]
+    return None, False, None

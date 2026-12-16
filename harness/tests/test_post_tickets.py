@@ -69,7 +69,7 @@ class Post(unittest.TestCase):
         return ticket_plan.plans(self.hub.comments, {APP})[-1][2]
 
     def approved(self):
-        block, edited = ticket_plan.approved(self.hub.comments, {APP}, operator_lines(self.hub.comments, {OPERATOR}))
+        block, edited, _ = ticket_plan.approved(self.hub.comments, {APP}, operator_lines(self.hub.comments, {OPERATOR}))
         return block and block["id"], edited
 
     def test_the_list_names_the_tickets_it_opened(self):
