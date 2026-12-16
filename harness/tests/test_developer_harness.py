@@ -69,7 +69,9 @@ def product():
                                                     "acceptance_criteria": [{"id": "REQ-021/AC-001"}]}))
     write(d, "architecture/system/quality/QAS-001.md", fm({"id": "QAS-001", "status": "accepted", "req": "REQ-020"}))
     write(d, "architecture/system/interfaces/IF-002.md", fm({"id": "IF-002", "versions": [
-        {"version": "1.0.0", "status": "approved"}, {"version": "1.1.0", "status": "draft"}]}))
+        {"version": "1.0.0", "status": "approved"}, {"version": "1.1.0", "status": "draft"},
+        {"version": "0.8.0", "status": "replaced", "replacement": "IF-002@0.9.0"},
+        {"version": "0.9.0", "status": "replaced", "replacement": "IF-002@1.0.0"}]}))
     write(d, "architecture/system/adr/ADR-003.md", fm({"id": "ADR-003", "status": "accepted"}))
     write(d, "knowledge/rules/orders/R-004.md", fm({"id": "R-004", "status": "active"}))
     return d
@@ -126,6 +128,10 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual((status, d["acs"]), ("ready", ["REQ-012/AC-001", "REQ-012/AC-002"]))
         status, d = self.check("implement", "REQ-014")  # `quality: {none: ...}` links no quality requirement
         self.assertEqual((status, d["blockers"]), ("ready", []))
+
+    def test_a_replaced_version_reaches_the_agent_as_its_replacement(self):
+        status, d = self.check("implement", "REQ-012/AC-001 against IF-002@0.8.0 and IF-002@1.0.0")
+        self.assertEqual((status, d["interfaces"]), ("ready", ["IF-002@1.0.0"]))
 
     def test_waiting(self):
         for body, hint in (("REQ-012/AC-003", "retired"), ("REQ-013/AC-001", "not ready"), ("REQ-099/AC-001", "exist"),

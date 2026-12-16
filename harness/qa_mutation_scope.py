@@ -24,7 +24,7 @@ import yaml
 
 import mutation
 from code_map import matches
-from common import HarnessError
+from common import HarnessError, current_version
 from dev_bundle import front_matter
 from dev_diff_check import git
 
@@ -117,8 +117,10 @@ def interface_versions(repo, iid=None):
 
 
 def spec_routes(repo, iid, version):
-    """{operation ID: (method, path)} of one interface version's spec; empty when it can't be read."""
-    spec = next((v.get("spec") for v in interface_versions(repo, iid).get(iid, []) if v.get("version") == version), None)
+    """{operation ID: (method, path)} of one interface version's spec, or of its replacement's (S-ARCH-062);
+    empty when it can't be read."""
+    records = {iid: {"versions": interface_versions(repo, iid).get(iid, [])}}
+    spec = (current_version(records, iid, version) or {}).get("spec")
     if not isinstance(spec, str) or ".." in spec.split("/") or not spec.startswith("architecture/"):
         return {}
     try:

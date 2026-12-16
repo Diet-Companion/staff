@@ -14,7 +14,7 @@ The readiness rules, until the BA and ARCH trace matrices exist:
   the whole body counts. A range (`AC-019 to AC-025`) blocks: each AC is named in full. Each requirement is `ready`, each AC exists and
   is not retired. Each such requirement, and each quality requirement it lists, has an
   accepted QAS (its design isn't pending, S-ARCH-015). Each interface version the ticket
-  names (`IF-n@x.y.z`) is approved or deprecated.
+  names (`IF-n@x.y.z`) is approved or deprecated. A replaced version is read as its replacement (S-ARCH-062).
 - implement with `Kind: refactor`: an operator ticket is the driver; no AC is needed.
 - fix: the ticket names a target: a live AC, an active rule, or a constraint of an
   accepted ADR (S-DEV-007).
@@ -29,7 +29,7 @@ import re
 import yaml
 
 from code_map import load_code_map
-from common import HarnessError, load_json, run_main, write_json
+from common import HarnessError, current_version, load_json, run_main, write_json
 
 KINDS = ("implement", "fix", "bootstrap")
 AREA_RE = re.compile(r"(?im)^[\s>*_-]*area[\s*_]*:[\s*_]*`?([a-z0-9][a-z0-9-]{0,63})`?")
@@ -132,14 +132,17 @@ def readiness(truth, kind, body, operator):
                 ok |= (truth["arch"].get(t.split("/")[0]) or {}).get("status") == "accepted"
         if not ok:
             blockers.append("the ticket names no live target: a ready AC, an active rule or an accepted ADR constraint")
+    current = []
     for v in versions:
         iid, num = v.split("@")
-        found = [x for x in (truth["arch"].get(iid) or {}).get("versions") or [] if isinstance(x, dict)
-                 and x.get("version") == num]
-        if not found or found[0].get("status") not in ("approved", "deprecated"):
+        entry = current_version(truth["arch"], iid, num)
+        live = f"{iid}@{entry['version']}" if entry else v
+        if live not in current:
+            current.append(live)
+        if not entry or entry.get("status") not in ("approved", "deprecated"):
             blockers.append(f"{v} is not an approved or deprecated interface version (S-ARCH-011)")
     status = "waiting" if blockers else "ready"
-    return status, {"work": work, "acs": acs, "reqs": reqs, "interfaces": versions, "blockers": blockers}
+    return status, {"work": work, "acs": acs, "reqs": reqs, "interfaces": current, "blockers": blockers}
 
 
 def bundle(data, product_dir, code_map, areas):

@@ -48,7 +48,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from code_map import classify, load_code_map
-from common import HarnessError, run_main, write_json
+from common import HarnessError, current_version, run_main, write_json
 from dev_diff_check import changed_files, git, merge_base
 from render_comment import esc
 from validate_output import CITE_RE
@@ -205,9 +205,8 @@ def check_declared(block, truth, fail):
                 fail("declared", f"{ac}: {qid} has no accepted QAS, so the design is pending (S-ARCH-015)")
     for v in block["implements"]:
         iid, num = v.split("@")
-        found = [x for x in (truth["arch"].get(iid) or {}).get("versions") or []
-                 if isinstance(x, dict) and x.get("version") == num]
-        if not found or found[0].get("status") not in ("approved", "deprecated"):
+        entry = current_version(truth["arch"], iid, num)
+        if not entry or entry.get("status") not in ("approved", "deprecated"):
             fail("declared", f"{v} isn't an approved or deprecated interface version (S-ARCH-011)")
 
 

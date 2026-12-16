@@ -95,6 +95,34 @@ class CitationScanTest(unittest.TestCase):
                 self.assertEqual([(f["check"], f["id"]) for f in result["failures"]], [(check, cid)])
                 self.git("reset", "-q", "--hard", self.base)
 
+    def replaced(self, replacement="IF-001@1.0.0", status="approved", spec="architecture/system/interfaces/IF-001/new.json"):
+        """The base gets a replaced version 0.5.0 whose replacement has a spec file."""
+        self.base = self.commit({
+            "architecture/system/interfaces/IF-001/IF-001.md":
+                f"---\nid: IF-001\nversions:\n  - {{version: 0.5.0, status: replaced, replacement: {replacement}, spec: gone.json}}\n"
+                f"  - {{version: 1.0.0, status: {status}, spec: {spec}}}\n---\n",
+            "architecture/system/interfaces/IF-001/new.json":
+                '{"paths": {"/log": {"get": {"operationId": "getDayLog"}}}, "components": {"schemas": {"DayLog": {"enum": ["day.closed"]}}}}'})
+
+    def checks(self, *cites):
+        result = self.scan({"backend/src/new.test.ts": test_file(*cites)})
+        self.git("reset", "-q", "--hard", self.base)
+        return [f["check"] for f in result["failures"]]
+
+    def test_a_replaced_version_is_read_as_its_replacement(self):
+        self.replaced()
+        self.assertEqual(self.checks("IF-001@0.5.0", "IF-001@0.5.0#getDayLog", "IF-001@0.5.0#DayLog", "IF-001@0.5.0#day.closed"), [])
+        self.assertEqual(self.checks("IF-001@0.5.0#oldLog"), ["retired"])
+
+    def test_a_replacement_that_cannot_stand_in_fails(self):
+        for kw, check in (({"replacement": "IF-001@9.0.0"}, "missing"), ({"replacement": "IF-002@1.0.0"}, "missing"),
+                          ({"replacement": "null"}, "missing"), ({"replacement": "IF-001@0.5.0"}, "missing"),
+                          ({"status": "retired"}, "retired"), ({"spec": "architecture/lost.json"}, "retired"),
+                          ({"spec": "architecture/../x.json"}, "retired")):
+            with self.subTest(kw=kw):
+                self.replaced(**kw)
+                self.assertEqual(self.checks("IF-001@0.5.0#getDayLog"), [check])
+
     def test_other_forms_are_notes_and_only_added_test_lines_count(self):
         result = self.scan({
             "backend/src/new.test.ts": test_file("A-043", "ADR-013", "INT-002#T7/T8"),

@@ -30,7 +30,10 @@ TRUTH = {
     "rules": {"R-001": {"id": "R-001", "status": "active"}},
     "arch": {"IF-001": {"id": "IF-001", "versions": [{"version": "1.0.0", "status": "retired"},
                                                      {"version": "2.0.0", "status": "deprecated"},
-                                                     {"version": "2.1.0", "status": "approved"}]}},
+                                                     {"version": "2.1.0", "status": "approved"},
+                                                     {"version": "0.1.0", "status": "replaced", "replacement": "IF-001@0.2.0"},
+                                                     {"version": "0.2.0", "status": "replaced", "replacement": "IF-001@2.1.0"},
+                                                     {"version": "0.3.0", "status": "replaced", "replacement": "IF-001@1.0.0"}]}},
 }
 FILE = "tests/api/meals.api.test.ts"
 SUPPORT = "tests/api/support/api.ts"
@@ -141,10 +144,13 @@ class AddedTests(QaDiffCase):
                 self.assertIn("conventions.cites_missing", self.codes(result)[1])
 
     def test_a_citation_that_is_not_live_is_blocked(self):
-        for cid in ("REQ-002/AC-001", "REQ-001/AC-003", "REQ-001/AC-099", "R-009", "IF-001@1.0.0#x", "nonsense"):
+        for cid in ("REQ-002/AC-001", "REQ-001/AC-003", "REQ-001/AC-099", "R-009", "IF-001@1.0.0#x", "IF-001@0.3.0#x", "nonsense"):
             with self.subTest(cid=cid):
                 result = self.check({"tests/api/new.api.test.ts": NEW.replace("R-001", cid)})
                 self.assertEqual(self.codes(result), ([], ["conventions.cite_not_ready"]))
+
+    def test_a_replaced_version_may_be_cited(self):
+        self.assertClean(self.check({"tests/api/new.api.test.ts": NEW.replace("R-001", "IF-001@0.1.0#x")}))
 
     def test_a_deprecated_version_may_be_cited(self):
         self.assertClean(self.check({"tests/api/new.api.test.ts": NEW.replace("R-001", "IF-001@2.0.0#x")}))
