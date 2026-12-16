@@ -3,10 +3,12 @@ the size cap. Output: what base code sets itself, what it refuses, and the comme
 import argparse
 import json
 import os
+import re
 import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import prepare_agent
 import render_ticket_review as V
 import run_record
 import ticket_review as T
@@ -272,6 +274,25 @@ class Comment(Reviewed):
         text, block = self.render()
         self.assertIn("CMP-001, the constraints of ADR-002", text)
         self.assertEqual(block["not_compared"], self.meta["not_compared"])
+
+
+class Prompt(unittest.TestCase):
+    def test_the_checklist_and_the_schema_agree(self):
+        prompt, tools = prepare_agent.build_prompt(
+            os.path.join(STAFF, "plugins/staff-review/agents/reviewer.md"), os.path.join(STAFF, "plugins"),
+            ["staff-review:review-ticket"], contract="reviewer-ticket")
+        self.assertEqual(tools, ["Glob", "Grep", "Read"])
+        self.assertNotIn("head_dir", prompt.split("# Preloaded skill `staff-review:review-ticket`")[1])
+        rows = {cells[1]: set(re.findall(r"`([a-z_]+)`", cells[-2])) for cells in
+                ([c.strip() for c in l.split("|")] for l in prompt.splitlines() if l.startswith("| TR-"))}
+        codes = {b["if"]["properties"]["checklist_id"]["const"]: b["then"]["properties"]["classification"]
+                 for b in SCHEMA["$defs"]["finding"]["allOf"][1:]}
+        self.assertEqual(rows, {k: set(v.get("enum") or [v["const"]]) for k, v in codes.items()})
+
+    def test_the_cli_schema_keeps_the_rules_on_findings(self):
+        cli = prepare_agent.cli_schema(SCHEMA)
+        self.assertEqual(cli["required"], ["verdict", "findings", "read", "operations_checked"])
+        self.assertEqual(len(cli["$defs"]["finding"]["allOf"]), 6)
 
 
 del Selection  # only a base class here; its own tests run in test_review_selection.py
