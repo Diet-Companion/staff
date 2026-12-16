@@ -32,6 +32,7 @@ RAISES = {
         "not_ready", "kind_mismatch", "duplicate_id", "path_out_of_scope", "citation_missing", "cite_invalid",
         "unknown_reference", "case_clash"),
     **{f"reviewer/{t}": _REVIEWER for t in ("requirements", "architecture", "code", "tests", "pipeline")},
+    "reviewer/ticket": _ENVELOPE + ("unknown_reference",),                      # ticket_review.py check
 }
 
 # Reasons a role's code list names differently. Everything else is staff-core's common code.

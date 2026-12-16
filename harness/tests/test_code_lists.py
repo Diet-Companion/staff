@@ -196,7 +196,7 @@ class CodeListTest(unittest.TestCase):
         checklists = self.lists["staff-review"]["checklists"]
         want = {"reviewer/requirements": ["blocker", "major", "minor"], "reviewer/tests": ["blocker", "major", "minor"],
                 "reviewer/architecture": ["major", "minor"], "reviewer/code": ["major", "minor"],
-                "reviewer/pipeline": ["major", "minor"]}
+                "reviewer/pipeline": ["major", "minor"], "reviewer/ticket": ["blocker", "major", "minor"]}
         self.assertEqual(want, {k: list(v["severities"]) for k, v in checklists.items()})
 
 

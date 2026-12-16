@@ -14,7 +14,8 @@
     "reviewer/architecture",
     "reviewer/code",
     "reviewer/tests",
-    "reviewer/pipeline"
+    "reviewer/pipeline",
+    "reviewer/ticket"
   ],
   "checklists": {
     "reviewer/requirements": {
@@ -360,6 +361,55 @@
         "major": {},
         "minor": {}
       }
+    },
+    "reviewer/ticket": {
+      "refs": [
+        "S-BA-058",
+        "S-BA-066"
+      ],
+      "items": {
+        "TR-1": {
+          "classifications": {
+            "constraint": {},
+            "interface": {},
+            "component": {},
+            "impossible": {}
+          }
+        },
+        "TR-2": {
+          "classifications": {
+            "ac": {},
+            "rule": {},
+            "design": {},
+            "operator_decision": {},
+            "sources_conflict": {}
+          }
+        },
+        "TR-3": {
+          "classifications": {
+            "conflict": {},
+            "overlap": {},
+            "order": {}
+          }
+        },
+        "TR-4": {
+          "classifications": {
+            "solution_named": {}
+          }
+        },
+        "TR-5": {
+          "classifications": {
+            "missing": {},
+            "ambiguous": {},
+            "untestable": {}
+          }
+        }
+      },
+      "severities": {
+        "blocker": {},
+        "major": {},
+        "minor": {}
+      }
     }
   },
   "refusals": {
@@ -448,6 +498,20 @@
         },
         "finding_id_not_derived": {
           "scope": "output"
+        }
+      }
+    },
+    "reviewer/ticket": {
+      "agents": [
+        "reviewer/ticket"
+      ],
+      "refs": [
+        "S-BA-058",
+        "S-BA-059"
+      ],
+      "codes": {
+        "ba.read_unverified": {
+          "scope": "item"
         }
       }
     }
