@@ -1,0 +1,188 @@
+"""Post the ticket writer's checked list (S-GEN-084, S-GEN-080): its tickets, then one comment on the feature's ticket. No model.
+
+It runs in the write job, with the staff-planning app's token, on ticket_list.py's validated output only.
+
+  1. Each ticket is opened in the list's order, so a ticket can name the ones it comes after by number. Its version is the
+     hash of the title and body GitHub gives back: that is the text the start gate will read (S-GEN-085).
+  2. The comment shows the list and holds it as a `staff-plan:v1` block: per step the ticket, its version, its ACs and the
+     tickets it waits for. Its `PL-n` is the next after the highest on the feature's ticket. Defect items (`D-n`) and
+     design requests (`DR-n`) are in the `staff-items:v1` block every agent uses. An answer with every AC held has no list.
+  3. Open tickets of this feature that the app opened and that neither this list nor the approved one names are closed:
+     leftovers of a failed run or of a list that was turned down. A run that posts no list closes nothing.
+
+A run that stops between 1 and 3 leaves tickets that no list names. They can't be built (S-GEN-085), and the next run
+closes them. Model text is escaped as in render_comment.py (S-SEC-002).
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+
+from common import HarnessError, load_json, run_main, write_json
+from item_ids import highest
+from render_comment import FOOTER_FORMATS, MAX_COMMENT_CHARS, attribution, esc, footer, hidden_block, ids, items_block, quote
+from render_review import UNQUALIFIED
+from review_selection import ticket_version
+from start_gate import operator_lines
+from ticket_list import TICKET_TAG, ticket_body
+from ticket_plan import PLAN_TAG, approved, blocks, next_plan
+
+AGENT = "ticket-writer"
+TICKET_BLOCK = re.compile(r"<!-- " + re.escape(TICKET_TAG) + r"\n(\{.*?\})\n-->", re.S)
+
+
+def gh(method, path, payload=None):
+    cmd = ["gh", "api", "-X", method, path, *(["--input", "-"] if payload is not None else [])]
+    try:
+        out = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120,
+                             input=None if payload is None else json.dumps(payload)).stdout
+        return json.loads(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise HarnessError("render_failed", f"gh api {method} {path.split('?')[0]} failed") from None
+
+
+def pages(api, path):
+    out, n = [], 1
+    while True:
+        page = api("GET", f"{path}{'&' if '?' in path else '?'}per_page=100&page={n}")
+        out += page
+        if len(page) < 100:
+            return out
+        n += 1
+
+
+def open_tickets(data, api, repo):
+    """[(ticket, number, version)], opened in order."""
+    out, numbers = [], {}
+    for t in data["tickets"]:
+        body = ticket_body(t, area=data["area"], feature=data["feature"], after=[numbers[k] for k in t["after"]])
+        issue = api("POST", f"repos/{repo}/issues", {"title": " ".join(t["title"].split()), "body": body})
+        numbers[t["key"]] = issue["number"]
+        out.append((t, issue["number"], ticket_version(issue["title"], issue["body"])))
+    return out
+
+
+def numbered(data, comments):
+    """({the answer's item key: its D-n or DR-n}, the defect items and design requests for the block)."""
+    seen, real, lists = highest(c.get("body") for c in comments), {}, {}
+    for name, prefix, field in (("defect_items", "D", "kind"), ("design_requests", "DR", "need")):
+        for n, item in enumerate(data[name], start=seen[prefix] + 1):
+            real[item["key"]] = f"{prefix}-{n}"
+            lists.setdefault(name, []).append({"id": f"{prefix}-{n}", "target": item["target"], field: item[field]})
+    return real, lists
+
+
+def plan_block(plan, data, opened, real, args):
+    number = {t["key"]: n for t, n, _ in opened}
+    return hidden_block(PLAN_TAG, {
+        "schema": PLAN_TAG, **attribution(AGENT, data["area"]), "id": plan, "phase": "build", "feature": data["feature"],
+        "steps": [{"ticket": n, "version": v, "acs": t["acs"], "after": [number[k] for k in t["after"]],
+                   "fields": {k: t[k] for k in ("title", "goal", "left_out", "designs", "decisions")}} for t, n, v in opened],
+        "held": [{"ac": h["ac"], "items": [real[k] for k in h["items"]]} for h in data["held"]],
+        "product_sha": data["product_sha"], "run_id": args.run_id, "staff_sha": args.staff_sha})
+
+
+def render_items(data, real):
+    out = []
+    for name, title, kind, text, who in (("defect_items", "Requirement problems", "kind", "text", "the Analyst"),
+                                         ("design_requests", "Design problems", "need", "missing", "the Architect")):
+        if data[name]:
+            out += [f"#### {title}, for {who}", ""]
+        for item in data[name]:
+            holds = [h["ac"] for h in data["held"] if item["key"] in h["items"]]
+            out += [f"**{real[item['key']]}** · {esc(item[kind])} · {esc(item['target'])} · Holds: {ids(holds)}", "", quote(item[text]), "",
+                    f"Evidence: {ids(item['evidence_refs'])}", ""]
+    if out:
+        first = next(iter(real.values()))
+        out += [f"To accept or reject a problem, comment a line like `verdict {first}: confirmed` or `verdict {first}: rejected`.", ""]
+    return out
+
+
+def render(plan, data, opened, real, lists, args):
+    number = {t["key"]: n for t, n, _ in opened}
+    title = f"ticket list {plan}, {len(opened)} tickets" if opened else "no tickets, every criterion is held"
+    out = [f"### Ticket writer: {title}", "", UNQUALIFIED, "", "#### Decide first", "", quote(data["decision_summary"]), ""]
+    if opened:
+        out += ["#### Tickets, in order", "", "| Ticket | Builds | ACs | Comes after |", "| --- | --- | --- | --- |"]
+        out += [f"| #{n} | {esc(t['title'])} | {ids(t['acs'])} | {', '.join(f'#{number[k]}' for k in t['after']) or 'nothing'} |" for t, n, _ in opened]
+        out += ["", f"To approve the whole list, comment this line: `verdict {plan}: confirmed`", "",
+                "Nothing is built before that. A ticket edited after this comment needs a new list.", ""]
+    out += render_items(data, real)
+    if data["split_links"]:
+        key = lambda s: ", ".join(f"#{number[k]}" for k in s["tickets"])
+        out += ["<details><summary>Rules that more than one ticket builds on</summary>", "",
+                *(f"- {esc(s['rule'])}: {key(s)}" for s in data["split_links"]), "", "</details>", ""]
+    if data["built"]:
+        out += [f"Built already, so in no ticket: {ids(data['built'])}.", ""]
+    if data["left_out_sources"]:
+        out += [f"The input was too big, so the ticket writer didn't see: {ids(data['left_out_sources'])}.", ""]
+    out += [footer(args), ""] + ([plan_block(plan, data, opened, real, args), ""] if opened else [])
+    if lists:
+        out += [items_block(AGENT, data["area"], [], args, **lists), ""]
+    return "\n".join(out)
+
+
+def leftovers(api, repo, feature, app_ids, keep):
+    """The app's open tickets for this feature that no list to keep names."""
+    return [i["number"] for i in pages(api, f"repos/{repo}/issues?state=open")
+            if "pull_request" not in i and (i.get("user") or {}).get("id") in app_ids and i["number"] not in keep
+            and any(b.get("feature") == feature for b in blocks(TICKET_BLOCK, i.get("body")))]
+
+
+def post(data, api, args, app_ids, operator_ids):
+    """{"comment_url", "plan", "tickets", "closed"}."""
+    repo, _, issue = data["feature"].partition("#")
+    thread = f"repos/{repo}/issues/{int(issue)}/comments"
+    comments = pages(api, thread)
+    plan = next_plan(comments, app_ids) if data["tickets"] else None
+    real, lists = numbered(data, comments)
+
+    def text(opened):
+        out = render(plan, data, opened, real, lists, args)
+        if len(out) > MAX_COMMENT_CHARS:
+            raise HarnessError("render_too_large", f"the list has {len(out)} chars > {MAX_COMMENT_CHARS}")
+        return out
+
+    text([(t, 9_999_999, "0" * 64) for t in data["tickets"]])           # too long, or not renderable: before any ticket is opened
+    opened = open_tickets(data, api, repo)
+    url = api("POST", thread, {"body": text(opened)})["html_url"]
+    closed = []
+    if opened:
+        counts, _ = approved(comments, app_ids, operator_lines(comments, operator_ids))
+        keep = {n for _, n, _ in opened} | {s["ticket"] for s in (counts or {"steps": []})["steps"]}
+        closed = leftovers(api, repo, data["feature"], app_ids, keep)
+    for n in closed:
+        api("PATCH", f"repos/{repo}/issues/{n}", {"state": "closed", "state_reason": "not_planned"})
+    return {"comment_url": url, "plan": plan, "tickets": [n for _, n, _ in opened], "closed": closed}
+
+
+def main():
+    from contract import load_identities, load_operator_ids
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--in", dest="path", required=True, help="ticket_list.py check's validated list")
+    ap.add_argument("--identities", required=True, help="staff governance/identities.yml")
+    ap.add_argument("--operators", required=True, help="staff governance/operators.yml")
+    ap.add_argument("--out", required=True, help="what was posted, for the run record")
+    ap.add_argument("--run-id", required=True)
+    ap.add_argument("--run-url", default="")
+    ap.add_argument("--stage", type=int, default=1)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--staff-sha", required=True)
+    args = ap.parse_args()
+    for name, rx in FOOTER_FORMATS.items():
+        if getattr(args, name) and not rx.fullmatch(getattr(args, name)):
+            raise HarnessError("render_failed", f"--{name.replace('_', '-')} has an unexpected format")
+    data = load_json(args.path, "artifact_missing")
+    if data.get("agent") != AGENT:
+        raise HarnessError("render_failed", "not a ticket list")
+    app_ids = load_identities(args.identities).get("staff-planning")
+    if not app_ids:
+        raise HarnessError("contract_invalid", "identities.yml names no staff-planning account")
+    done = post(data, gh, args, app_ids, load_operator_ids(args.operators))
+    write_json(args.out, done)
+    print(f"posted {done['plan'] or 'hand-offs only'}: {len(done['tickets'])} tickets opened, {len(done['closed'])} closed")
+
+
+if __name__ == "__main__":
+    run_main(main)
