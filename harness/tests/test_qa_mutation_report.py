@@ -138,6 +138,8 @@ class Measure(ReportCase):
         with self.assertRaises(HarnessError):
             self.measure({NEW: NEW_TEST, SOURCE: "2;\n"}, {"new": {}, "existing": {}})
         self.assertEqual(self.order, [])                   # nothing was built or run
+        with self.assertRaises(HarnessError):              # also when the PR has no test
+            self.measure({SOURCE: "3;\n"}, {"new": {}, "existing": {}})
 
     def test_the_prs_run_cannot_raise_its_share_by_leaving_mutants_out(self):
         existing = {key(4): "Killed", key(5): "Survived", key(6): "Survived"}
@@ -289,7 +291,7 @@ class Render(unittest.TestCase):
 
 class Cli(ReportCase):
     def test_run_and_render(self):
-        head = self.commit({"README.md": "y\n"})
+        head = self.commit({FILE: TESTS.replace("(not 10)", "(not 11)")})          # a comment only
         with tempfile.TemporaryDirectory() as d:
             out, comment, ticket = os.path.join(d, "r.json"), os.path.join(d, "c.md"), os.path.join(d, "t.json")
             with open(ticket, "w", encoding="utf-8") as fh:

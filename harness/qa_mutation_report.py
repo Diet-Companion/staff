@@ -141,6 +141,7 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     guards = [g for g in code_entry.get("guard_patterns") or [] if g.get("stack") == entry.get("stack")]
     pats = {k: [rx(p) for g in guards for p in g.get(k) or []] for k in ("test_decl", "assertion", "skip", "expected_failure")}
     old = merge_base(repo, base, head)
+    add, drop = pr_files(repo, old, head, entry)
     files, cites = changed_tests(repo, old, head, entry, pats)
     ops = scope.operations(repo, scope.checked_ticket(ticket), cites)
     result = {"version": 3, "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
@@ -155,7 +156,6 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     commands = code_entry.get("work_commands")         # the containers use the area's image and package mirror
     if not commands:
         raise HarnessError("code_map_invalid", f"area {area} has no work_commands")
-    add, drop = pr_files(repo, old, head, entry)
     os.makedirs(work, exist_ok=True)
     log = os.path.join(work, "mutation.log")
     graph = scope.call_graph(repo, code_entry, work, mutation_env(), tool)
