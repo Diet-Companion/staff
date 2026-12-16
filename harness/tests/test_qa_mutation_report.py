@@ -152,6 +152,11 @@ class Measure(ReportCase):
         self.assertNotIn("existing", self.order)
         self.assertEqual((r["status"], counts(r)), ("measured", [1, 0, 0, 1, 2, 2]))
 
+    def test_containers_that_do_not_work(self):
+        with self.assertRaisesRegex(HarnessError, "sandbox_failed"), mock.patch.object(Q.scope, "assign", side_effect=Q.sandbox.SetupError("docker")):
+            self.measure({NEW: NEW_TEST}, {"new": {key(4): "Killed"}, "existing": {}})
+        self.assertEqual(self.order[-1], "close")
+
     def test_no_time_left_for_the_prs_tests(self):
         r = self.measure({NEW: NEW_TEST}, {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}}, took=Q.GATE_CAP)
         self.assertEqual((r["reason"], self.order), ("unfinished", ["build", "discover", "existing", "close"]))

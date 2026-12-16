@@ -34,6 +34,7 @@ with a result, also when it says `not_measured`; 2 on a harness error.
 import argparse
 import os
 import re
+import subprocess
 import time
 
 import mutation
@@ -202,6 +203,9 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
             if existing is None:
                 return stop("unfinished")
         passed, new = side("new", sorted(files), add=add, drop=drop)
+    except (sandbox.SetupError, subprocess.SubprocessError, OSError) as err:
+        # Not the PR's doing. The log on the runner has the details: they can hold the repo's own output.
+        raise HarnessError("sandbox_failed", f"the containers didn't work ({type(err).__name__})") from None
     finally:
         box.close()
     if passed is None:

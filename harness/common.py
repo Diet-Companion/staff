@@ -32,7 +32,7 @@ REASONS = {
     # developer (dev_bundle.py, code_map.py, validate_output.py --agent developer, work_sandbox.py)
     "code_map_invalid", "kind_mismatch", "ticket_mismatch", "not_ready", "path_out_of_scope", "flag_missing",
     "case_clash",
-    "ac_not_ready", "sandbox_failed",
+    "ac_not_ready", "sandbox_failed", "callgraph_failed",
     # code diff check (dev_diff_check.py)
     "diff_failed",
     # test engineer (qa_bundle.py, test_map.py, validate_output.py --agent test-gen-api)
