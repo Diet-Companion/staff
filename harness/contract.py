@@ -87,7 +87,7 @@ def load_operator_ids(path):
 
 # The S-GEN-026 identities the identity list must name (S-DEVOPS-021). An identity with no
 # account yet maps to [].
-IDENTITIES = ("staff-product", "staff-engineering", "staff-qa", "staff-review", "improver",
+IDENTITIES = ("staff-product", "staff-engineering", "staff-qa", "staff-review", "staff-planning", "improver",
               "eval-runner", "seeding-agent", "recorder", "ops", "release", "strategy-designer")
 
 
