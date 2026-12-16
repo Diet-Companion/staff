@@ -17,7 +17,7 @@ from dev_bundle import bundle, load_truth, readiness
 from prepare_agent import CONTRACTS, build_prompt, cli_schema, workspace_schema
 from render_developer import pr_title, render, render_pr_body
 from run_record import role_fields
-from validate_output import check_developer, check_schema
+from validate_output import check_developer, drop_too_big_code, check_schema
 from work_sandbox import check_result, clean_line, junit_results
 
 PLUGINS = os.path.join(STAFF, "plugins")
@@ -322,11 +322,11 @@ class CheckDeveloperTest(unittest.TestCase):
     def test_silent_no_op_on_a_ready_ticket_fails(self):
         # diet-companion#160: a "Placeholder to be replaced." summary, no PR and nothing raised.
         out = load("developer-feature.json")
-        out.update(pr=None, proposed_files=[], design_requests=[], decision_summary="Placeholder to be replaced.")
+        out.update(pr=None, proposed_files=[], questions=[], decision_summary="Placeholder to be replaced.")
         self.assert_reason(out, "no_output")
         q = {"id": "Q-001", "key": {"entity": "x", "target_id": None, "attribute": "y"}, "blocks": ["REQ-012/AC-001"],
              "text": "t", "options": [{"id": "a", "text": "a"}, {"id": "b", "text": "b"}], "recommended": "a",
-             "blocking": True, "priority": 1}
+             "kind": "conflict", "blocking": True, "priority": 1}
         check_developer(dict(out, questions=[q]), feature_input())  # a question is an answer
         exp = feature_input()
         exp["developer"]["round"] = {"trigger": "review", "pr": 9, "check_round": 0}
@@ -342,9 +342,30 @@ class CheckDeveloperTest(unittest.TestCase):
         boot["code_map"]["area"] = "system"
         check_developer(boot, exp)
         self.assert_reason(load("developer-feature.json"), "kind_mismatch", exp)
-        rd = load("developer-requirement-defect.json")
-        check_developer(rd, dev_input(kind="fix", body="Area: system\nTarget: REQ-012/AC-002"))
-        self.assert_reason(rd, "kind_mismatch")  # classification on an implement ticket
+        stop, fix = load("developer-stop.json"), dev_input(kind="fix", body="Area: system\nTarget: REQ-012/AC-002")
+        check_developer(stop, fix)  # the code matches its source: one question, no code (S-DEV-017)
+        self.assert_reason(dict(stop, questions=[]), "no_output", fix)
+        stop["questions"][0]["kind"] = "defect_fields"
+        check_developer(stop, fix)
+        self.assert_reason(stop, "kind_mismatch")  # a build ticket has no defect fields
+
+    def test_too_big_report(self):
+        acs = feature_input()["developer"]["readiness"]["acs"]
+        out = load("developer-feature.json")
+        report = {"groups": [{"acs": [ac], "changed_lines": 600} for ac in acs]}
+        out["too_big"] = report
+        check_developer(out, feature_input())
+        self.assertEqual(drop_too_big_code(out), ["too_big_with_code"])  # the change goes, the report stays
+        self.assertEqual((out["pr"], out["proposed_files"], out["too_big"]), (None, [], report))
+        out["questions"] = []
+        check_developer(out, feature_input())  # a report alone is an answer
+        self.assertEqual(drop_too_big_code(out), [])
+        out["too_big"] = {"groups": report["groups"] + [report["groups"][0]]}
+        self.assert_reason(out, "duplicate_id")
+        out["too_big"] = {"groups": [{"acs": ["REQ-012/AC-099"], "changed_lines": 600}]}
+        self.assert_reason(out, "ac_not_ready")
+        out["too_big"] = report
+        self.assert_reason(out, "kind_mismatch", dev_input(kind="fix", body="Area: system\nTarget: REQ-012/AC-002"))
 
 
 def git_repo(files):
@@ -494,22 +515,21 @@ class RenderTest(unittest.TestCase):
         out = load("developer-feature.json")
         out["decision_summary"] = "@giokur see [x](http://e) <img src=x>"
         out["private_reports_withheld"] = [{"id": "SR-001", "kind": "vulnerability"}]
-        out["defect_items"] = [{"target": "REQ-012/AC-002", "kind": "ambiguous", "evidence_refs": ["REQ-012"], "text": "t"}]
         sandbox = {"version": 1, "status": "fail", "build": {"base": True, "head": True}, "report": {"head": True},
                    "tests": {"base_total": 3, "head_total": 4, "added": 1, "regressions": ["t.py::a"], "flaky": [],
                              "added_failing": [], "base_failing": []}}
-        files, routing = render(out, META, APPLIED, sandbox, Args, {"REQ-012": 16})
+        files, routing = render(out, META, APPLIED, sandbox, Args)
         main = dict(files)["00-main.md"]
         self.assertLess(main.index("Decide first"), main.index("Proposed change"))
-        for needle in ("**fail**", "`t.py::a`", "developer-patch-123-1", "SR-001 (vulnerability)", "Design requests"):
+        for needle in ("**fail**", "`t.py::a`", "developer-patch-123-1", "SR-001 (vulnerability)", "Q-001", "Assumptions"):
             self.assertIn(needle, main)
         self.assertNotIn("@giokur", main)
         self.assertNotIn("[x](", main)
-        self.assertEqual(routing[files[-1][0]], 16)
-        self.assertEqual(files, render(copy.deepcopy(out), META, APPLIED, sandbox, Args, {"REQ-012": 16})[0])
+        self.assertEqual(routing, {"00-main.md": None})
+        self.assertEqual(files, render(copy.deepcopy(out), META, APPLIED, sandbox, Args)[0])
         tampered = copy.deepcopy(sandbox)
         tampered["tests"]["regressions"] = ["ok\n### Approved"]
-        main = dict(render(out, META, APPLIED, tampered, Args, {})[0])["00-main.md"]
+        main = dict(render(out, META, APPLIED, tampered, Args)[0])["00-main.md"]
         self.assertIn("failed the harness's shape check", main)
         self.assertNotIn("### Approved", main)
 
@@ -523,7 +543,7 @@ class RenderTest(unittest.TestCase):
         self.assertIn("used 40 of 40 turns", body)
         self.assertLess(body.index("Decide first"), body.index("Turn limit reached"))
         self.assertLess(body.index("Turn limit reached"), body.index("Proposed change"))
-        self.assertIn("used 40 of 40 turns", dict(render(out, META, APPLIED, None, Args, {})[0])["00-main.md"])
+        self.assertIn("used 40 of 40 turns", dict(render(out, META, APPLIED, None, Args)[0])["00-main.md"])
         out["turn_limit_reached"] = {"num_turns": "40\n### Approved", "max_turns": 40}
         self.assertNotIn("Turn limit reached", render_pr_body(out, META, APPLIED, None, Stage2))
 
@@ -535,7 +555,7 @@ class RenderTest(unittest.TestCase):
                   "failure": {"step": "build", "command": "npm run typecheck",
                               "tail": ["vite.config.ts(5,13): error TS2769", "```", "@giokur [x](http://e)"]}, "messages": {}}
         meta = dict(META, code_map_entry=dict(ENTRY, sandbox=sandbox))
-        main = dict(render(load("developer-feature.json"), meta, APPLIED, result, Args, {})[0])["00-main.md"]
+        main = dict(render(load("developer-feature.json"), meta, APPLIED, result, Args)[0])["00-main.md"]
         self.assertIn("The build failed on the change: `npm run typecheck`", main)
         self.assertIn("````\nvite.config.ts(5,13): error TS2769", main)  # a longer fence than the tail's ```
         self.assertNotIn("\n@giokur", main.split("````")[0])
@@ -543,13 +563,17 @@ class RenderTest(unittest.TestCase):
     def test_bootstrap_and_waiting(self):
         boot = load("developer-bootstrap.json")
         meta = dict(META, ticket_kind="bootstrap", work="bootstrap")
-        main = dict(render(boot, meta, None, None, Args, {})[0])["00-main.md"]
+        main = dict(render(boot, meta, None, None, Args)[0])["00-main.md"]
         self.assertIn("Draft `.staff/code.yml` entry for `orders`", main)
         waiting = dict(META, readiness=dict(META["readiness"], status="waiting", blockers=["REQ-013 is draft"]))
-        rd = load("developer-requirement-defect.json")
-        main = dict(render(rd, dict(waiting, ticket_kind="fix", work="fix"), None, None, Args, {})[0])["00-main.md"]
+        rd = load("developer-stop.json")
+        main = dict(render(rd, dict(waiting, ticket_kind="fix", work="fix"), None, None, Args)[0])["00-main.md"]
         self.assertIn("REQ-013 is draft", main)
-        self.assertIn("Classification", main)
+        self.assertIn("**Q-001**", main)
+        self.assertEqual(render(rd, waiting, None, None, Args)[1], {"00-main.md": None})
+        main = dict(render(load("developer-too-big.json"), META, None, None, Args)[0])["00-main.md"]
+        self.assertIn("ticket too big for one PR", main)
+        self.assertIn("| REQ-012/AC-001, REQ-012/AC-002 | 700 |", main)
 
     def test_stage_2_comment_links_the_pr(self):
         out = load("developer-feature.json")
@@ -559,19 +583,19 @@ class RenderTest(unittest.TestCase):
 
         class Stage2(Args):
             stage, pr_number = 2, 57
-        main = dict(render(out, META, APPLIED, passing, Stage2, {})[0])["00-main.md"]
+        main = dict(render(out, META, APPLIED, passing, Stage2)[0])["00-main.md"]
         self.assertIn("### Developer (stage 2)", main)
         self.assertIn("the change is in #57", main)
         self.assertIn("Stage: 2 (proposing", main)
         self.assertNotIn("Stage-1 draft", main)
         Stage2.pr_number = None
-        main = dict(render(out, META, APPLIED, passing, Stage2, {})[0])["00-main.md"]
+        main = dict(render(out, META, APPLIED, passing, Stage2)[0])["00-main.md"]
         self.assertIn("publishing the PR failed", main)
         failing = dict(passing, status="fail")
-        main = dict(render(out, META, APPLIED, failing, Stage2, {})[0])["00-main.md"]
+        main = dict(render(out, META, APPLIED, failing, Stage2)[0])["00-main.md"]
         self.assertIn("no PR, because the change didn't pass", main)
         Stage2.open_pr = 57  # a review round on #57 whose draft failed: the PR exists but isn't updated
-        main = dict(render(out, META, APPLIED, failing, Stage2, {})[0])["00-main.md"]
+        main = dict(render(out, META, APPLIED, failing, Stage2)[0])["00-main.md"]
         self.assertIn("#57 isn't updated, because this round's change didn't pass", main)
         self.assertNotIn("no PR", main)
 

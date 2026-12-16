@@ -622,6 +622,30 @@ def check_case_clash(files, base_dir=None):
             raise HarnessError("case_clash", f"/proposed_files/{i}/path: {clash} only in letter case; rename one")
 
 
+def check_too_big(report, dev):
+    """A too-big report (S-DEV-008) splits a feature build's own ACs into groups, each AC once."""
+    if dev.get("ticket_kind") != "implement" or dev.get("work") != "feature":
+        raise HarnessError("kind_mismatch", "/too_big is for a ticket that links ACs (S-DEV-008)")
+    linked, seen = set((dev.get("readiness") or {}).get("acs") or []), set()
+    for i, group in enumerate(report["groups"]):
+        for ac in group["acs"]:
+            if ac not in linked:
+                raise HarnessError("ac_not_ready", f"/too_big/groups/{i} names an AC that is not one of the ticket's "
+                                   "ready ACs")
+            if ac in seen:
+                raise HarnessError("duplicate_id", f"/too_big/groups/{i} repeats an AC of the report")
+            seen.add(ac)
+
+
+def drop_too_big_code(out):
+    """A too-big report beside a change (S-DEV-046 `too_big_with_code`): the change goes, the report stays.
+    Returns the run's item refusal codes."""
+    if out["too_big"] is None or out["pr"] is None:
+        return []
+    out["pr"], out["proposed_files"] = None, []
+    return ["too_big_with_code"]
+
+
 def check_developer(out, expect, base_dir=None):
     """Developer checks JSON Schema can't express (S-DEV-005, -007, -009, -021). Raises on the first failure.
 
@@ -639,17 +663,19 @@ def check_developer(out, expect, base_dir=None):
             raise HarnessError("unknown_area", "/code_map/area is not the ticket's area")
     elif out["code_map"] is not None:
         raise HarnessError("kind_mismatch", "/code_map is set on a ticket that is not dev:bootstrap")
-    if (kind == "fix") != (out["classification"] is not None):
-        raise HarnessError("kind_mismatch", "/classification is set exactly on dev:fix tickets (S-DEV-017)")
+    for i, q in enumerate(out["questions"]):
+        if q["kind"] == "defect_fields" and kind != "fix":
+            raise HarnessError("kind_mismatch", f"/questions/{i}/kind defect_fields is for dev:fix tickets (S-DEV-017)")
+    if out["too_big"] is not None:
+        check_too_big(out["too_big"], dev)
     if pr is None:
         # A ready ticket with a scope gets code, or a reason someone can act on (S-DEV-008). A run
         # that proposes nothing and raises nothing is a silent no-op, not an answer. PR rounds may
-        # decline a review point in the summary, and a classified fix may need no code.
-        raised = out["questions"] or out["defect_items"] or out["design_requests"]
+        # decline a review point in the summary.
+        raised = out["questions"] or out["too_big"]
         if (readiness.get("status") == "ready" and entry is not None and kind in ("implement", "fix")
-                and out["classification"] is None and not dev.get("round") and not raised):
-            raise HarnessError("no_output", "a ready ticket got no code and no question, defect item or "
-                               "design request")
+                and not dev.get("round") and not raised):
+            raise HarnessError("no_output", "a ready ticket got no code, no question and no too-big report")
         return
     if readiness.get("status") != "ready" or entry is None:
         raise HarnessError("not_ready", "code is proposed for a ticket that is not ready or has no code-map entry")
@@ -921,6 +947,7 @@ def main():
             result["questions_reordered"] = order_questions(out)
             check_developer(out, load_json(args.input, "input_invalid"), args.product_dir)
             check_case_clash(out["proposed_files"], args.product_dir)
+            result["refusal_codes"] = drop_too_big_code(out)
         elif args.agent.startswith("test-gen"):
             if not args.input or not args.product_dir:
                 raise HarnessError("input_invalid", "--input and --product-dir are required with --agent test-gen-*")
@@ -954,10 +981,10 @@ def main():
         if limit:
             out["turn_limit_reached"] = limit
             result["turn_limit_reached"] = True
-        outcome = "proposed" if out["pr"] else "code_map" if out["code_map"] else "no_code"
+        outcome = "proposed" if out["pr"] else "code_map" if out["code_map"] else "too_big" if out["too_big"] else "no_code"
         result.update(ok=True, outcome=outcome)
         summary = (f"outcome={outcome}, {len(out['proposed_files'])} files, {len(out['questions'])} questions, "
-                   f"{len(out['design_requests'])} design requests, {len(out['defect_items'])} defect items")
+                   f"{len(out['assumptions'])} assumptions")
     elif args.agent.startswith("test-gen"):
         # The repo is public: private reports never reach an artifact or a comment (S-SEC-011).
         out["private_reports_withheld"] = [{"id": r["id"], "kind": r["kind"]} for r in out["private_reports"]]

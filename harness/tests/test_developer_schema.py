@@ -150,8 +150,7 @@ class DeveloperSchemaTest(unittest.TestCase):
         "developer-chunk-over-2000.json": "/proposed_files/0/content/0",
         "developer-path-escapes-repo.json": "/proposed_files/0/path",
         "developer-write-action.json": "",
-        "developer-fix-without-classification.json": "/classification",
-        "developer-requirement-defect-with-code.json": "/pr",
+        "developer-defect-items.json": "",
         "upkeep-feature-kind.json": "/pr/kind",
         "upkeep-tool-runs-without-pr.json": "/tool_runs",
     }
@@ -197,25 +196,21 @@ class DeveloperSchemaTest(unittest.TestCase):
             "bad IF version": (f, lambda o: o["pr"].update(implements=["IF-002@1.1"]), "/pr/implements/0"),
             "bad constraint id": (f, lambda o: o["pr"]["constraints"][0].update(id="ADR-3/C-2"), "/pr/constraints/0/id"),
             "bad disposition": (f, lambda o: o["pr"]["constraints"][0].update(disposition="waived"), "/pr/constraints/0"),
-            "design request on a REQ": (f, lambda o: o["design_requests"][0].update(target="REQ-012"), "/design_requests/0/target"),
-            "bad design need": (f, lambda o: o["design_requests"][0].update(need="ui"), "/design_requests/0/need"),
-            "more than 7 design requests": (f, lambda o: o.update(design_requests=o["design_requests"] * 8), "/design_requests"),
+            "question without a kind": (f, lambda o: o["questions"][0].pop("kind"), "/questions/0"),
+            "a retired question kind": (f, lambda o: o["questions"][0].update(kind="trade_off"), "/questions/0/kind"),
+            "missing too_big key": (f, lambda o: o.pop("too_big"), ""),
+            "too big without groups": ("developer-too-big.json", lambda o: o["too_big"].update(groups=[]), "/too_big"),
+            "too big with prose": ("developer-too-big.json", lambda o: o["too_big"]["groups"][0].update(why="x"), "/too_big"),
+            "too big on a whole REQ": ("developer-too-big.json", lambda o: o["too_big"]["groups"][0].update(acs=["REQ-012"]), "/too_big"),
             "characterization not a test id": (f, lambda o: o["pr"].update(characterization=["test_x"]), "/pr/characterization/0"),
-            "missing classification key": (f, lambda o: o.pop("classification"), ""),
             "both pr and code_map": ("developer-bootstrap.json", lambda o: o.update(
                 pr=load(os.path.join(FIX, f))["pr"], proposed_files=load(os.path.join(FIX, f))["proposed_files"]), "/pr"),
-            "fix classified not_a_code_defect": ("developer-fix.json", lambda o: o["classification"].update(
-                kind="not_a_code_defect"), "/classification/kind"),
             "fix without fixes": ("developer-fix.json", lambda o: o["pr"].update(fixes=None), "/pr/fixes"),
-            "requirement defect without item": ("developer-requirement-defect.json", lambda o: o.update(
-                defect_items=[]), "/defect_items"),
-            "defect item on IF element": ("developer-requirement-defect.json", lambda o: o["defect_items"][0].update(
-                target="IF-002@1.1.0#cancel"), "/defect_items/0/target"),
-            "more than 7 questions": ("developer-requirement-defect.json", lambda o: o.update(
+            "more than 7 questions": ("developer-stop.json", lambda o: o.update(
                 questions=o["questions"] * 8), "/questions"),
-            "one option": ("developer-requirement-defect.json", lambda o: o["questions"][0].update(
+            "one option": ("developer-stop.json", lambda o: o["questions"][0].update(
                 options=[{"id": "a", "text": "only"}]), "/questions/0/options"),
-            "private report kind": ("developer-requirement-defect.json", lambda o: o["private_reports"][0].update(
+            "private report kind": ("developer-stop.json", lambda o: o["private_reports"][0].update(
                 kind="note"), "/private_reports/0/kind"),
             "bootstrap unknown key": ("developer-bootstrap.json", lambda o: o["code_map"]["entry"].update(
                 ci_paths=[".github/**"]), "/code_map/entry"),

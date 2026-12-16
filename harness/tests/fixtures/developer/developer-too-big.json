@@ -1,0 +1,31 @@
+{
+  "schema_version": "2.0.0",
+  "agent": "developer",
+  "decision_summary": "The ticket won't fit one PR: cancelling and the refund are separate changes.",
+  "pr": null,
+  "proposed_files": [],
+  "too_big": {
+    "groups": [
+      {
+        "acs": [
+          "REQ-012/AC-001",
+          "REQ-012/AC-002"
+        ],
+        "changed_lines": 700
+      },
+      {
+        "acs": [
+          "REQ-012/AC-003"
+        ],
+        "changed_lines": 600
+      }
+    ]
+  },
+  "questions": [],
+  "assumptions": [],
+  "private_reports": [],
+  "code_map": null,
+  "source_refs": [
+    "example/shop#31"
+  ]
+}

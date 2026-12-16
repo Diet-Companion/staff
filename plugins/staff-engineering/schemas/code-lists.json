@@ -692,6 +692,21 @@
           "scope": "output"
         }
       }
+    },
+    "developer": {
+      "agents": [
+        "developer"
+      ],
+      "refs": [
+        "S-DEV-008",
+        "S-DEV-046",
+        "S-DEV-047"
+      ],
+      "codes": {
+        "too_big_with_code": {
+          "scope": "item"
+        }
+      }
     }
   },
   "defect_kinds": {
@@ -725,19 +740,24 @@
       ],
       "kinds": {
         "ambiguous": {
-          "defined_in": "staff-product"
+          "defined_in": "staff-product",
+          "status": "retired"
         },
         "contradicts": {
-          "defined_in": "staff-product"
+          "defined_in": "staff-product",
+          "status": "retired"
         },
         "untestable": {
-          "defined_in": "staff-product"
+          "defined_in": "staff-product",
+          "status": "retired"
         },
         "missing": {
-          "defined_in": "staff-product"
+          "defined_in": "staff-product",
+          "status": "retired"
         },
         "infeasible": {
-          "defined_in": "staff-product"
+          "defined_in": "staff-product",
+          "status": "retired"
         }
       }
     },
@@ -778,12 +798,24 @@
         "S-DEV-046"
       ],
       "needs": {
-        "interface": {},
-        "element": {},
-        "dependency": {},
-        "data": {},
-        "technology": {},
-        "testability": {}
+        "interface": {
+          "status": "retired"
+        },
+        "element": {
+          "status": "retired"
+        },
+        "dependency": {
+          "status": "retired"
+        },
+        "data": {
+          "status": "retired"
+        },
+        "technology": {
+          "status": "retired"
+        },
+        "testability": {
+          "status": "retired"
+        }
       }
     },
     "devops": {
@@ -837,13 +869,21 @@
         "developer"
       ],
       "refs": [
-        "S-DEV-021",
+        "S-DEV-008",
+        "S-DEV-017",
         "S-DEV-046"
       ],
       "kinds": {
-        "trade_off": {},
+        "invents_behaviour": {},
+        "changes_design": {},
+        "conflict": {},
         "defect_fields": {},
-        "context_gap": {}
+        "trade_off": {
+          "status": "retired"
+        },
+        "context_gap": {
+          "status": "retired"
+        }
       }
     },
     "devops": {

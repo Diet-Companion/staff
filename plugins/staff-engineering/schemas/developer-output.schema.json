@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:staff:staff-engineering:developer-output:1.0.0",
+  "$id": "urn:staff:staff-engineering:developer-output:2.0.0",
   "title": "Developer read-stage output",
-  "description": "Structured output of the Developer read stage, read-only form (S-DEV-021, S-SEC-002, S-SEC-003). The model proposes proposed_files[]; the harness applies it in the work sandbox (S-DEV-042), derives files[] from the workspace diff, and the write stage acts only on the validated result. Free-text fields and content chunks are at most 2,000 characters (S-SEC-002).",
+  "description": "Structured output of the Developer read stage (S-DEV-021, S-SEC-002, S-SEC-003). The model edits a workspace; the harness derives proposed_files[] from it, applies them in the work sandbox (S-DEV-042), and the write stage acts only on the validated result. Free-text fields and content chunks are at most 2,000 characters (S-SEC-002).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,9 +11,7 @@
     "decision_summary",
     "pr",
     "proposed_files",
-    "classification",
-    "defect_items",
-    "design_requests",
+    "too_big",
     "questions",
     "assumptions",
     "private_reports",
@@ -22,7 +20,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "1.0.0"
+      "const": "2.0.0"
     },
     "agent": {
       "const": "developer"
@@ -50,30 +48,16 @@
       "maxItems": 25,
       "description": "The proposed change (read-only form of S-DEV-021 files[]). Non-empty exactly when pr is set."
     },
-    "classification": {
-      "description": "Set on every dev:fix ticket (S-DEV-017), else null.",
+    "too_big": {
+      "description": "Set when the ticket won't fit one PR, with no change (S-DEV-008); else null.",
       "anyOf": [
         {
           "type": "null"
         },
         {
-          "$ref": "#/$defs/classification"
+          "$ref": "#/$defs/too_big"
         }
       ]
-    },
-    "defect_items": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/defect_item"
-      },
-      "maxItems": 7
-    },
-    "design_requests": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/design_request"
-      },
-      "maxItems": 7
     },
     "questions": {
       "type": "array",
@@ -81,13 +65,14 @@
         "$ref": "#/$defs/question"
       },
       "maxItems": 7,
-      "description": "At most 7, blocking first (S-BA-014)."
+      "description": "One per thing that stops an AC, blocking first (S-DEV-008, S-BA-014)."
     },
     "assumptions": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/run_assumption"
-      }
+      },
+      "description": "What the ticket or an AC leaves unclear or open, and how it was built (S-DEV-008)."
     },
     "private_reports": {
       "type": "array",
@@ -153,98 +138,6 @@
         "properties": {
           "proposed_files": {
             "maxItems": 0
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "pr": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "const": "fix"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          }
-        },
-        "required": [
-          "pr"
-        ]
-      },
-      "then": {
-        "properties": {
-          "classification": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "const": "code_defect"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "classification": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "enum": [
-                  "requirement_defect",
-                  "not_a_code_defect"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          }
-        },
-        "required": [
-          "classification"
-        ]
-      },
-      "then": {
-        "properties": {
-          "pr": {
-            "type": "null"
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "classification": {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "const": "requirement_defect"
-              }
-            },
-            "required": [
-              "kind"
-            ]
-          }
-        },
-        "required": [
-          "classification"
-        ]
-      },
-      "then": {
-        "properties": {
-          "defect_items": {
-            "minItems": 1
           }
         }
       }
@@ -804,12 +697,13 @@
       }
     },
     "question": {
-      "description": "An implementation trade-off no rule, AC or ADR decides, in the S-BA-014 form (S-DEV-008).",
+      "description": "What stops an AC, or a defect ticket's missing fields, in the S-BA-014 form (S-DEV-008, S-DEV-017).",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "id",
         "key",
+        "kind",
         "blocks",
         "blocking",
         "text",
@@ -823,6 +717,15 @@
         },
         "key": {
           "$ref": "#/$defs/key"
+        },
+        "kind": {
+          "description": "The condition that stops the AC (S-DEV-008). defect_fields: a dev:fix ticket lacks a field that can't be drafted (S-DEV-017).",
+          "enum": [
+            "invents_behaviour",
+            "changes_design",
+            "conflict",
+            "defect_fields"
+          ]
         },
         "blocks": {
           "type": "array",
@@ -898,87 +801,6 @@
         }
       }
     },
-    "defect_item": {
-      "description": "A requirement-defect item in the S-BA-048 form, posted on the requirement's ticket (S-DEV-008). text explains it for the human.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "target",
-        "kind",
-        "evidence_refs",
-        "text"
-      ],
-      "properties": {
-        "target": {
-          "$ref": "#/$defs/any_req_id"
-        },
-        "kind": {
-          "enum": [
-            "ambiguous",
-            "contradicts",
-            "untestable",
-            "missing",
-            "infeasible"
-          ]
-        },
-        "evidence_refs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ref"
-          },
-          "minItems": 1
-        },
-        "text": {
-          "$ref": "#/$defs/text"
-        }
-      }
-    },
-    "design_request": {
-      "description": "A design request comment (S-DEV-008), which the human may turn into arch:design.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "target",
-        "need",
-        "missing",
-        "evidence_refs"
-      ],
-      "properties": {
-        "target": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ac_id"
-            },
-            {
-              "$ref": "#/$defs/if_element"
-            },
-            {
-              "$ref": "#/$defs/adr_constraint"
-            }
-          ]
-        },
-        "need": {
-          "enum": [
-            "interface",
-            "element",
-            "dependency",
-            "data",
-            "technology",
-            "testability"
-          ]
-        },
-        "missing": {
-          "$ref": "#/$defs/text"
-        },
-        "evidence_refs": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ref"
-          },
-          "minItems": 1
-        }
-      }
-    },
     "private_report": {
       "description": "A suspected vulnerability or exposed secret (S-DEV-019, S-SEC-011). Filed privately; never quotes a secret's value.",
       "type": "object",
@@ -1006,80 +828,6 @@
           "$ref": "#/$defs/ref"
         },
         "text": {
-          "$ref": "#/$defs/text"
-        }
-      }
-    },
-    "classification": {
-      "description": "The dev:fix classification (S-DEV-017).",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "defect",
-        "drafted",
-        "cites",
-        "note"
-      ],
-      "properties": {
-        "kind": {
-          "enum": [
-            "code_defect",
-            "requirement_defect",
-            "not_a_code_defect"
-          ]
-        },
-        "defect": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "target",
-            "expected",
-            "actual",
-            "evidence_refs"
-          ],
-          "properties": {
-            "target": {
-              "$ref": "#/$defs/fix_target"
-            },
-            "expected": {
-              "$ref": "#/$defs/text"
-            },
-            "actual": {
-              "$ref": "#/$defs/text"
-            },
-            "evidence_refs": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/ref"
-              },
-              "minItems": 1
-            }
-          }
-        },
-        "drafted": {
-          "type": "array",
-          "items": {
-            "enum": [
-              "target",
-              "expected",
-              "actual",
-              "evidence_refs"
-            ]
-          },
-          "maxItems": 4,
-          "uniqueItems": true,
-          "description": "Fields the Developer drafted because the report lacked them."
-        },
-        "cites": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ref"
-          },
-          "minItems": 1,
-          "description": "The cited source and the code it was compared with."
-        },
-        "note": {
           "$ref": "#/$defs/text"
         }
       }
@@ -1438,6 +1186,45 @@
             }
           },
           "maxItems": 200
+        }
+      }
+    },
+    "too_big": {
+      "description": "Groups of ACs that belong together, for whoever splits the ticket. No prose.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "groups"
+      ],
+      "properties": {
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "acs",
+              "changed_lines"
+            ],
+            "properties": {
+              "acs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ac_id"
+                },
+                "minItems": 1,
+                "maxItems": 20
+              },
+              "changed_lines": {
+                "description": "Estimate, added plus removed.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              }
+            }
+          }
         }
       }
     }

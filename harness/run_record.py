@@ -84,7 +84,8 @@ def dev_outcome(validated):
         return "proposed" if validated["pr"] else "no_tests"
     if validated.get("agent") != "developer":
         return None
-    return "proposed" if validated["pr"] else "code_map" if validated["code_map"] else "no_code"
+    return ("proposed" if validated["pr"] else "code_map" if validated["code_map"]
+            else "too_big" if validated["too_big"] else "no_code")
 
 
 def refusal_codes(result, reason, ok, unit):
@@ -131,12 +132,12 @@ def role_fields(validated):
             "files": len(validated["proposed_files"]),
             "flags": len(pr.get("flags") or []),
             "dependencies": len(pr.get("dependencies") or []),
-            "classification": (validated["classification"] or {}).get("kind"),
             "code_map_area": (validated["code_map"] or {}).get("area"),
-            "design_requests": len(validated["design_requests"]),
-            "defect_items_raised": len(validated["defect_items"]),
+            "too_big_groups": len((validated["too_big"] or {}).get("groups") or []),
+            "assumptions": len(validated["assumptions"]),
             "private_reports": len(validated.get("private_reports_withheld") or []),
             "question_ids": [q["id"] for q in validated["questions"]],
+            "question_kinds": sorted({q["kind"] for q in validated["questions"]}),
         }
     if str(validated.get("agent", "")).startswith("test-gen"):
         pr = validated["pr"] or {}
