@@ -13,6 +13,7 @@ import append_run_log
 import prepare_agent
 import render_ticket_review as V
 import run_record
+import ticket_plan as P
 import ticket_review as T
 from experience_report import CodeLists
 from validate_output import check_schema
@@ -326,9 +327,60 @@ class Command(Selection):
         out = {"verdict": "ready", "findings": [], "read": list(meta["scope"]), "operations_checked": []}
         text = V.render_review(T.check(out, meta, T.selection.load_records(self.dir))[0], ARGS)
         reviewer = next(iter(load_identities(args.identities)["staff-review"]))
+        self.assertIs(load_json(args.out, "input_invalid")["list"], False)
         os.remove(args.out)
         self.assertEqual(run([{"id": 1, "user": {"id": reviewer, "type": "Bot"}, "created_at": "t", "updated_at": "t", "body": text}])[0], "skip=true")
         self.assertFalse(os.path.exists(args.out))
+
+        # the same ticket, opened by the ticket writer: its list comes with it
+        app = next(iter(load_identities(args.identities)["staff-planning"]))
+        body = f'{BODY}\n<!-- staff-ticket:v1\n{{"feature": "{REPO}#12"}}\n-->'
+        with open(path("i.json"), "w", encoding="utf-8") as fh:
+            json.dump({"number": 5, "title": "Plan", "body": body, "state": "open", "user": {"id": app, "type": "Bot"}}, fh)
+        plan = {"id": "PL-1", "steps": [{"ticket": 5, "acs": ["REQ-001/AC-001"], "after": []}]}
+        with open(path("c/12.json"), "w", encoding="utf-8") as fh:
+            json.dump([{"id": 2, "user": {"id": app, "type": "Bot"}, "created_at": "t", "updated_at": "t",
+                        "body": f"<!-- staff-plan:v1\n{json.dumps(plan)}\n-->"}], fh)
+        self.assertEqual(run([])[0], "skip=false")
+        given = load_json(args.out, "input_invalid")
+        self.assertEqual((given["list"], given["sources"]["context"]["plan_block"]), (True, plan))
+
+
+class ItsList(unittest.TestCase):
+    """The list that a ticket of the ticket writer is compared with (TR-3)."""
+    APP, BOSS = 9, 1
+
+    def plan(self, n, *tickets, user=APP, at="t2", edited=None):
+        block = {"id": f"PL-{n}", "steps": [{"ticket": t} for t in tickets]}
+        return {"user": {"id": user, "type": "Bot"}, "created_at": at, "updated_at": edited or at,
+                "body": f"<!-- staff-plan:v1\n{json.dumps(block)}\n-->"}
+
+    def verdict(self, text, at):
+        return {"user": {"id": self.BOSS, "type": "User"}, "created_at": at, "updated_at": at, "body": text}
+
+    def named(self, *comments, ticket=5):
+        found = P.list_naming(ticket, list(comments), {self.APP}, P.operator_lines(comments, {self.BOSS}))
+        return found and found["id"]
+
+    def test_the_approved_list_then_the_newest(self):
+        approved = (self.plan(1, 5, 6), self.verdict("verdict PL-1: confirmed", "t3"))
+        self.assertEqual(self.named(*approved, self.plan(2, 5, at="t4")), "PL-1")
+        self.assertEqual(self.named(*approved, self.plan(2, 7, at="t4"), ticket=7), "PL-2")     # new, not approved yet
+        self.assertEqual(self.named(self.plan(1, 5), self.plan(2, 5, at="t4")), "PL-2")
+        self.assertIsNone(self.named(*approved, ticket=8))
+
+    def test_lists_that_do_not_count(self):
+        self.assertIsNone(self.named(self.plan(1, 5, user=3)))                       # somebody else's comment
+        self.assertIsNone(self.named(self.plan(1, 5, edited="t3")))
+
+    def test_the_feature_a_ticket_names(self):
+        def feature(body, user=self.APP):
+            return P.feature_of({"user": {"id": user}, "body": body}, REPO, {self.APP})
+        block = '<!-- staff-ticket:v1\n{"feature": "%s"}\n-->'
+        self.assertEqual(feature(block % "org/app#12"), 12)
+        for body in (None, "text", block % "other/app#12", block % "org/app#x", block % "org/app#1" + block % "org/app#2"):
+            self.assertIsNone(feature(body))
+        self.assertIsNone(feature(block % "org/app#12", user=3))
 
 
 class Comment(Reviewed):

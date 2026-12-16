@@ -52,7 +52,7 @@ from contract import load_areas, load_identities, load_operator_ids, load_operat
 from dev_bundle import bundle
 from dev_contract_check import BLOCK_RE
 from render_comment import esc
-from ticket_plan import TICKET_BLOCK, approved, blocks
+from ticket_plan import approved, feature_of, operator_lines
 from ticket_review import counts, review_blocks, ticket_area, ticket_version
 from verdict_record import VERDICT_LINE
 
@@ -85,14 +85,6 @@ def revision(known, cited):
 
 def same_finding(finding):
     return finding["checklist_id"], frozenset(c.split("@")[0] for c in finding["cited_ids"])
-
-
-def operator_lines(comments, operator_ids):
-    """[(posted at, line)] of every unedited comment by an operator, oldest first."""
-    return [(c["created_at"], line.strip()) for c in comments
-            if (c.get("user") or {}).get("id") in operator_ids and (c.get("user") or {}).get("type") == "User"
-            and c["created_at"] == c["updated_at"]
-            for line in (c.get("body") or "").splitlines()]
 
 
 def judged(blocks, lines, known, current, finding):
@@ -147,10 +139,10 @@ def approval_holds(issue, events, operator_ids, changed_at, switched_at=None):
 def list_holds(issue, version, *, repo, app_ids, operator_ids, switched_at, comments_of, merged):
     """In list mode, the approved list on the feature's ticket decides (S-DEV-051). `comments_of(n)` reads a ticket's
     comments, `merged(n)` says whether its build merged. The ticket names its feature itself, so only the app's own count."""
-    named = [str(b.get("feature")).rpartition("#") for b in blocks(TICKET_BLOCK, issue.get("body"))]
-    if (issue.get("user") or {}).get("id") not in app_ids or len(named) != 1 or named[0][0] != repo or not named[0][2].isdecimal():
+    feature = feature_of(issue, repo, app_ids)
+    if feature is None:
         return ["not_listed"]
-    comments = comments_of(int(named[0][2]))
+    comments = comments_of(feature)
     plan, edited, at = approved(comments, app_ids, operator_lines(comments, operator_ids))
     if plan is None:
         return ["not_approved"]
