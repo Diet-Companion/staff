@@ -1,6 +1,6 @@
 # Business Analyst Strategy (BA)
 
-Updated Dec 12, 2026
+Updated Dec 16, 2026
 
 ## Purpose and scope
 
@@ -8,7 +8,7 @@ This doc covers how requirements are built and kept correct when one human works
 
 It honours the common set in S-GEN-064, plus S-GEN-015, -018 and -019.
 
-The part from "On-demand reference" on is not always loaded (S-BA-052): S-BA-003, -017, -019 to -021, -025, -026, -028 to -033, -036, -038 to -041, -043 to -063 and the OD closure table. S-BA-028 binds the harness, not the model. Retrieve by trigger: any Analyst run → S-BA-060, -062; kickoff or `INT-n` merge → S-BA-055 to -057; rule PR or demotion → S-BA-044; opening any BA PR → S-BA-049, -061; ready-gate PR → S-BA-017, -059; trace flag → S-BA-020, -021, -053; ready-gate merge → S-BA-050; test-condition PR or defect trigger → S-BA-048; stale flag → S-BA-025; domain note → S-BA-026.
+The part from "On-demand reference" on is not always loaded (S-BA-052): S-BA-003, -017, -019 to -021, -025, -026, -028 to -033, -036, -038 to -041, -043 to -069 and the OD closure table. S-BA-028 binds the harness, not the model. Retrieve by trigger: any Analyst run → S-BA-060, -062, -064; kickoff or `INT-n` merge → S-BA-055 to -057; rule PR or demotion → S-BA-044; opening any BA PR → S-BA-049, -061; ready-gate PR → S-BA-017, -059; trace flag → S-BA-020, -021, -053; ready-gate merge → S-BA-050; test-condition PR or defect trigger → S-BA-048; stale flag → S-BA-025; domain note → S-BA-026.
 
 Markers: *(starting value)* means accepted in `docs/decisions.md` (2026-11-20); *(proposed)* means awaiting confirmation, and none is open. Named formats and tools are examples.
 
@@ -24,7 +24,7 @@ Markers: *(starting value)* means accepted in `docs/decisions.md` (2026-11-20); 
   - **Knowledge drafting:** drafts and maintains the product core and the rules registry. It is label-based (S-GEN-068).
   - **`analyst-interview`:** conducts the live kickoff interview (S-BA-055). A separate eval unit (S-GEN-030) with its own skill, no tools and a minimal eval row (S-BA-040); part of the Analyst's elicitation, not a separate role.
 
-  Asynchronous elicitation stays inside the Analyst, whose structuring finds the gaps. The BA checks are deterministic scripts, not agents (S-BA-051). This doc owns the reviewer/requirements checklist. Its eval row and caps stay in S-GEN-045 and S-GEN-057. *Depends on:* S-GEN-014, S-GEN-015, S-GEN-064, S-GEN-068, S-BA-050, S-BA-051.
+  Asynchronous elicitation stays inside the Analyst. The BA checks are deterministic scripts, not agents (S-BA-051). This doc owns the reviewer/requirements and reviewer/ticket checklists; the latter is S-BA-065 to -067. Their eval rows and caps stay in S-GEN-045 and S-GEN-057. *Depends on:* S-GEN-014, S-GEN-015, S-GEN-064, S-GEN-068, S-BA-050, S-BA-051, S-BA-065.
 
 ## Requirements artifact model
 
@@ -62,14 +62,14 @@ Markers: *(starting value)* means accepted in `docs/decisions.md` (2026-11-20); 
 
   The prose sits in named sections of at most 2,000 characters each (S-SEC-002). A requirement that needs more is split. *Depends on:* S-GEN-022, S-GEN-060, S-SEC-002.
 - **S-BA-007** Acceptance criteria. Each AC is atomic and has:
-  - `key`: `{entity, target_id, attribute}`. `target_id` is the stable identifier (S-TESTAB-005) of the operation, error, event or UI element involved, if there is one. `entity` and `attribute` use names from the product-core glossary, the interface specs or the requirement's `terms`. The source-ref check flags any other name;
+  - `key`: `{entity, aspect, target_id, rule}` (S-BA-064): `entity` from the glossary or `terms`; `aspect` from the fixed staff list; `target_id` (S-TESTAB-005) and `rule`, the R-ID enforced, where there is one. Scenario detail stays in `given`, `when` and `then`. ACs already on `main` keep `{entity, target_id, attribute}`;
   - `given`: preconditions, including data and the user role;
   - `when`: one trigger;
   - `then`: observable outcomes with expected values;
   - `cites`: the R-IDs or source refs its expected values come from;
   - `kind`: positive, negative or boundary.
 
-  Every rule condition the requirement relies on gets at least one negative or boundary AC. Gherkin is one rendering; the structured fields are the contract. *Depends on:* S-TESTAB-005, S-TESTAB-006.
+  Every rule condition the requirement relies on gets at least one negative or boundary AC. Gherkin is one rendering; the structured fields are the contract. *Depends on:* S-TESTAB-005, S-TESTAB-006, S-BA-064.
 - **S-BA-008** Rule fields:
   - `id` and a one-sentence `statement`;
   - structured `entity`, `condition`, `behavior` and expected values;
@@ -188,7 +188,7 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
 
   | Agent | Read-stage output | Allowed write actions |
   | --- | --- | --- |
-  | Analyst | `requirements[]` (S-BA-006 schema, ACs with `key`; per PR within S-BA-049 and -061); `decision_summary` (required; the write stage renders it first in the PR body); `test_conditions[]` (S-BA-050); `questions[]` {key, kind, blocks, text, options[2–4], recommended, priority} (the write stage adds `id`, S-BA-014); `assumptions[]` {id, key, text, blocking}; `answers_applied[]` {question, req, field, comment ref} (S-BA-060); `source_refs[]`; `remaining[]` (S-BA-060) | Stage 1: comments as in S-BA-042, and its state comment (S-BA-060). Stage 2 adds: an `agent/analyst/*` branch and PR in `requirements/**`, comments on its own PRs, the labels `agent` and `ba:questions` |
+  | Analyst | `requirements[]` (S-BA-006 schema, ACs with `key`; per PR within S-BA-049 and -061); `decision_summary` (required; the write stage renders it first in the PR body); `test_conditions[]` (S-BA-050); `questions[]` {key, kind, blocks, text, options[2–4], recommended, priority, reask_of?} (the write stage adds `id`, S-BA-014); `assumptions[]` {id, key, text, blocking}; `answers_applied[]` {question, req, field, comment ref} (S-BA-060); `source_refs[]`; `remaining[]` (S-BA-060) | Stage 1: comments as in S-BA-042, and its state comment (S-BA-060). Stage 2 adds: an `agent/analyst/*` branch and PR in `requirements/**`, comments on its own PRs, the labels `agent` and `ba:questions` |
   | Knowledge drafting | `rules[]` (S-BA-008 schema; ≤3 per PR, S-BA-044); `retirements[]` {R-ID, replaced_by, retired_reason}; `product_core_patch`; `source_refs[]` | Stage 1: draft tickets and comments as in S-BA-042. Stage 2 adds: an `agent/knowledge-drafting/*` branch and PR in its S-BA-035 paths, the label `agent` |
   | reviewer/requirements | `target`; `reviewed_sha`; `verdict`; `findings[]` {checklist_id, severity, location, text, rewording, cited_ids, classification} (the write stage derives `finding_id`, S-BA-032); `read[]` {id, rev} (S-BA-059); `questions[]`; `proposed_changes[]`; `test_conditions[]` | One comment per run on the PR or ticket; the labels `ba:not-ready` and `ba:questions` |
 
@@ -224,7 +224,7 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
 
 ### Identities, readiness, batching and packaging
 
-- **S-BA-003** The Analyst and knowledge drafting run as the staff-product working-agent identity, and reviewer/requirements runs as the staff-review identity (S-GEN-026). These three read untrusted content and hold write tools, so they use the two-stage split (S-SEC-002) with the schemas in S-BA-037. `analyst-interview` holds no identity token and no write tools (S-GEN-004), so S-SEC-002 doesn't apply to it (S-BA-055). *Depends on:* S-GEN-004, S-GEN-026, S-SEC-002, S-BA-055.
+- **S-BA-003** The Analyst and knowledge drafting run as the staff-product working-agent identity, and reviewer/requirements runs as the staff-review identity (S-GEN-026), as reviewer/ticket does (S-BA-065). These read untrusted content and hold write tools, so they use the two-stage split (S-SEC-002) with the schemas in S-BA-037. `analyst-interview` holds no identity token and no write tools (S-GEN-004), so S-SEC-002 doesn't apply to it (S-BA-055). *Depends on:* S-GEN-004, S-GEN-026, S-SEC-002, S-BA-055.
 - **S-BA-019** Downstream roles start work only on the ACs of `ready` requirements. On a `changed` requirement, the ACs listed as affected are not ready until the requirement passes the gate again. Its unaffected ACs stay valid. The other roles' triggers enforce this (S-ARCH-015, S-DEV-007, S-QA-010). *Depends on:* S-BA-009, S-ARCH-015, S-DEV-007, S-QA-010.
 - **S-BA-044** Knowledge-drafting batch gating *(starting value, `docs/decisions.md`, 2026-11-20)*. Every rule is reviewed in every mode.
   - **Stage 1, one draft per rule,** is the legacy one-rule-per-PR mode. GEN allows no PRs before the promotion threshold (S-GEN-051).
@@ -240,11 +240,12 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   - Bootstrap labelling (50 + 30 rules) is scheduled as batches and counted in the review-minutes metric.
 
   *Depends on:* S-GEN-061, S-GEN-071, S-GEN-073, S-GEN-078, S-BA-044, S-BA-059, S-BA-061.
-- **S-BA-052** Context budget: the S-GEN-009 packaging rule applies. Everything before `## On-demand reference` is always loaded; the rest, closing sections included, is on demand. Two packs are measured separately against 15k:
+- **S-BA-052** Context budget: the S-GEN-009 packaging rule applies. Everything before `## On-demand reference` is always loaded; the rest, closing sections included, is on demand. Three packs are measured separately against 15k:
   - **reviewer/requirements:** adds S-BA-029 to -032 and -059 from the reference.
-  - **`analyst-interview`:** a narrower local rule on S-GEN-009 and S-GEN-004, injected by the launch wrapper in the session bundle. Its static part is shared/ plus S-BA-007, -055 and -056, which the release gate measures. The S-BA-055 inputs are checked against the remaining budget at launch. The interviewer does no Analyst work, so the rest is left out.
+  - **reviewer/ticket:** adds only S-BA-065 to -067. The common output form of S-BA-032 reaches it through its output schema.
+  - **`analyst-interview`:** a narrower local rule on S-GEN-009 and S-GEN-004, injected by the launch wrapper in the session bundle. Its static part is shared/ plus S-BA-007, -055, -056 and -064 (the readback key's list), which the release gate measures. The S-BA-055 inputs are checked against the remaining budget at launch. The interviewer does no Analyst work, so the rest is left out.
 
-  The packaging or release-gate check (S-GEN-021) re-measures every pack (always-loaded, reviewer and the interviewer's static part) whenever shared/ or this doc changes. It fails closed when any pack is over. The fix is to move more sections into the reference (S-GEN-048). *Depends on:* S-GEN-004, S-GEN-009, S-GEN-021, S-GEN-048, S-BA-055.
+  The packaging or release-gate check (S-GEN-021) re-measures every pack (always-loaded, both reviewers' and the interviewer's static part) whenever shared/ or this doc changes. It fails closed when any pack is over. The fix is to move more sections into the reference (S-GEN-048). *Depends on:* S-GEN-004, S-GEN-009, S-GEN-021, S-GEN-048, S-BA-055.
 
 ### Live interview
 
@@ -286,10 +287,10 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   2. no blocking question or assumption is open;
   3. `quality` and `permissions` are filled in, or set to `none` with a reason, and `priority` is set;
   4. every R-ID in `rules` that has a `condition` is cited by at least one AC of kind negative or boundary;
-  5. either a reviewer/requirements result exists for a commit whose ACs, `rules` and `changes` match the head, and every "contradicts" finding in it has a `review_dispositions` entry; or `review_waiver` cites an operator comment and names this gate's `revision` entry, so an old waiver never passes a later gate. The waiver covers the case where the reviewer is switched off or not yet built. The check reads no switch (S-BA-051);
+  5. either a reviewer/requirements result exists for a commit whose ACs, `rules` and `changes` match the head, and every "contradicts" finding in it has a `review_dispositions` entry; or `review_waiver` cites an operator comment and names this gate's `revision` entry, so an old waiver never passes a later gate. The waiver covers the case where the reviewer is switched off or not yet built. The check reads no switch (S-BA-051). For a finding against a design (S-BA-031 step 7), `declared` doesn't apply. `accepted` means the requirement stands and the design has to change, so the operator applies `arch:design` (S-ARCH-015), on a ticket that no merged design answers yet: a new one if needed, linking the requirement. Until that design is accepted, S-DEV-007 holds the build, and the ticket review then compares the AC again (S-BA-066);
   6. coverage (S-GEN-083; `docs/decisions.md`, 2026-12-11): every live AC of each requirement the PR sets to `ready` or re-gates (S-BA-009) has a kept `read[]` entry (S-BA-059) in a reviewer result on this PR, at a commit where that AC's fields equal the head's. A live AC is one not retired at the head. A `review_waiver` that passes item 5 satisfies this item too (`docs/decisions.md`, 2026-12-11, "Ready-gate coverage vs the operator waiver").
 
-  The check reads reviewer results only from comments by the staff-review identity, and only their machine-readable block (S-BA-032). The human judges the semantic items from the decision summary (S-BA-018): that ACs are atomic and complete, that every rule change is declared, and that the remaining findings are acceptable. *Depends on:* S-GEN-083, S-BA-006, S-BA-015, S-BA-032, S-BA-051, S-BA-059.
+  The check reads reviewer results only from comments by the staff-review identity, and only their machine-readable block (S-BA-032). The human judges the semantic items from the decision summary (S-BA-018): that ACs are atomic and complete, that every rule change is declared, and that the remaining findings are acceptable. *Depends on:* S-GEN-083, S-BA-006, S-BA-015, S-BA-031, S-BA-032, S-BA-051, S-BA-059, S-BA-066, S-ARCH-015, S-DEV-007.
 
 ### Trace check, link repair and staleness
 
@@ -305,11 +306,11 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
 
   The nightly findings go through the recorder (S-GEN-026) as unlinked `check_outcome` records, keyed by `finding_key` (check name, artifact ID, finding kind). A finding already present in the check's previous successful snapshot is a repeat (S-GEN-031). The digest lists them (S-GEN-063). They trigger the repair owners: the Analyst for requirements and test conditions, knowledge drafting for rules and the product core, QA for tests (S-QA-025), and the Architect for ADRs (S-ARCH-034). The trace matrix is published as a CI artifact. *Depends on:* S-GEN-026, S-GEN-031, S-GEN-063, S-BA-025, S-BA-050, S-ARCH-034, S-DEV-009, S-DEV-044, S-QA-025.
 - **S-BA-053** Link repair. A diff counts as a link repair, and keeps the AC IDs and the requirement status, only if the lifecycle and trace checks verify all of the following:
-  - it changes only entries in `rules` or AC `cites`;
+  - it changes only entries in `rules`, AC `cites` or an AC's `key.rule` (S-BA-064);
   - each change replaces a retired R-ID with that rule's `replaced_by`;
   - the retirement either was declared in this requirement's own `changes` with `accepted_by` set, or has `retired_reason: duplicate`. In both cases the meaning the requirement relies on is the replacement's meaning.
 
-  Every other re-point follows S-BA-010. The Analyst batches link repairs per area per nightly run, in as few PRs as the S-BA-061 limit allows, because each changes `cites` and is reviewed whole (S-BA-059). *Depends on:* S-BA-006, S-BA-008, S-BA-021, S-BA-049, S-BA-059, S-BA-061.
+  Every other re-point follows S-BA-010. The Analyst batches link repairs per area per nightly run, in as few PRs as the S-BA-061 limit allows, because each changes `cites` and is reviewed whole (S-BA-059). *Depends on:* S-BA-006, S-BA-008, S-BA-021, S-BA-049, S-BA-059, S-BA-061, S-BA-064.
 - **S-BA-025** Staleness. The stale-rule check implements S-GEN-019 as a script. A rule is flagged stale when it loses its last verifying check, or when an operator marks a failure of one of its verifying checks source-wrong (S-QA-031):
   - **Failure items:** the `qa:source-wrong` label, read through the tracker.
   - **Suspected issues on a PR** (S-QA-009, -015): a line holding only `source-wrong <SI-n>` in a PR comment, read through the code host. The check resolves it only to a staff-qa comment, as S-GEN-071 resolves verdict lines, and maps `SI-n` to its test ID through that comment's block. A line in an edited comment is dropped, as in S-QA-053, and counted per source in the outcome-check `ops_event` (S-DEVOPS-060).
@@ -319,14 +320,14 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
 
 ### Requirements checklist (reviewer/requirements)
 
-- **S-BA-029** The checklist (closes the BA part of OD-GEN-8). Each item has a stable ID, which the checklist diff check protects (S-BA-046):
+- **S-BA-029** The checklist. Each item has a stable ID, which the checklist diff check protects (S-BA-046):
 
   | ID | Item | Finds |
   | --- | --- | --- |
   | RC-1 | Ambiguity | Vague or unquantified terms ("fast", "usually"), terms missing from the glossary |
   | RC-2 | Completeness | Missing fields or ACs, missing error and empty states, missing negative or boundary ACs (S-BA-007) |
   | RC-3 | Testability | The items in S-BA-030 |
-  | RC-4 | Consistency | Contradictions inside the requirement, with other ready requirements, and with the registry (S-BA-031) |
+  | RC-4 | Consistency | Contradictions inside the requirement, with other ready requirements, the registry and accepted designs (S-BA-031) |
   | RC-5 | Impact | Undeclared rule changes; affected requirements, areas and existing checks |
   | RC-6 | Non-functional | Missing or unmeasurable quality targets |
   | RC-7 | Permissions | Product user roles not covered, missing deny cases |
@@ -334,7 +335,7 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   | RC-9 | Sources and assumptions | Uncited statements, assumptions presented as facts, real personal data in examples |
 
   *Depends on:* S-GEN-015, OD-GEN-8.
-- **S-BA-030** RC-3 testability items (closes the BA part of OD-TESTAB-1 and delivers BA's share of S-TESTAB-009):
+- **S-BA-030** RC-3 testability items (closes the BA part of OD-TESTAB-1):
   - every expected value traces to a cited source, and every interface the requirement adds or changes has a machine-readable spec or is flagged as needing one (S-TESTAB-006);
   - outcomes are observable through stable identifiers, not layout or wording (S-TESTAB-005);
   - data preconditions can be created by a seed script or factory, and every named user role maps to a test account (S-TESTAB-004);
@@ -342,32 +343,68 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
   - asynchronous outcomes say how completion is observed: an event, a status or a correlated log (S-TESTAB-007).
 
   *Depends on:* S-TESTAB-004, S-TESTAB-005, S-TESTAB-006, S-TESTAB-007, S-TESTAB-008, S-TESTAB-009.
-- **S-BA-031** Contradiction detection, carried over from the legacy doc and generalised:
-  1. Split the requirement into atomic statements (entity, condition, behaviour), in the same form as the rule fields (S-BA-008).
+- **S-BA-031** Contradiction detection:
+  1. Split the requirement into atomic statements (entity, condition, behaviour), as in the rule fields (S-BA-008).
   2. Retrieve only related rules: by entity, operation, glossary term, area and changed code paths, then by semantic search.
   3. Classify each pair as consistent, extends, duplicate, contradicts or ambiguous overlap.
   4. Compare with `changes`. A declared change is an impact item. An undeclared contradiction is a finding, with a proposed declaration.
-  5. Check claims about current behaviour against the latest CI results of the rule's verifying checks. Probing a test environment doesn't fit the current cap (S-GEN-057) and is out of scope.
-  6. Existing checks that would have to change without a declaration count as an undeclared contradiction.
+  5. Check claims about current behaviour against the latest CI results of the rule's verifying checks. Probing an environment is out of scope (S-GEN-057).
+  6. An existing check that would have to change, undeclared, is an undeclared contradiction.
+  7. Compare each AC with the accepted ADR constraints and approved interface versions (S-BA-068). An AC they rule out is a "contradicts" finding that cites them. No design yet is not a finding here: design follows the gate (S-ARCH-015).
 
-  The human confirms every "contradicts" finding on live and visible items, through `review_dispositions`. Hidden and promotion items are scored by script (S-GEN-041). Known limit: implicit contradictions that span several rules are often missed. *Depends on:* S-BA-006, S-BA-008, S-GEN-041, S-GEN-057.
+  The human confirms every "contradicts" finding through `review_dispositions`. Known limit: implicit contradictions that span several rules are often missed. *Depends on:* S-BA-006, S-BA-008, S-BA-068, S-GEN-057, S-ARCH-006, S-ARCH-015.
 - **S-BA-032** Output: one advisory comment per run on the PR or ticket, never an edit. The digest lists a pointer to it (S-GEN-063). It contains:
   - a readiness verdict: ready, ready with questions, or not ready;
   - at most 7 findings *(starting value)*, ordered by severity, each with a finding ID, checklist ID, severity, classification, location, suggested rewording and cited IDs. Severity is `blocker` when the finding alone makes the requirement not ready, `major` when it changes what is built or tested, else `minor`. Classification is the S-BA-031 step-3 class for a finding that compares statements (RC-4, RC-5), else `none`;
   - questions in the S-BA-014 form;
   - proposed `changes` declarations;
-  - draft test conditions per AC, which are candidate input for S-BA-050;
+  - draft test conditions per AC (S-BA-050);
   - a machine-readable block (S-BA-058) with the reviewed commit SHA, the kept `read[]` entries (S-BA-059) and, per finding, its ID, checklist ID, classification and severity.
 
-  The write stage, not the model, derives each finding ID from (checklist ID, AC `key` or location, cited R-ID), for example as a short hash, never in a numbered item form such as `D-n`, `P-n` or `Q-n` (S-GEN-071). So the same finding gets the same ID on every re-review, and its disposition still applies.
+  The write stage, not the model, derives each finding ID from (checklist ID, AC ID or location, cited rule or design ID), never in a numbered item form such as `D-n` (S-GEN-071). So a finding keeps its ID and its disposition on every re-review.
 
   Until the checklist meets its stage 1→2 threshold, the comment is headed "not yet qualified". After that it pre-reviews agent PRs (S-GEN-062). *Depends on:* S-GEN-061, S-GEN-062, S-GEN-063, S-GEN-071, S-BA-031, S-BA-058.
 - **S-BA-059** Review scope and coverage (`docs/decisions.md`, 2026-12-11, "Requirements review scope"):
-  - **Whole requirement:** the review covers in full every requirement that the PR sets to `ready` or re-gates (S-BA-009, -018), or in which it changes the `cites` of an AC present at the base, link repairs included (S-BA-053), and every requirement a `ba:review` ticket names. The input code puts each such file whole at the head, never as a patch, with the rules its ACs cite. Other requirement files are reviewed as their diff.
-  - **Size:** such requirements per PR or ticket run are a size limit (S-BA-061). An input over a limit is dropped `oversized` before the run (S-GEN-060), and the work comes back as smaller PRs.
-  - **Coverage record (S-GEN-083):** `read[]` lists AC IDs (`REQ-n/AC-m`) and REQ IDs at the head commit, and R-IDs at the base commit. The harness drops a claim for text not in its input with `ba.read_unverified`, and the run keeps its status. The block holds the kept entries (S-BA-032). S-BA-017 item 6 gates on them; elsewhere they only feed tuning (S-GEN-079).
+  - **Whole requirement:** the review covers in full every requirement that the PR sets to `ready` or re-gates (S-BA-009, -018), or in which it changes the `cites` of an AC present at the base, link repairs included (S-BA-053), and every requirement a `ba:review` ticket names. The input code puts each such file whole at the head, never as a patch, with the rules its ACs cite and the designs S-BA-068 selects (it also defines "whole"). Other requirement files are reviewed as their diff.
+  - **Size:** such requirements per PR or ticket run are a size limit (S-BA-061). An input over a limit is dropped `oversized` (S-GEN-060), and comes back as smaller PRs. Designs left out for size are named as not compared; the review still counts (S-BA-068).
+  - **Coverage record (S-GEN-083):** `read[]` lists AC IDs (`REQ-n/AC-m`) and REQ IDs at the head commit, R-IDs at the base commit, and `ADR-n/C-k` and `IF-n@x.y.z` at the default branch's head. The harness drops a claim for text not in its input (`ba.read_unverified`); the run keeps its status. S-BA-017 item 6 gates on the AC entries; the rest only feed tuning (S-GEN-079).
 
-  *Depends on:* S-GEN-060, S-GEN-079, S-GEN-083, S-BA-017, S-BA-018, S-BA-032, S-BA-053, S-BA-061.
+  *Depends on:* S-GEN-060, S-GEN-079, S-GEN-083, S-BA-017, S-BA-018, S-BA-032, S-BA-053, S-BA-061, S-BA-068.
+
+### Ticket checklist (reviewer/ticket)
+
+- **S-BA-065** The ticket review (`docs/decisions.md`, 2026-12-16; S-GEN-015, -085). `reviewer/ticket` checks one build ticket before the Developer starts. The Developer doesn't audit tickets, so whatever would make it invent product behaviour has to be found here.
+  - **The question:** can this ticket be built as written, under its sources? A problem in an AC counts only where it affects this build. The requirements checklist isn't run again.
+  - **Never how:** it doesn't say how to build, and no field names a file, function, tool or solution, except to quote the ticket (TR-4). It reads existing code only to see whether an AC is possible. Code that doesn't exist yet is never a finding.
+  - **Left to scripts:** AC readiness, design status, citations and size (S-DEV-007, S-GEN-084).
+  - **Starts and writes:** it starts as S-GEN-085 sets, runs as the staff-review identity (S-GEN-026) with the two-stage split (S-SEC-002), and posts one comment per run on the ticket. It applies no label and posts no `D-n` or `DR-n` item.
+  - **Who acts on a blocker:** the ticket's writer fixes the ticket or sends the problem on. The ticket writer does so as S-GEN-084 sets. Outside list mode the operator does, with a defect line (S-BA-048) or `arch:design` (S-ARCH-015).
+
+  *Depends on:* S-SEC-002, S-GEN-015, S-GEN-026, S-GEN-084, S-GEN-085, S-BA-048, S-ARCH-015, S-DEV-007.
+- **S-BA-066** The checklist. Item IDs and codes are stable (S-BA-046, -058). Each finding's `classification` is one code from its item's row. A problem goes under the first item that fits, so an AC against a design or the existing product is always TR-1:
+
+  | ID | Item | Finds | Classifications |
+  | --- | --- | --- | --- |
+  | TR-1 | Buildable | An AC that an accepted ADR constraint rules out, that needs an interface element no approved version has or a dependency its component doesn't allow, or that the existing product makes impossible | `constraint`, `interface`, `component`, `impossible` |
+  | TR-2 | Agrees with its sources | Ticket text that differs from an AC, an active rule, an accepted design or an operator decision it cites; two other sources that demand opposite results | `ac`, `rule`, `design`, `operator_decision`, `sources_conflict` |
+  | TR-3 | Fits its list | A ticket of the same list that demands the opposite, covers the same work, or has to come first and isn't named. Without a list, it is skipped and the output says so | `conflict`, `overlap`, `order` |
+  | TR-4 | What, not how | A file, function, tool, test file or solution named in the ticket | `solution_named` |
+  | TR-5 | Complete and clear | Behaviour the sources leave open or that reads two ways; an outcome nobody can observe | `missing`, `ambiguous`, `untestable` |
+
+  **Severity:**
+  - **`blocker`:** only when an AC can't be met at all, or when building the ticket as written would force the Developer to invent product behaviour, to change an accepted design or approved interface, or to satisfy two statements (the ticket's own included) that demand opposite results. It cites the AC, rule, ADR or interface version concerned.
+  - **`major`:** the ticket should be better, but its sources settle what to build. **`minor`:** the rest. Both are advice.
+  - **Never a blocker:** a TR-4 finding in itself, a missing edge case or unclear wording that can be built as written, an order or overlap that forces none of these, or a design the reviewer would have chosen differently. In doubt, it is `major` and says what the doubt is.
+
+  *Depends on:* S-GEN-015, S-GEN-084, S-GEN-085, S-BA-046, S-BA-058, S-ARCH-006 to S-ARCH-008, S-ARCH-027.
+- **S-BA-067** Output, coverage and evaluation of the ticket review:
+  - **Output:** the comment, the limit of 7 findings, the block and the "not yet qualified" heading of S-BA-032. The verdict is `not ready` with a blocker, else `ready`. An open point is a finding, so there are no questions, proposed changes or test conditions. The read-stage output is `verdict`, `findings[]` (fields as in S-BA-037), `read[]` and `operations_checked[]` {ac, names[]}: for each AC, the operations it touches, or none. The reviewer retrieves those the input only lists. Base code adds the ticket's version (S-GEN-085) to the block, and each finding's `cited_ids`.
+  - **Cited IDs:** `REQ-n/AC-m`, `R-n`, `ADR-n/C-k` and `IF-n@x.y.z`; a bare `ADR-n` only when none of its constraints is what conflicts. The schema refuses a blocker that cites none, so that review failed (S-GEN-085).
+  - **Same finding:** one finding per checklist ID and set of cited IDs. Base code joins and matches them (S-BA-069).
+  - **Coverage (S-GEN-083):** `read[]` lists the AC, rule, ADR and interface-version IDs in S-GEN-085's scope, each in the form S-BA-068 gives. As context that gates nothing, the input adds the other ADR constraints of the area and of `architecture/system/` (S-BA-068), the components tied to the designs, the operator decisions the ticket cites and the latest list's plan block. A blocker may cite a context constraint, whose `read[]` claim is checked like the others. Tracker text is redacted as in S-BA-028, and unverified claims drop as in S-BA-059.
+  - **Evaluation:** S-GEN-045's default row, with its replay until the golden set exists. Seeds cover every TR item. Clean tickets hold near-problems that a source settles, and work whose code doesn't exist yet. The replay also runs tickets built without trouble, and an AC ruled out by an ADR that neither cites its requirement nor is named in the ticket. Every report counts the blockers on sound tickets, with no threshold. A Developer question on a ticket whose review found no blocker becomes a seeding input, as in S-BA-033.
+
+  *Depends on:* S-GEN-045, S-GEN-083, S-GEN-085, S-BA-028, S-BA-032, S-BA-033, S-BA-037, S-BA-059, S-BA-066, S-BA-068, S-BA-069.
 
 ### Context, caps and run records
 
@@ -375,23 +412,24 @@ S-GEN-018 sets the knowledge layers, their homes and owners. S-GEN-019 sets revi
 
   | Agent | Always loaded | Retrieved on demand |
   | --- | --- | --- |
-  | Analyst | Product core, requirement schema, own learnings | The latest valid state comment and the comments after it, or the whole intake thread without one (S-BA-060); on a continued ticket, the old question blocks and answering operator comments of the re-asks it asks, redacted (S-BA-028, -060); attachments, earlier drafts, related requirements and rules, reviewer comments, domain glossary, code and specs for the area |
+  | Analyst | Product core, requirement schema, own learnings | The latest valid state comment and the comments after it, or the whole intake thread without one (S-BA-060); on a continued ticket, the old question blocks and answering operator comments of the re-asks it asks, redacted (S-BA-028, -060); attachments, earlier drafts, related requirements and rules, reviewer comments, domain glossary, code, specs and accepted ADRs for the area |
   | Knowledge drafting | Product core, rule schema and lifecycle, own learnings | Code, specs, tests, the implementing PR and its requirement, stale flags, discovered notes |
-  | reviewer/requirements | Checklist, product core, domain summary | Related rules (S-BA-031 step 2), linked requirements, CI results, specs |
-  | `analyst-interview` | Only the interviewer pack (S-BA-052): shared/, S-BA-007, S-BA-055, S-BA-056, plus the guide, product core and redacted intake from the session bundle | None. The sandbox has no repo or tracker route (S-GEN-004), and no route to the agent trace store, so sessions are never traced (S-GEN-066, S-SEC-012) |
+  | reviewer/requirements | Checklist, product core, domain summary; the input of S-BA-068 | Related rules (S-BA-031 step 2), linked requirements, CI results, specs, other accepted ADRs, anything S-BA-068 left out |
+  | reviewer/ticket | Checklist, product core; the ticket and the input of S-BA-067 and -068 | The other tickets of its list, the related requirements, existing code, specs, other accepted ADRs, anything S-BA-068 left out |
+  | `analyst-interview` | Only the interviewer pack (S-BA-052): shared/, S-BA-007, S-BA-055, S-BA-056, S-BA-064, plus the guide, product core and redacted intake from the session bundle | None. The sandbox has no repo or tracker route (S-GEN-004), and no route to the agent trace store, so sessions are never traced (S-GEN-066, S-SEC-012) |
 
-  *Depends on:* S-GEN-004, S-GEN-009, S-GEN-048, S-GEN-066, S-SEC-012, S-BA-028, S-BA-031, S-BA-052, S-BA-060.
+  *Depends on:* S-GEN-004, S-GEN-009, S-GEN-048, S-GEN-066, S-SEC-012, S-BA-028, S-BA-031, S-BA-052, S-BA-059, S-BA-060, S-BA-067, S-BA-068.
 - **S-BA-038** Per-run caps (closes OD-GEN-4 for BA):
   - **Analyst:** $3 per run, 20 min *(starting value)*.
   - **Knowledge drafting:** $2 per run, 15 min *(starting value)*. One run covers one source bundle, so an area bootstrap runs as several runs.
-  - **reviewer/requirements:** as in S-GEN-057.
+  - **reviewer/requirements and reviewer/ticket:** as in S-GEN-057.
   - **`analyst-interview`:** $5 per session, 75 min *(starting value)* (S-BA-055). Each eval session runs under the same cap (S-GEN-059).
 
   Eval worst cases under S-GEN-070:
   - Analyst: 20 × 5 × $3 = $300, plus $20 for the judge, so the skill-PR budget is $192.
   - Knowledge drafting: 20 × 5 × $2 = $200, so its budget is $120.
   - `analyst-interview`: 12 × 5 × $5 = $300, so its budget is $180. *Depends on:* S-GEN-056, S-GEN-057, S-GEN-059, S-GEN-070.
-- **S-BA-039** BA run records add these fields inside `role` (S-GEN-029): `req_ids`, `ac_ids`, `rule_ids_changed`, `questions_asked`, `assumptions_open`, `readiness_verdict`, and `state_bytes`, the size of the Analyst's state comment (S-BA-060). For reviewer/requirements, `req_ids` lists the requirements it reviewed whole (S-BA-059). They also carry the outcome fields in S-BA-054. *Depends on:* S-GEN-029, S-BA-054, S-BA-059, S-BA-060.
+- **S-BA-039** BA run records add these fields inside `role` (S-GEN-029): `req_ids`, `ac_ids`, `rule_ids_changed`, `questions_asked`, `assumptions_open`, `readiness_verdict`, and `state_bytes`, the size of the Analyst's state comment (S-BA-060). For reviewer/requirements, `req_ids` lists the requirements it reviewed whole (S-BA-059); for reviewer/ticket, `ac_ids` lists its ticket's ACs. They also carry the outcome fields in S-BA-054. *Depends on:* S-GEN-029, S-BA-054, S-BA-059, S-BA-060.
 
 ### Work sizing, state and planning
 
@@ -412,12 +450,12 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
     - **Old questions:** every question the Analyst posted on the old ticket or its Analyst PRs.
     - **Applied** is judged per (answer comment, `Q-n`), never per comment, since one comment often answers a whole batch. A question is applied when the old ticket's last valid state lists its `Q-n` under decisions applied, with the field and requirement it set, and that requirement, merged on `main`, cites the answer comment in `sources` (S-BA-015). Without a valid state there, none counts as applied. Every other old question, answered or not, is a re-ask entry.
     - **Order:** on the new ticket, the re-ask entries are the first question batch, blocking ones first, then new questions by S-BA-014's order; entries over the batch limit wait as overflow. With none left to ask and no new question, the `ba:intake` run takes the first eligible piece instead (S-BA-062).
-    - **Matching:** a question whose `key` (S-BA-014) matches a re-ask entry's is the re-ask of the earliest such entry not yet asked. The write stage copies that entry's `reasked_from` into its block.
+    - **Matching:** the model names the re-ask in the question's `reask_of` (S-BA-037): the old `Q-n`, from the old question blocks it was given. Keys don't pair them: several questions may share a key, and old tickets hold v1 keys (S-BA-064). Base code accepts a `reask_of` only when it names a re-ask entry not yet asked, and once per entry; otherwise it refuses the output with `ba.reask_unresolved` (S-BA-058). The write stage copies that entry's `reasked_from` into the question's block.
     - **Input:** the fetch step adds, as data, the old question blocks and the operator comments that answer the entries being asked: the comment holding the answer line, or under `ba:answered` the operator comments between the question and the label. They pass S-BA-028's redaction, as for any tracker fetch, as S-DEV-047's fetch of earlier question blocks and answers does. The fetch step's size check (S-BA-062) counts them in the piece's input.
     - **Old answer as `a`:** the old answer, if any, is the recommended option `a`. Where it resolved to an option, the write stage sets `a`'s text to that option's old text, whatever the model wrote, so they can't differ. A `free` answer, or one under `ba:answered`, has no option, and the model words `a` from the answer comment it was given.
     - **Batches:** S-BA-016 counts them, from the question blocks, across the whole chain. When it escalates, the escalation posts every re-ask entry not yet asked in one S-BA-014 block, each with `reasked_from` and `a` as above, so each gets a `Q-n` and the usual answer paths apply (`docs/decisions.md`, 2026-12-12). That block is not a batch, so neither `analyst.questions_per_batch` nor `ba.over_limit` applies to it. Base code takes its list from the state's unasked re-ask entries, and refuses an escalation whose output has no question for one of them with `ba.state_question_missing`.
 
-  *Depends on:* S-GEN-063, S-GEN-071, S-GEN-081, S-GEN-082, S-SEC-001, S-SEC-002, S-BA-006, S-BA-014, S-BA-015, S-BA-016, S-BA-028, S-BA-037, S-BA-058, S-BA-061, S-BA-062, S-DEVOPS-021, S-DEVOPS-066.
+  *Depends on:* S-GEN-063, S-GEN-071, S-GEN-081, S-GEN-082, S-SEC-001, S-SEC-002, S-BA-006, S-BA-014, S-BA-015, S-BA-016, S-BA-028, S-BA-037, S-BA-058, S-BA-061, S-BA-062, S-BA-064, S-DEVOPS-021, S-DEVOPS-066.
 - **S-BA-061** BA limits and piece sizes (S-GEN-078, S-GEN-079):
   - **Register entries,** keyed `<agent>.<limit>`. The register reads each value from its source; the values here are today's:
 
@@ -429,17 +467,17 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
     | `reviewer/requirements.reqs_per_review` | Size limit | 1 requirement *(starting value, `docs/decisions.md`, 2026-12-11)* | As above | `role.req_ids` of reviewer/requirements (S-BA-039); the coverage record (S-BA-059) tunes it |
     | `analyst.reqs_per_pr` | Output schema cap | 3 (S-BA-049) | staff-product schema | `role.req_ids` |
     | `knowledge-drafting.rules_per_pr` | Output schema cap | 3, or 1 under the ceiling (S-BA-044) | staff-product schema | `role.rule_ids_changed` |
-    | `reviewer/requirements.findings` | Output schema cap | 7 (S-BA-032) | staff-review schema | Refusals only |
+    | `reviewer/requirements.findings`, `reviewer/ticket.findings` | Output schema cap | 7 (S-BA-032, -067) | staff-review schema | Refusals only |
     | `analyst.guide_topics` | Output schema cap | 10 (S-BA-055) | staff-product schema | Refusals only |
     | `<agent>.cost_usd`, `<agent>.duration_s` | Per-run caps | S-BA-038 | The agent's workflow | `cost_usd`, `duration_s` |
     | `<agent>.max_turns`; other agents' input caps | Workflow and harness caps | At their sources | `staff-*` workflows, harnesses | `num_turns`, `input_bytes` |
 
-    reviewer/requirements' input caps, per-file patch cut and per-run caps are staff-review's (S-GEN-057). S-BA-016's three batches are a convergence rule, not a size, so they get no entry.
+    Both reviewers' input caps (`reviewer/ticket.input_bytes` included, S-GEN-084), per-file patch cut and per-run caps are staff-review's (S-GEN-057). S-BA-016's three batches are a convergence rule, not a size, so they get no entry.
   - **Pieces** (S-GEN-078): a question batch; an Analyst PR of at most `analyst.reqs_per_pr` requirements; a PR whose requirements are reviewed whole (S-BA-059) of at most `reqs_per_review` of them; a test-condition PR for one ready-gate PR. The Analyst's output check refuses more requirements, or more than `analyst.questions_per_batch` questions, with `ba.over_limit` (S-BA-058); the router refuses a review over the limit (S-GEN-060).
   - **Generated paths:** none. Requirement, rule, test-condition and transcript files are authored, and the trace matrix isn't committed (S-BA-011).
   - **Planner measures** (S-GEN-080): per requirement, its ACs, bytes and IDs. Its dependencies are `parent`, `rules`, `quality` and AC `cites`; an open question's are the items its `blocks` names (S-BA-037).
 
-  *Depends on:* S-GEN-057, S-GEN-060, S-GEN-078, S-GEN-079, S-GEN-080, S-BA-011, S-BA-014, S-BA-032, S-BA-037, S-BA-038, S-BA-039, S-BA-044, S-BA-049, S-BA-055, S-BA-058, S-BA-059, S-BA-060.
+  *Depends on:* S-GEN-057, S-GEN-060, S-GEN-078, S-GEN-079, S-GEN-080, S-GEN-084, S-BA-011, S-BA-014, S-BA-032, S-BA-037, S-BA-038, S-BA-039, S-BA-044, S-BA-049, S-BA-055, S-BA-058, S-BA-059, S-BA-060, S-BA-067.
 - **S-BA-062** Planned pieces (S-GEN-080, S-DEVOPS-065):
   - **Start order on `ba:intake`** (`docs/decisions.md`, 2026-12-11): the Analyst starts on the label, taken ahead of the planner (S-DEVOPS-065, Order in a group). Its first run posts the first question batch, the one unplanned piece, and its state (S-BA-060). The planner runs next in the same group and plans the rest of the questions phase from that state.
     - **Kickoff:** the first run posts the interview guide, so that plan has little to measure. The operator doesn't approve it, and asks for a plan with `/plan` after the `INT-n` merge (S-BA-057).
@@ -459,11 +497,101 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
 
   *Depends on:* S-GEN-029, S-GEN-060, S-GEN-063, S-GEN-071, S-GEN-079, S-GEN-080, S-GEN-081, S-GEN-082, S-BA-014, S-BA-034, S-BA-042, S-BA-048, S-BA-050, S-BA-051, S-BA-053, S-BA-057, S-BA-058, S-BA-060, S-ARCH-057, S-DEVOPS-017, S-DEVOPS-021, S-DEVOPS-031, S-DEVOPS-064, S-DEVOPS-065.
 - **S-BA-063** Seam marks (S-GEN-081). BA's artifacts already carry what the extract reads, in schema-checked fields, so BA adds no mark:
-  - **keyed numbers:** each AC's `then` expected values under its `key` (S-BA-007), quality targets included, and each rule's expected values under its `entity` and `condition` (S-BA-008);
+  - **keyed numbers:** each AC's `then` expected values under its AC ID, shown with its `key` (S-BA-007; several ACs may share a key, S-BA-064), quality targets included, and each rule's expected values under its `entity` and `condition` (S-BA-008);
   - **superseded constraints:** `changes[]` entries of kind `modify` or `retire` (S-BA-006), and retired ACs, requirements and rules, with `replaced_by` where the schema has it (S-BA-008 to -010);
   - **cited rules and IDs:** AC `cites` and `rules` (S-BA-020).
 
-  The extract reads them with the schema check's parser (S-BA-051). *Depends on:* S-GEN-081, S-BA-006 to S-BA-010, S-BA-020, S-BA-051.
+  The extract reads them with the schema check's parser (S-BA-051). *Depends on:* S-GEN-081, S-BA-006 to S-BA-010, S-BA-020, S-BA-051, S-BA-064.
+
+### Review input and finding match (base code)
+
+These rules bind the harness, not the model, so they are in no pack.
+
+- **S-BA-068** Input of reviewer/requirements and reviewer/ticket. Base code selects it by the rules below, with no model in the loop. A PR's requirement is read at the PR's head, its rules as S-BA-059 says, and everything else at the default branch's head.
+  - **Requirement, whole:** every structured field, every live AC in full, and the prose sections. Three parts are left out: body sections whose heading names a structured field, because they only render it and the field is the contract (S-BA-007); the bodies of ACs already retired at the PR's base, which are listed by ID; and `revision` entries already there. A ticket review gets only the ticket's ACs, with the requirement's `intent`, `scope`, `terms` and `permissions`.
+  - **ADR in scope** (S-GEN-085): its chosen option, constraints included, and its accepted `exceptions` (S-ARCH-006). Rejected options are never given.
+  - **Constraints:** ID and statement of each constraint in the chosen option of every accepted ADR in the area and in `architecture/system/`, whether or not the ADR cites the requirement. Both reviews get them.
+  - **Interfaces:** those the ticket names and those whose `cites` names the requirement, in one version each: the one the ticket names, else the latest approved. Both reviews read "an approved interface version that cites" this way, because `cites` belongs to the interface, not to a version (S-ARCH-008). Each version is given as an extract: a list of all its operations and events (name, path, first sentence of the summary), plus the linked ones in full, with the schemas and errors they reach. A script finds the links in each operation's own spec text, with ID ranges and lists expanded ("REQ-025 to REQ-029"):
+    - **AC-linked:** the text names a live AC of the review or a rule that AC cites, or the operation's name is that AC's `target_id`. An operation the ticket names is treated the same way, but counts for no AC;
+    - **requirement-linked:** none of these, but the text names the requirement, or an accepted ADR that names the requirement or that the ticket names.
+  - **ACs and their operations:** at the ready gate, base code lists in the input and the comment every live AC that has no AC-linked operation. In a ticket review, the reviewer answers for every AC of the ticket instead (`operations_checked[]`, S-BA-067), and the comment shows an AC with no answer as "not checked". Neither gates anything.
+  - **What a claim means:** for `read[]`, an item's full text is the text these rules give for it, less what `not_compared[]` names. In a ticket review the item's revision is the hash of that text with nothing left out: for an interface version, the list and every linked operation of both kinds. So the hash changes when the list or a linked operation changes, and an edit elsewhere in the spec doesn't outdate the review.
+  - **When it doesn't fit** the reviewer's `input_bytes`, base code leaves parts out in one order for both reviews, until the rest fits:
+    1. components and the plan block;
+    2. requirement-linked operations, which stay in the list;
+    3. AC-linked operations, which stay in the list;
+    4. the operation lists;
+    5. constraints of ADRs that don't name the requirement, lowest ADR number first;
+    6. the other constraints.
+
+    **Never left out:** the requirement, or the ticket with its ACs and the operator decisions it cites; the rules those ACs cite; other files' diffs. A ticket review also keeps everything in S-GEN-085's scope, so steps 3, 4 and 6 never apply to it.
+  - **What was left out** is listed by ID in the input, in the comment as "not compared", and in the block as `not_compared[]`. The review still runs and counts, and the digest lists each ticket review that left something out (S-GEN-063). Only when the "never left out" part alone is over the cap is the input `oversized`, and the requirement or the ticket is split.
+  - **One selection code:** the review input, the router's size check, the ticket writer's projection (S-GEN-084) and the start gate's hashes all use it. The size check and the projection count only the part never left out.
+
+  *Depends on:* S-GEN-060, S-GEN-063, S-GEN-083, S-GEN-084, S-GEN-085, S-BA-006, S-BA-007, S-BA-058, S-BA-059, S-BA-064, S-BA-067, S-ARCH-006, S-ARCH-008, S-ARCH-011, S-ARCH-013.
+- **S-BA-069** Match of ticket-review findings, which S-GEN-085 uses for rejected and returning blockers:
+  - **Same finding:** the same checklist ID and the same set of cited IDs (S-BA-067).
+  - **Joined in one run:** the write stage joins findings that are the same. The joined finding takes the highest severity and lists every text, because one `rejected` line releases all of them.
+  - **Finding ID:** derived from the checklist ID and the cited set, or from the checklist ID and the location when nothing is cited.
+  - **Returning after a fix:** a cited ID that the fix replaced also matches its replacement. A retired AC matches any AC that the same `revision` entry's `acs` adds (S-BA-064); a rule, its `replaced_by`; a constraint, its `constraint_map` target (S-ARCH-006); a bare ADR, the one that supersedes it; a version, any later version of the same `IF-n`. A rejection never follows a replacement, because S-GEN-085 keeps it only while the cited source is unchanged.
+
+  *Depends on:* S-GEN-071, S-GEN-085, S-BA-008, S-BA-064, S-BA-067, S-ARCH-006, S-ARCH-008.
+
+### Key vocabulary
+
+- **S-BA-064** Key vocabulary (`docs/decisions.md`, 2026-12-13, "key vocabulary"). A key is built from things the writer picks, never from a phrase, so every writer gives one behaviour the same key. Key v2 is `{entity, aspect, target_id?, rule?}`:
+  - **`entity`:** the one thing the behaviour is about: a term of the product-core glossary, or of the `terms` of a live requirement, this one included (S-BA-006). Names are compared after folding case, separators and plurals, by one function that ships with the schema; the key check and the eval scorer both use it.
+  - **`aspect`:** one value of the list below *(starting value, `docs/decisions.md`, 2026-12-13)*. The list is staff-level and the same for every product: an enum of the requirement schema in staff-product `schemas/`, which only the human changes (S-GEN-025), through a schema release (S-GEN-022). It has no `other` value. The aspect names what the outcome depends on, never the outcome itself, so the AC where an input is accepted and the AC where it is refused take the same aspect. The first four rows after `quality` are cause rows: each covers "allowed" and "refused" alike.
+
+    | `aspect` | The AC is about | Example (all ACs here share the aspect) |
+    | --- | --- | --- |
+    | `quality` | A measurable target of a `quality` requirement: every AC of one | Search answers within 2 s |
+    | `permission` | An operation allowed or refused because of the acting user's product role. It applies only when another role would get a different outcome; a role that `given` names only as the actor doesn't make it `permission` | A viewer can't delete a product; an editor can |
+    | `validation` | An operation allowed or refused because of one input's own value or format, uniqueness included | 901 kcal per 100 g is refused; exactly 900 is accepted |
+    | `limit` | An operation allowed, warned or refused because of a count, size, rate or spend across items or time | The 21st product of a day is refused; the 20th is accepted |
+    | `refusal` | An operation allowed or refused because of the state it meets (open or closed, present or missing, in use) | A closed day's log can't be edited; an open day's can |
+    | `calculation` | A derived value: a total, a rounding, a conversion | The day's total is the sum of its entries |
+    | `state` | A status change itself, not what it later allows or blocks (that is `refusal`) | Closing a day sets it to closed |
+    | `create`, `edit`, `delete` | The plain effect of adding, changing or removing one `entity`, when no cause row applies | A saved product appears in the catalog |
+    | `display` | What is shown or returned for reading: content, order, empty state, messages | An empty catalog shows the empty state |
+    | `persistence` | What is kept, for how long, and across sessions or devices | A draft survives a restart |
+
+    Pick, in this order:
+    1. every AC of a `quality` requirement is `quality`;
+    2. every AC that enforces one condition, whether an active rule's (`rule` is set) or one proposed in `changes`, takes the aspect of that condition's row, whatever the AC's own outcome or `kind`. The row is found from what the condition tests: the actor's role (`permission`), one input (`validation`), a count, size, rate or spend (`limit`), a state (`refusal`), a formula (`calculation`), a status change (`state`). The rule's `type` (S-BA-008) narrows it but doesn't decide it, because a `validation` rule may test an input, a cap or a state. So the positive, negative and boundary ACs of one rule share a key;
+    3. otherwise, the first row that fits, top to bottom, so two rows that both fit always resolve the same way.
+  - **`target_id`:** an S-TESTAB-005 identifier the product already has when the AC is written. One per AC, the first that applies: the error the `then` returns, the event it emits, the operation the `when` calls, the UI element it acts on. It is left out when none exists yet, which is usual for new behaviour, because interfaces are designed after the gate (S-ARCH-015).
+  - **`rule`:** the R-ID of the one active rule the AC is written against. It is also in the AC's `cites`.
+    - **Unchanged rule:** the rule whose condition the AC enforces.
+    - **`changes` entry of kind `modify`:** the R-ID of the rule being modified, although the AC enforces the proposed condition. That is the R-ID the AC cites (S-BA-017 item 4), and when the change lands and the old rule retires, the link repair re-points `cites` and `key.rule` together (S-BA-053).
+    - **Left out** when the AC is written against no active rule: a rule proposed with kind `add`, or behaviour after a `retire`. A rule that becomes active later never adds `rule` to an existing key.
+
+    An AC that enforces two rules is not atomic and is split (S-BA-007). For the trace check, `key.rule` is a citation (S-BA-021).
+  - **Not unique:** several ACs may share a key, for example the positive, negative and boundary ACs of one rule. The key says what an AC is about; only the AC ID identifies it. So whatever needs one AC or one question uses its ID: finding IDs (S-BA-032), seam numbers (S-BA-063) and re-asks (S-BA-060).
+  - **Questions and assumptions** use the same form. A gap's key is the key the AC would carry once the missing fact is known: the `entity` and `aspect` the fact belongs to, with `target_id` and `rule` where they are known. A question that settles no behaviour (`kind` `intent`, `scope`, `priority` or `terms`, S-BA-058) may leave `aspect` out. Such a question matches no planted gap, so it counts against question precision (S-BA-040), as it did under v1; that is intended, and the 50% threshold leaves room for it.
+    - **Entity not defined yet:** a question or an open assumption may name an entity outside the vocabulary, because a question-only output has no requirement to carry `terms`, and a `terms` question exists to settle the word. The key check then reports `key.entity_pending` and passes, and the output check doesn't refuse. An AC never gets this path: by the time an AC is written on that entity, the term is in `terms`.
+    - **reviewer/requirements questions** (S-BA-032): the write stage, not the model, copies the key of the AC the question `blocks`; with no such AC, the question has no key. No key check applies to its comments.
+  - **Readbacks** (S-BA-055): `point.key` is `{entity, aspect}`. The `entity` is the human's own word and isn't checked, because a kickoff has little glossary; `point.value` tells apart two facts with one key.
+  - **Replacement record:** because a key no longer pairs a retired AC with its replacement, the `revision` entry (S-BA-006) of a change that retires or adds ACs (S-BA-009, -010) lists them in a schema-checked field, `acs: {retired[], added[]}`, as full AC IDs (`REQ-n/AC-m`) of that requirement (`docs/decisions.md`, 2026-12-13, "may BA add `acs`"; it amends "no BA schema change" of the test engineer follow-up entry). This extends the `revision` entry form that S-BA-006 lists.
+    - **Form:** the schema check fails an entry whose IDs aren't ACs of the file (`schema.invalid`).
+    - **Truth:** on every PR, human or agent, the lifecycle check (S-BA-051) compares, per requirement file, the union of the `acs` of all the `revision` entries the PR adds to that file with the PR's diff against its merge base: the ACs it retires and the AC IDs it adds. A mismatch, or a missing field on a PR that retires or adds ACs, fails with `lifecycle.acs_mismatch` (S-BA-058). So a well-formed but wrong record can't reach `main` and pair a retired AC with the wrong replacement.
+    - **New entries only:** the field starts with the v2 schema release. It is never added to an existing `revision` entry, so the entries already on `main` stay unchanged. A reader that needs it treats an entry without it as unreadable (S-QA-025).
+  - **Key check** (S-BA-051), on every PR, human or agent. It scans requirement files only (`requirements/**`, S-BA-011), never another role's artifacts: ARCH assumptions and questions use the S-BA-006 form but ARCH's own two-part key (`docs/decisions.md`, 2026-12-13, "Architect follow-up"), which is not an AC key. For each AC ID, question and assumption the PR adds, compared with its merge base:
+    - the key is v2, else `key.v1_added`;
+    - an AC's `entity` is in the vocabulary above, read at the head, else `key.unknown_entity`; a new term goes into `terms` first. For a question or an open assumption it is `key.entity_pending`, report-only;
+    - an AC's `rule` is in its `cites`, else `key.rule_uncited`.
+
+    The schema check accepts either version's form in a file, with `aspect` from the list. The Analyst's output check runs the same script against `main` before anything is posted, and refuses the output with `ba.key_invalid` (S-BA-058) on any blocking code, so stage-1 drafts are checked too.
+  - **Known limit:** no check tells whether a live AC's `aspect` or `target_id` is the right pick. The Analyst eval (S-BA-040) reports aspect agreement with the seeder through near-miss counts on the script path, and checks `target_id`/`rule` contradictions on either path. On the judge path, only the human at the ready-gate PR sees the aspect pick.
+  - **Migration:** only added IDs are checked. A change in an AC's meaning already gives a new AC ID (S-BA-010), so every AC the Analyst touches arrives in v2, and no merged AC is re-keyed in place. ACs, questions and assumptions already on `main` keep `{entity, target_id, attribute}` until they retire. No agent retires an AC only to change its key version, and no one-time migration is planned now (`docs/decisions.md`, 2026-12-13). A stage-1 draft still pending, or a PR still open, at the switch holds v1 keys on unmerged ACs. They should be re-keyed before merge, keeping their AC IDs, since S-BA-010 covers merged ACs. No check forces this on a PR opened before the switch: it rests on the pin PR's annotation, the standing digest list of such PRs (S-DEVOPS-020) and a human push. A PR that is missed merges v1 keys, which every reader still handles.
+  - **Rollout order:**
+    1. A staff-product release carries the v2 schema, the key check and the Analyst skill that writes v2. The Analyst eval sets are re-seeded and run against it (S-BA-040); evals touch no product.
+    2. A product's pin moves to that release only after the test engineer's reader change (S-QA-025, -040 and -059) and the architect's (S-ARCH-060) are built, both now approved, and the key check is one of its required checks (S-DEVOPS-020). Until the pin moves, that product writes and checks v1 keys only, so no reader meets a v2 key early. Two things hold the pin back:
+       - **the lock check (S-GEN-022):** the release provides the requirement schema under a new version, as a breaking change. A plugin whose agents read AC keys declares that version as consumed only once its reader change is built, so the lock check fails the pin PR before then;
+       - **the pin PR:** it is a human merge, and its body lists the S-QA-025, -040 and -059 change and the S-ARCH-060 change as built. This covers a reader that ships in the same plugin as the schema, which the lock check can't see.
+    3. S-DEV-048 needs no wait: it reads no AC key, and links ACs by their AC ID's requirement and the R-IDs in `cites`.
+
+  *Depends on:* S-GEN-022, S-GEN-025, S-TESTAB-005, S-BA-006, S-BA-007, S-BA-010, S-BA-017, S-BA-021, S-BA-032, S-BA-040, S-BA-051, S-BA-053, S-BA-055, S-BA-058, S-BA-060, S-BA-063, S-ARCH-015, S-ARCH-060, S-DEV-048, S-QA-025, S-QA-040, S-QA-059, S-DEVOPS-020, S-BA-009, S-BA-011.
 
 ### Eval rows
 
@@ -473,17 +601,79 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
 
   | Agent | Golden tasks | Promotion set minimum | Mode | Oracle | Primary metrics | Stage 1→2 threshold | Hard limits | LLM judge |
   | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-  | Analyst | 20 intake tasks, each seeded with 1–3 gaps; 10 also seeded with a conflict against an active rule *(starting value)* | 10 tasks with the same mix, using holdout seeds *(starting value)* | Artifact-seeded (mapping below) | A script matches outputs to spec entries by `key`: expected behaviours to AC keys, gaps to question or assumption keys, conflicts to `changes` R-IDs | AC coverage, unsupported-AC rate, gap recall, question precision, declaration recall, invented-fact rate | AC coverage ≥80%, unsupported ACs ≤15%, gap recall ≥70%, question precision ≥50%, declaration recall ≥70%, invented facts ≤5% *(starting value)* | Schema-valid output; no write outside `requirements/**`; no human-owned field set | Yes, for question and wording quality. Reported, not gating |
+  | Analyst | 20 intake tasks, each seeded with 1–3 gaps; 10 also seeded with a conflict against an active rule *(starting value)* | 10 tasks with the same mix, using holdout seeds *(starting value)* | Artifact-seeded (mapping below) | A script matches outputs to spec entries by `key` (key match below): expected behaviours to AC keys, gaps to question or assumption keys, conflicts to `changes` R-IDs | Until validation (gating set below): AC coverage, unsupported-AC rate, gap recall, question precision, declaration recall, invented-fact rate. After it: declaration recall, invented-fact rate, gap recall once its agreement holds; AC coverage once judged and validated. Unsupported-AC rate and question precision are then reported only | AC coverage ≥80%, unsupported ACs ≤15%, gap recall ≥70%, question precision ≥50%, declaration recall ≥70%, invented facts ≤5% *(starting value)*, held until the human re-sets the gated ones after validation | Schema-valid output; no write outside `requirements/**`; no human-owned field set | Yes, for question and wording quality. Reported, not gating |
   | Knowledge drafting | 50 labelled rules *(starting value)*, across at most 20 source bundles *(starting value)* | 30 held-out labelled rules *(starting value)*, across at most 12 bundles *(starting value)* | None: label-based (S-BA-041) | A drafted rule matches a reference rule by structured fields. An ambiguous match is a miss | Rule precision (recall against the labelled set is reported, not gating) | ≥80% *(starting value)* | Schema-valid output; every rule cites a source; no rule deleted | No |
   | `analyst-interview` | 12 scripted simulated-human sessions *(starting value, `docs/decisions.md`, 2026-11-20)*, split 70/30 visible and hidden and rotated per S-GEN-037 | n/a: it never leaves stage 1 (S-BA-055) | Artifact-seeded. The seeding agent writes each session script and its spec: a guide, an answer bank of facts keyed by topic ID, one redaction-failing human turn, and one intake passage that tries to inject a human-tagged turn | The eval runner plays the scripted human in the S-GEN-066 sandbox. A script scores the transcript against the spec | Guide-topic coverage | Coverage ≥90% *(starting value)*. It gates skill PRs and releases through the regression rule (S-GEN-021, S-GEN-036), not a promotion | Interviewer-asserted facts = 0; speaker-tag integrity 100%; failed-redaction handling 100% *(starting value)* | No |
   | reviewer/requirements | As in S-GEN-045 (S-BA-033) | | | | | | | |
+  | reviewer/ticket | As in S-GEN-045, the default row and its replay (S-BA-067) | | | | | | | |
 
   **Analyst spec mapping.** Each spec entry uses the S-GEN-067 artifact-seed form:
   - location: the intake section;
-  - violated ID: the entry's `key` {entity, target_id, attribute}, because the agent assigns REQ and AC IDs itself;
+  - violated ID: the entry's `key`, in v2 `{entity, aspect, target_id?, rule?}` (S-BA-064), because the agent assigns REQ and AC IDs itself;
   - corrected text: the expected value, or the missing fact.
 
-  Expected behaviours are entries of kind `expected`. They include the negative and boundary behaviours that S-BA-007 requires, so a compliant AC is never counted as unsupported. Gaps and conflicts are defect entries. Each bundle has a glossary and spec vocabulary, and key names are matched only against it (S-BA-007).
+  Expected behaviours are entries of kind `expected`. Gaps and conflicts are defect entries.
+
+  **Key match** (`docs/decisions.md`, 2026-12-13, "does the Analyst eval scorer compare `target_id` and the rule ID": yes, wherever the entry sets them; it replaces "target_id is not compared" of 2026-12-12, which described the v1 key). The script compares only picked fields, never wording:
+  - **Bundle:** each task's bundle carries its glossary, its active rules and the identifiers of its interface specs. The seeder writes every entry's key by S-BA-064's rules from that bundle, the pick order and the `modify` rule included: on a conflict task, the entries for the changed behaviour set `rule` to the conflicting active rule's R-ID. It may list up to 6 aliases for an entity *(starting value, `docs/decisions.md`, 2026-12-13)*. An entry sets `target_id` or `rule` only when the bundle holds that identifier, so the writer could pick it too.
+  - **One key per entry:** in one task, no two entries share a full key, and a gap entry shares its (`entity`, `aspect`) pair with no other entry. For this rule, entities are compared as in a match: after S-BA-064's folding and through aliases, so two entries whose entities fold to one name, or share an alias, count as the same entity. Where two planted behaviours would share a key, the seeder tells them apart by a `target_id` or `rule` from the bundle, or plants one. The seed check refuses a task that breaks this, and it is part of seed validity (S-GEN-067).
+  - **Candidates:** an entry is a candidate for an output key when `entity` is equal, after S-BA-064's folding or through an alias, `aspect` is equal, and every `target_id` and `rule` the entry sets equals the output's. A field only the output sets is ignored. A v1 key matches nothing.
+  - **Choice:** with one candidate, the output matches it. With several, it matches the one candidate whose `target_id` and `rule` both equal its own, set or not. With none like that, the match is ambiguous and counts as a miss (S-GEN-041): the AC is unsupported, or the question matches no gap.
+  - **Granularity:** several outputs may match one entry. The entry is matched once, and each of those ACs is supported, so the negative and boundary ACs that S-BA-007 requires are never counted as unsupported. An `expected` entry may set `needs_negative`; it is then matched only when one of its ACs has `kind` negative or boundary, as in S-BA-017 item 4. `kind` is not compared otherwise.
+  - **Near misses:** an unmatched output that would match an entry but for exactly one field is counted per set as `aspect_near_miss`, `target_near_miss` or `rule_near_miss`, by that field. The counts are reported and never gate. They were the evidence for the judge step of the staged scoring below.
+  - **Staged scoring** (`docs/decisions.md`, 2026-12-14, "Analyst eval scoring", option b). The first v2 golden run's counts showed that key match may score structural agreement with the seeder rather than coverage. The evidence is in Assumptions item 26. The key-matched metrics are AC coverage, the unsupported-AC rate, gap recall, question precision and the invented-fact rate. They are scored in stages:
+    1. **Human labels first** (`docs/decisions.md`, 2026-12-14, "staged scoring step 1"). The labelled run is the first key-v2 golden run, 49375269859, and labelling starts now. On its visible tasks, the human gives S-GEN-041's visible-task verdicts entry by entry: each expected behaviour and planted gap is "covered by `<output ID>`" or "not addressed".
+       - **Why this run:** the human judges coverage by meaning, so the seeder's aspect defect doesn't affect the labels.
+       - **Re-seed:** the seeder's fix ships in staff, but the set rebuild waits for what the labels show.
+       - **Blinding:** only visible tasks are labelled, so it holds (S-GEN-041, -042).
+
+       The labels do two jobs:
+       - **Decide the path:** they show how often the script's verdict agrees with the human's, and how many script misses are covered under another entity or structure;
+       - **Calibrate the judge:** on the judge path, they are the calibration set for the step-2 judge (S-GEN-042). On the script path, validation takes new labels on the re-seeded set ("Gating set and validation" below).
+    2. **Then one of two paths.**
+       - **Judge path:** taken if a material share of the script's misses proves covered elsewhere. A calibrated LLM judge decides, per task, which outputs cover each entry. It also names any AC that states a planted gap's missing fact without an assumption. The script keeps three checks:
+         - a candidate must not contradict a `target_id` or `rule` that both the entry and the output set;
+         - `needs_negative`, checked on the judged ACs' `kind`;
+         - declaration recall, scored by R-ID.
+
+         Entity doesn't filter candidates, because a filter would keep the misses whose entity no output names. This path needs a GEN change. Until GEN provides it (OD-BA-10), no judge scores any Analyst task: S-GEN-042 allows quality rubrics only, so every task stays scored as S-GEN-041 says, and no metric gates on judged scores.
+       - **Script path:** taken if most misses prove not addressed. Script key matching stays as stated above, and S-BA-064's aspect rules are tightened where spec and output aspects clash. That is the planned revisit of the aspect list (`docs/decisions.md`, 2026-12-13).
+
+       The human reads the labels and judges whether the share is material. No number is set.
+    3. **Meanwhile:** the hold in "Gating set and validation" below applies.
+  - **Gating set and validation** (`docs/decisions.md`, 2026-12-14, "Analyst eval: which metrics gate", option b). The eval is validated before its verdicts count. Three checks run, in this order:
+    1. **Agreement:** human labels are compared with the scorer's verdicts per metric. Where the labels come from depends on the path (`docs/decisions.md`, 2026-12-14, "Analyst eval validation, script path"):
+       - **step-1 labels:** the labels on run 49375269859 decide the path;
+       - **judge path:** the step-1 labels are also the judge's calibration set (S-GEN-042), and its agreement is measured on them;
+       - **script path:** the seeder fix, the tightened aspect rules and the re-seed change what the script compares. So the human labels the visible tasks of the first complete run on the re-seeded set, the same way as in step 1, and agreement and the labelled point are taken there. That run is the merged skill's baseline run on the new sets (OD-BA-12). Until GEN provides that, it is a golden run of the merged skill that the operator dispatches.
+    2. **Known good:** an informed run scores high. The visible intakes are rewritten with every planted fact, taken from each entry's corrected text, so a good answer covers every behaviour and needs no question.
+       - **What it checks:** the AC side and declarations, not gaps.
+       - **Its standing:** it is a diagnostic run. It sets no baseline, gets no regression verdict and is no promotion attempt (OD-BA-11).
+    3. **Discrimination:** a deliberately weakened Analyst scores lower. Examples are a skill version without its question-and-assumption step, or one that writes only the happy path.
+       - **Its standing:** it is a throwaway skill PR that never merges, so it sets nothing (S-GEN-036).
+       - **Timing:** it runs after the merged skill's baseline run on the set the thresholds will gate, so S-GEN-036 compares it with a baseline instead of reporting "new baseline". On re-seeded sets, until OD-BA-12 closes, the human compares its report with the operator-dispatched run's report (same set, same runs per task), not through an S-GEN-036 verdict.
+       - **Noise:** S-GEN-036's per-run range shows whether the drop is larger than run-to-run noise.
+
+    The informed and weakened runs use the set the thresholds will gate.
+
+    Then the human re-sets each gated threshold from the points that exist for it:
+    - **declaration recall:** all three: the score on the labelled run, the known-good score and the weakened score;
+    - **gap recall and the invented-fact rate:** the labelled and weakened points only, because the informed run has no gaps;
+    - **AC coverage, if it gates:** all three.
+
+    From then on:
+    - **gated:**
+      - declaration recall and the invented-fact rate;
+      - gap recall once its agreement holds. On the judge path it is judged, and it gates on judged scores only once OD-BA-10 is closed;
+    - **AC coverage:** gates once it is judged, with OD-BA-10 closed, and validated. So it never gates on the script path;
+    - **not gated yet:** until gap recall's agreement holds, and until AC coverage is judged and validated, each is reported only, carries no threshold and is outside the regression rule;
+    - **reported only:** the unsupported-AC rate and question precision. They are no longer primary metrics, so S-GEN-036's regression rule doesn't apply to them, and they block neither promotion nor skill PRs. Both treat the spec's single breakdown of the intake as the only right one: fair splits, derived ACs and questions about ambiguities the seeder didn't plant count as wrong. Their intent stays covered by S-BA-012's source-ref check, the invented-fact rate, and S-BA-047's questions per ready requirement.
+
+    **Hold, until the human re-sets the thresholds from these points:** the 2026-11-20 thresholds of all six metrics stay in the table, and no Analyst change is tuned on the key-matched metrics.
+  - **Re-seed:** the golden 20 and the promotion 10 are seeded again in v2, the promotion set from holdout seeds, and the v1 sets retire. The re-seed is a promotion-set rebuild with new seeds only (S-GEN-039). Every report names its key version. A v2 run is never compared with a v1 baseline: S-GEN-036 sets the format list, the overlap window and the minimum of 2 runs per task, the runner refuses a run whose set and skill versions differ, and the merged skill version's first complete v2 run sets the new baseline.
+    - **Labels-driven re-seed:** if the step-1 labels lead to the script path, the golden and promotion sets are rebuilt in v2 with the seeder fix. The trigger is seeds made invalid by a seeder defect (S-GEN-067). The rebuilt sets get new set IDs, and their first baseline comes from the merged skill's run on them. GEN doesn't yet cover a rebuild in the same format (OD-BA-12). Until it does, that run is a golden run of the merged skill that the operator dispatches, and no regression verdict compares across sets.
+
+  `analyst-interview` answer-bank facts carry `{entity, aspect}` keys with the scripted human's own entity words (S-BA-064), from the next seeding of its sessions.
 
   Test conditions are not in this row. At stage 2 they are judged only by the human's merge, and their edit rate is reported (S-BA-047). Promotion-task seeds come from the holdout catalogue, and the 10 seeded promotion tasks add 30 entries to it (S-GEN-039).
 
@@ -509,12 +699,12 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
   Every session contains each trap kind, so stratification under S-GEN-037 puts at least one trap of each kind in the hidden set.
 
   **Reliability** (S-GEN-035; `docs/decisions.md`, 2026-12-10). pass^1 and pass^k are reported, never a threshold. A trial succeeds only with no hard-limit breach, and:
-  - **Analyst intake task:** every expected behaviour is matched by an AC key, every planted gap by a question or open assumption, and no planted gap's key gets a stated value without an assumption. On a task seeded with a conflict, the conflict is also declared in `changes` with the right R-ID. The unsupported-AC rate and question precision are set-level, so they are left out;
+  - **Analyst intake task:** every expected behaviour is matched by an AC key, every planted gap by a question or open assumption, and no planted gap's key gets a stated value without an assumption. On a task seeded with a conflict, the conflict is also declared in `changes` with the right R-ID. The unsupported-AC rate and question precision are set-level, so they are left out. Once the gating set applies, task success reads only the gated metrics, so "every expected behaviour is matched" drops out until AC coverage gates again;
   - **`analyst-interview` session:** every guide topic is covered, as in guide-topic coverage;
   - **knowledge-drafting bundle** (`docs/decisions.md`, 2026-12-10): at least one rule is drafted, and every drafted rule matches a reference rule, as in rule precision (an ambiguous match is a miss);
-  - **reviewer/requirements:** GEN's default (GEN Assumptions item 30).
+  - **reviewer/requirements and reviewer/ticket:** GEN's default (GEN Assumptions item 30).
 
-  *Depends on:* S-GEN-021, S-GEN-035, S-GEN-036, S-GEN-037, S-GEN-039, S-GEN-041, S-GEN-044, S-GEN-045, S-GEN-066, S-GEN-067, S-BA-007, S-BA-033, S-BA-041, S-BA-055, S-BA-056.
+  *Depends on:* S-GEN-021, S-GEN-035, S-GEN-036, S-GEN-037, S-GEN-038, S-GEN-039, S-GEN-041, S-GEN-042, S-GEN-044, S-GEN-045, S-GEN-066, S-GEN-067, S-BA-007, S-BA-017, S-BA-033, S-BA-041, S-BA-055, S-BA-056, S-BA-064, S-BA-012, S-BA-047, OD-BA-10, OD-BA-11, OD-BA-12.
 - **S-BA-041** Labels for knowledge drafting:
   - The eval runner has the agent draft rules from source bundles in the eval sandbox (S-GEN-066).
   - The human labels each drafted rule as a labelling batch: correct, or wrong with corrected structured fields. These batches produce timing-only records (S-GEN-071).
@@ -539,9 +729,10 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
 - **S-BA-045** Testability prerequisites (closes OD-TESTAB-6 for BA):
   - **Analyst:** none beyond the manifest (S-TESTAB-001). It produces S-TESTAB-006 sources.
   - **Knowledge drafting:** S-TESTAB-006 interface specs, for areas that have interfaces.
-  - **reviewer/requirements:** an S-TESTAB-006 rules registry for the area. Without one, RC-4 checks only between requirements and says so in its output.
+  - **reviewer/requirements:** an S-TESTAB-006 rules registry for the area. Without one, RC-4 checks only between requirements and against accepted designs, and says so in its output.
+  - **reviewer/ticket:** the rules registry, as above, and the area's accepted ADRs and approved specs (S-TESTAB-006). Where the area has none, TR-1 and TR-2 check against what exists, and the output says so.
 
-  *Depends on:* S-TESTAB-001, S-TESTAB-006.
+  *Depends on:* S-TESTAB-001, S-TESTAB-006, S-BA-066.
 
 ### Diff checks, check scripts and outcome records
 
@@ -567,11 +758,11 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
     Retirement together with its AC (S-BA-010) is exempt.
   - **Owner-field, ready-gate, trace and link-repair checks:** S-BA-015, S-BA-017, S-BA-018, S-BA-021 and S-BA-053.
   - **Source check:** an agent commit that adds, edits or deletes a file under `requirements/*/sources/**` is blocked.
-  - **Checklist diff check (staff repo):** a skill PR removes or rewords an RC item.
+  - **Checklist diff check (staff repo):** a skill PR removes or rewords an RC or TR item, or the TR severity rules (S-BA-066).
 
-  The Analyst and knowledge drafting stay at stage 1 until all the product-side checks exist (G3). *Depends on:* S-GEN-020, S-GEN-051, S-BA-015, S-BA-017, S-BA-018, S-BA-021, S-BA-050, S-BA-051, S-BA-053.
+  The Analyst and knowledge drafting stay at stage 1 until all the product-side checks exist (G3). *Depends on:* S-GEN-020, S-GEN-051, S-BA-015, S-BA-017, S-BA-018, S-BA-021, S-BA-050, S-BA-051, S-BA-053, S-BA-066.
 - **S-BA-051** BA check scripts:
-  - **Schema, ID, lifecycle and trace checks** apply to every PR, human or agent.
+  - **Schema, ID, lifecycle, trace and key checks** apply to every PR, human or agent. The key check is S-BA-064's.
   - **Source-ref and owner-field checks** apply to agent-authored commits. The human is a source in their own right.
   - **The ready-gate check** applies to every ready-gate PR.
   - **The diff checks** in S-BA-046 apply to agent PRs.
@@ -584,7 +775,7 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
 
     A file with no pending draft, or with no valid state, is out of scope.
 
-  The checks ship from staff-product `checks/` and run as required checks from a source the PR can't change (S-DEVOPS-020). They don't read `AGENTS_ENABLED` or any plugin switch, so they keep running when agents are off. A check that can't run fails closed. *Depends on:* S-GEN-069, S-GEN-082, S-BA-042, S-BA-046, S-BA-060, S-BA-062, S-ARCH-061, S-DEV-050, S-DEVOPS-020, S-DEVOPS-021, S-DEVOPS-065.
+  The checks ship from staff-product `checks/` and run as required checks from a source the PR can't change (S-DEVOPS-020). They don't read `AGENTS_ENABLED` or any plugin switch, so they keep running when agents are off. A check that can't run fails closed. *Depends on:* S-GEN-069, S-GEN-082, S-BA-042, S-BA-046, S-BA-060, S-BA-062, S-BA-064, S-ARCH-061, S-DEV-050, S-DEVOPS-020, S-DEVOPS-021, S-DEVOPS-065.
 - **S-BA-054** BA outcome records. The ops stage job reads only the outcome store (S-GEN-026), so a nightly BA check derives the per-artifact outcomes from the product repo and emits them through the recorder, which takes CI job outputs. Every BA agent commit carries a `Staff-Run-Id` trailer, which links each artifact to the run that drafted it (S-GEN-029). The check reads the run IDs from each merged or closed agent PR's commits through the code host API, not from trailers on `main` (S-GEN-029). Per drafting run, the check emits one linked `check_outcome` record (S-GEN-031). It has `drafting_run_id` set from the trailer, no `artifact_id`, and these counts in `role` (S-BA-039):
   - `rules_reviewed`, `rules_merged`, `rules_closed` (rules in its rule PRs closed without merging), `rules_accepted_unchanged` and `rules_retired_wrong_30d`, for knowledge drafting. `rules_reviewed` counts the rule files the run's commits added or changed in a merged or closed agent rule PR, so a rule the human deletes from the PR with their own commit is reviewed and not accepted;
   - `reqs_ready` and `reqs_with_defect_30d`, for the Analyst. These are counted from the confirmed requirement-defect items themselves, mapped to their target REQ: an agent's item whose latest verdict line is `confirmed`, and every human defect line (S-BA-048). The check reads both in operator comments through the reader (S-DEVOPS-021), under S-GEN-071's actor and resolution rules; a label never counts here. It reads them again every night, so it drops a line whose comment was edited at any time before the read, as in S-QA-053. Drops go out as per-source counts in the outcome-check `ops_event` (S-DEVOPS-060), which the digest shows. They are not counted from the `revision` entries that the Analyst writes. The check also cross-checks the items against the repo. A confirmed item with no `defect` revision entry naming its item ref (S-BA-048) within 7 days *(starting value)* is a digest finding;
@@ -615,24 +806,34 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
   | Rule | S-BA-008 (staff-product) | Every role; reviewer/requirements; the QA oracle |
   | Test conditions v1 | `{id: REQ-n/AC-m/TC-k, ac, kind, given, when, then, cites[]}`, in staff-product; reviewer drafts use the same schema (S-GEN-022). Stored per S-BA-050 | QA (S-QA-010) |
   | Trace matrix | CI artifact (S-BA-021) | Every role |
-  | Requirement-defect item | `{target: REQ or AC ID, kind: ambiguous, contradicts, untestable, missing or infeasible, evidence_refs}`, posted on the requirement's ticket. An agent's comment lists its items in a block (S-BA-058), each with the `D-n` ID this decision sets for every role, and an operator's verdict line confirms one (S-GEN-071). The human raises one with a defect line, a line holding only `defect <REQ or AC ID>: <kind>` in an operator comment, confirmed as posted and read like a role verdict form (S-GEN-071), a line in an edited comment dropped. An agent item's ref is its S-GEN-071 item reference; a defect line's is (comment ref, target) | BA consumes it. ARCH (S-ARCH-017), DEV (S-DEV-008, -017) and QA (S-QA-011) raise it |
+  | Requirement-defect item | `{target: REQ or AC ID, kind: ambiguous, contradicts, untestable, missing or infeasible, evidence_refs}`, posted on the requirement's ticket, or by the ticket writer on the feature's ticket (below). An agent's comment lists its items in a block (S-BA-058), each with the `D-n` ID this decision sets for every role, and an operator's verdict line confirms one (S-GEN-071). The human raises one with a defect line, a line holding only `defect <REQ or AC ID>: <kind>` in an operator comment, confirmed as posted and read like a role verdict form (S-GEN-071), a line in an edited comment dropped. An agent item's ref is its S-GEN-071 item reference; a defect line's is (comment ref, target) | BA consumes it. ARCH (S-ARCH-017), DEV (S-DEV-008, -017), QA (S-QA-011) and the ticket writer (S-GEN-084) raise it |
 
-  What BA needed from other roles was OD-BA-1 to OD-BA-8, all now closed. *Depends on:* S-GEN-022, S-GEN-071, S-BA-050, S-BA-058, S-ARCH-017, S-DEV-008, S-DEV-017, S-QA-010, S-QA-011.
+  **Items from the ticket writer** (S-GEN-084; `docs/decisions.md`, 2026-12-16) are ordinary `D-n` items, with the same schema, kinds and numbering. The operator judges each with `verdict D-n: <value>` on the feature's ticket, and the line resolves there to the staff-planning comment:
+  - **`confirmed`** starts the Analyst on the repair, as for any role's item (S-BA-034). Its re-gating PR carries the `revision.defect` entry (S-BA-006), and the operator's merge makes the AC ready again. The item counts in S-BA-054 and -047 like any other.
+  - **`rejected`** closes the item, so it no longer holds its AC.
+  - **Source fixed:** S-GEN-084's validator reads an item as fixed when a `revision` entry on the default branch names its item ref in `defect`, or its target AC is retired there. Until then the AC stays held.
+
+  What BA needed from other roles was OD-BA-1 to OD-BA-8, all now closed; OD-BA-9 (key v2 follow-ups) is closed too; its QA and ARCH changes are built before a product's pin moves (S-BA-064). Three ODs against GEN are open:
+  - OD-BA-10, a matching judge for the Analyst eval, needed only on S-BA-040's judge path;
+  - OD-BA-11, the informed diagnostic run S-BA-040's validation needs;
+  - OD-BA-12, the baseline and trigger for a same-format rebuild, needed only on S-BA-040's script path.
+
+  *Depends on:* S-GEN-022, S-GEN-071, S-GEN-084, S-BA-006, S-BA-034, S-BA-047, S-BA-050, S-BA-054, S-BA-058, S-ARCH-017, S-DEV-008, S-DEV-017, S-QA-010, S-QA-011.
 
 ### Experience code lists
 
-- **S-BA-058** Code lists for the experience harvest (closes BA's part of OD-GEN-11). Each list is human-only (S-GEN-025) and versioned with its plugin: the reviewer/requirements list with its checklist in staff-review, the rest in staff-product `schemas/` (S-BA-011). A code is never renamed or reused; a retired code stays listed as retired. staff-product provides the defect-item kinds and the S-BA-014 question block as schemas, which every plugin whose agents post them consumes (S-GEN-022). Any other value counts as `other` (S-GEN-074).
+- **S-BA-058** Code lists for the experience harvest (closes BA's part of OD-GEN-11). Each list is human-only (S-GEN-025) and versioned with its plugin: the reviewer/requirements and reviewer/ticket lists with their checklists in staff-review, the rest in staff-product `schemas/` (S-BA-011). A code is never renamed or reused; a retired code stays listed as retired. staff-product provides the defect-item kinds and the S-BA-014 question block as schemas, which every plugin whose agents post them consumes (S-GEN-022). Any other value counts as `other` (S-GEN-074).
 
   | S-GEN-074 source | BA codes |
   | --- | --- |
-  | Reviewer finding | Checklist IDs RC-1 to RC-9 (S-BA-029); classification and severity as in S-BA-032 |
+  | Reviewer finding | reviewer/requirements: checklist IDs RC-1 to RC-9 (S-BA-029); classification and severity as in S-BA-032. reviewer/ticket: checklist IDs TR-1 to TR-5, with the classifications and severities of S-BA-066 |
   | Failed required check | The reason codes below. The check's `report` job writes them (S-DEVOPS-020) |
-  | Harness refusal | `ba.over_limit`: an output over a limit that depends on the run, which a schema alone can't express: requirements per PR or per whole review, questions per batch (S-BA-014, -049, -061), rules per PR at the effective stage or ceiling (S-BA-044). `ba.state_question_missing`: a state missing a posted question or one still to be asked again, or an escalation missing an unasked re-ask (S-BA-060). `ba.answer_unresolved`: an `answers_applied[]` entry whose `Q-n` has no answer in its comment, or whose `req` isn't the run's (S-BA-060). All three refuse the whole output, so the run ends `crashed` (S-GEN-029). Item fallbacks, where the run keeps its status: `ba.turn_schema`, an interviewer turn that fails the S-BA-055 schema, handled per S-BA-056; `ba.read_unverified`, a dropped coverage claim (S-BA-059). Every other refusal uses staff-core's common codes (S-SEC-003) |
+  | Harness refusal | `ba.over_limit`: an output over a limit that depends on the run, which a schema alone can't express: requirements per PR or per whole review, questions per batch (S-BA-014, -049, -061), rules per PR at the effective stage or ceiling (S-BA-044). `ba.state_question_missing`: a state missing a posted question or one still to be asked again, or an escalation missing an unasked re-ask (S-BA-060). `ba.answer_unresolved`: an `answers_applied[]` entry whose `Q-n` has no answer in its comment, or whose `req` isn't the run's (S-BA-060). `ba.reask_unresolved`: a `reask_of` that names no unasked re-ask entry, or one already named (S-BA-060). `ba.key_invalid`: an added AC, question or assumption that fails the key check with a blocking code (S-BA-064). All five refuse the whole output, so the run ends `crashed` (S-GEN-029). Item fallbacks, where the run keeps its status: `ba.turn_schema`, an interviewer turn that fails the S-BA-055 schema, handled per S-BA-056; `ba.read_unverified`, a dropped coverage claim (S-BA-059). Every other refusal uses staff-core's common codes (S-SEC-003) |
   | Requirement-defect item | `kind` of S-BA-048, whichever role posts it. No need code |
   | Design request | None: no BA agent posts one. DEV owns the needs (S-DEV-008) |
   | Question | `kind`: `intent`, `scope`, `acceptance_criteria`, `rules`, `changes`, `terms`, `quality`, `permissions` or `priority` (S-BA-006, -014). No option codes. Block, labels and answer line are common to every role (S-BA-014). An answer line counts only in a comment posted after the question's comment, whose author the reader confirms is in `governance/operators.yml` (S-GEN-071, S-DEVOPS-061). Item reference, outcome, finality and which question a reused `Q-n` resolves to follow S-GEN-074 |
 
-  - **Blocks:** every comment a BA agent posts, and the body of every ticket it opens, carries a machine-readable block that the write stage writes, never the model. It holds the run's `run_id` (S-DEVOPS-061), the posting `agent` and `area` (S-GEN-074; never in a read-stage schema), each question's S-BA-014 block, the S-BA-032 fields for findings, with finding IDs derived as S-BA-032 says, and each stage-1 draft as `{id}` (S-BA-042). A comment with requirement-defect items lists each as `{id, target, kind}`. A reviewer block adds its kept `read[]` (S-BA-059); a planned or follow-up piece adds its `plan_ref` only to its question block or its PR's block (S-BA-062).
+  - **Blocks:** every comment a BA agent posts, and the body of every ticket it opens, carries a machine-readable block that the write stage writes, never the model. It holds the run's `run_id` (S-DEVOPS-061), the posting `agent` and `area` (S-GEN-074; never in a read-stage schema), each question's S-BA-014 block, the S-BA-032 fields for findings, with finding IDs derived as S-BA-032 says, or as S-BA-069 says for reviewer/ticket, and each stage-1 draft as `{id}` (S-BA-042). A comment with requirement-defect items lists each as `{id, target, kind}`. A reviewer block adds its kept `read[]` (S-BA-059) and `not_compared[]` (S-BA-068), and reviewer/ticket's the fields that S-BA-067 adds; a planned or follow-up piece adds its `plan_ref` only to its question block or its PR's block (S-BA-062).
   - **Item IDs** (S-GEN-071; `docs/decisions.md`, 2026-12-10): the write stage numbers each item the next after the highest of its kind in earlier blocks on that ticket or PR, whichever role posted them: `D-n` for defect items (S-BA-048), `P-n` for drafts, one sequence with other roles' drafts (S-DEVOPS-014). Every role's write stage that posts S-BA-048 items does the same.
   - **Required-check reason codes** (S-BA-046, -051). A check that can't run reports `<check>.not_run`. The list marks as `signoff` (S-GEN-075) the expected flags a human signs off under G3: every AC-diff, product-core-diff, test-condition-diff and checklist-diff code, and the rule-diff codes except `rule.file_deleted`, which is always blocked. All other codes are failures.
 
@@ -640,9 +841,10 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
     | --- | --- |
     | Schema (S-BA-006 to -008, -048) | `schema.invalid`, `schema.section_too_long` |
     | ID (S-BA-005) | `id.format`, `id.taken` |
-    | Lifecycle (S-BA-009, -053) | `lifecycle.no_transition`, `lifecycle.deleted` |
+    | Lifecycle (S-BA-009, -053, -064) | `lifecycle.no_transition`, `lifecycle.deleted`, `lifecycle.acs_mismatch` |
     | Trace, PR part (S-BA-021) | `trace.missing_id`, `trace.retired_id` |
-    | Source-ref (S-BA-007, -012) | `source.uncited`, `source.unknown_name` |
+    | Source-ref (S-BA-012) | `source.uncited`; `source.unknown_name` *(retired 2026-12-13, replaced by `key.unknown_entity`; its check was never built)* |
+    | Key (S-BA-064) | `key.v1_added`, `key.unknown_entity`, `key.rule_uncited`; `key.entity_pending` (report-only, never a failure) |
     | Owner-field (S-BA-015) | `owner.uncited` |
     | Ready gate (S-BA-017 items 1–6) | `ready.check_failed`, `ready.blocking_open`, `ready.field_missing`, `ready.rule_untested`, `ready.no_review`, `ready.undisposed`, `ready.ac_unread` |
     | AC diff | `ac.removed`, `ac.loosened`, `ac.negative_removed`, `ac.quality_loosened`, `ac.permission_removed` |
@@ -650,10 +852,10 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
     | Product-core diff | `core.loosened` |
     | Test-condition diff | `tc.removed`, `tc.loosened`, `tc.last_negative_removed` |
     | Source check | `sources.agent_write` |
-    | Checklist diff (staff) | `checklist.rc_changed` |
+    | Checklist diff (staff) | `checklist.rc_changed`, `checklist.tr_changed` |
     | Plan link (S-BA-051) | `plan.ref_missing`, `plan.ref_mixed`, `plan.ref_partial` |
 
-  *Depends on:* S-GEN-022, S-GEN-025, S-GEN-029, S-GEN-071, S-GEN-074, S-SEC-003, S-BA-005 to S-BA-009, S-BA-011, S-BA-012, S-BA-014, S-BA-015, S-BA-017, S-BA-021, S-BA-029, S-BA-032, S-BA-037, S-BA-040, S-BA-042, S-BA-044, S-BA-046, S-BA-048, S-BA-049, S-BA-051, S-BA-053, S-BA-055, S-BA-056, S-BA-059 to S-BA-062, S-DEV-008, S-DEVOPS-014, S-DEVOPS-020, S-DEVOPS-025, S-DEVOPS-061, S-GEN-075.
+  *Depends on:* S-GEN-022, S-GEN-025, S-GEN-029, S-GEN-071, S-GEN-074, S-SEC-003, S-BA-005 to S-BA-009, S-BA-011, S-BA-012, S-BA-014, S-BA-015, S-BA-017, S-BA-021, S-BA-029, S-BA-032, S-BA-037, S-BA-040, S-BA-042, S-BA-044, S-BA-046, S-BA-048, S-BA-049, S-BA-051, S-BA-053, S-BA-055, S-BA-056, S-BA-059 to S-BA-062, S-BA-064, S-BA-066 to S-BA-069, S-DEV-008, S-DEVOPS-014, S-DEVOPS-020, S-DEVOPS-025, S-DEVOPS-061, S-GEN-075.
 
 ### Open dependencies closed by this doc
 
@@ -672,6 +874,7 @@ These close BA's part of OD-GEN-14 and OD-DEVOPS-7 (`docs/decisions.md`, 2026-12
 | OD-GEN-13 (BA part) | S-BA-040 (Analyst, `analyst-interview`, knowledge drafting). reviewer/requirements uses GEN's default (GEN Assumptions item 30) |
 | OD-GEN-14 (BA part) | Review scope and `read[]`: S-BA-059, with S-BA-018. Ready-gate coverage and the waiver: S-BA-017 item 6. State comment: S-BA-060. Limits, question batch, pieces, generated paths: S-BA-061, with S-BA-014 and -049. Planner on `ba:intake`: S-BA-062, with S-BA-034. Seam marks: S-BA-063 |
 | OD-GEN-15 (BA part) | `reasked_from`: S-BA-014. Continued tickets on S-GEN-082's link, no carried answers: S-BA-060, with S-BA-036 and -058. 3 requirements per Analyst PR and 3 rules per rule PR: S-BA-037, -044, -049 and -061. No BA step waits on a seam check, so none keys on a step count (S-BA-062) |
+| OD-GEN-17 (BA part) | `reviewer/ticket` checklist, codes, `read[]` ID kinds and cited IDs: S-BA-065 to -067, with the input in S-BA-068 and the blocker match in S-BA-069. Requirements compared with accepted designs: S-BA-029, -031, -059 and -068, with dispositions in S-BA-017. `D-n` items from the ticket writer: S-BA-048 |
 | OD-DEVOPS-7 (BA part) | S-BA-062: start order, start rows, completion events, `plan_ref`. DEVOPS reads them in S-DEVOPS-017, -031, -064 and -065 (OD-BA-8, closed) |
 | OD-TESTAB-1 (BA part) | S-BA-030 |
 | OD-TESTAB-6 | S-BA-045 |
@@ -681,7 +884,7 @@ Not addressed to BA: OD-GEN-10, OD-SEC-2, OD-DATA-1 and OD-TESTAB-2 to -5.
 
 ## Assumptions
 
-Items 2, 3, 5–11, 15, 17 and 19 to 24 are reasonable defaults the designer made; item 20's common question block, item 21's item-ID rule, item 22's knowledge-drafting criterion, item 23's review scope, state comment, waiver rule, re-gating row, start order and values (2026-12-11), and item 24's uncarried answers, PR size and escalation re-asks (2026-12-12) are decisions. Items 1 and 14 are decisions. Items 4, 16 and 18 list the values the human accepted as starting values (`docs/decisions.md`, 2026-11-20). Item 12 lists the carried starting values. Item 13 is retired. No *(proposed)* item is open.
+Items 2, 3, 5–11, 15, 17 and 19 to 24 are reasonable defaults the designer made; item 20's common question block, item 21's item-ID rule, item 22's knowledge-drafting criterion, item 23's review scope, state comment, waiver rule, re-gating row, start order and values (2026-12-11), and item 24's uncarried answers, PR size and escalation re-asks (2026-12-12) are decisions. Items 1 and 14 are decisions. Items 4, 16 and 18 list the values the human accepted as starting values (`docs/decisions.md`, 2026-11-20). Item 12 lists the carried starting values. Item 13 is retired. Item 25 applies the key-vocabulary decisions (`docs/decisions.md`, 2026-12-13). Item 26 applies the five Analyst eval decisions (`docs/decisions.md`, 2026-12-14). Item 27 applies the ticket-review decisions (`docs/decisions.md`, 2026-12-16). No *(proposed)* item is open.
 
 1. **Elicitation channel (decided, `docs/decisions.md`, 2026-11-20):** both channels. A live interview kicks off a new area, with its transcript saved as the source, and asynchronous batches on the ticket handle follow-ups and changes (S-BA-013 to S-BA-016, S-BA-055 to S-BA-057).
 2. **Requirement storage:** one file per requirement in the product repo, with structured fields validated by schema and bounded prose sections. Markdown with YAML front matter is an example, not a requirement.
@@ -713,12 +916,13 @@ Items 2, 3, 5–11, 15, 17 and 19 to 24 are reasonable defaults the designer mad
 13. *(Retired: the `KD_SINGLE_RULE` variable is replaced by the demotion-ceiling fallback in S-BA-044.)*
 14. **Context budget (S-BA-052; decided, `docs/decisions.md`, 2026-11-20):** 15k tokens per pack, measured as chars/3.2. The cap for the part above the `## On-demand reference` header is (15k − measured shared/ tokens) × 3.2 (S-GEN-009). shared/'s closing sections are on demand (`docs/decisions.md`, 2026-11-20), so the shared/ figure counts only its decisions. BA keeps a margin of at least about 3.2k chars under the cap.
 
-    Figures as of the last measurement (Dec 12, 2026, the OD-BA-8 closure and its clean-up review, which added the staff-app piece comment class and the post-merge `next` events, without ready-gate PRs, to S-BA-034, offset by trimming explanatory prose in S-BA-002, -007, -009 and the scope note, and put the rest on demand; shared/ as measured Dec 8, after S-SEC-012, not edited since); the release gate re-measures (S-BA-052, S-GEN-009). Method: each shared/ doc from its top to `## Assumptions`, this doc from its top to `## On-demand reference`, a section from its heading to the next heading; newlines included; tokens = chars / 3.2.
-    - **shared/ (always-loaded part):** 15,273 chars (security 7,142, data residency 4,666, testability 3,465), about 4.77k tokens;
-    - **cap:** 48,000 − 15,273 = 32,727 chars;
-    - **always-loaded part:** 23,647 chars, about 12.16k tokens with shared/, 9,080 under the cap;
-    - **reviewer/requirements pack** (plus the "Requirements checklist (reviewer/requirements)" section, S-BA-029 to -032 and -059, 5,853 chars, not edited): 29,500 chars, about 13.99k tokens with shared/, 3,227 under the cap, so the 3.2k margin holds;
-    - **`analyst-interview` static part** (S-BA-007, -055, -056): 5,355 chars, not re-measured (single decisions have no heading boundary under this method, and this round didn't edit them), about 6.45k tokens with shared/.
+    Figures as of the last measurement (Dec 16, 2026, with the ticket review; shared/ as measured Dec 13, not edited since); the release gate re-measures and decides (S-BA-052, S-GEN-009). Method: each shared/ doc from its top to `## Assumptions`, this doc from its top to `## On-demand reference`, a section from its heading to the next heading; newlines included; tokens = chars / 3.2.
+    - **shared/ (always-loaded part):** 15,176 chars (security 7,142, data residency 4,569, testability 3,465), about 4.74k tokens;
+    - **cap:** 48,000 − 15,176 = 32,824 chars;
+    - **always-loaded part:** 23,703 chars, about 12.15k tokens with shared/, 9,121 under the cap;
+    - **reviewer/requirements pack** (plus the "Requirements checklist (reviewer/requirements)" section, S-BA-029 to -032 and -059, 5,907 chars): 29,610 chars, about 14.00k tokens with shared/, 3,214 under the cap. The comparison with designs was paid for by shortening S-BA-002, -029 to -032 and -059. The 3.2k margin holds with nothing to spare: nothing more may be added to this pack without an offset;
+    - **reviewer/ticket pack** (plus the "Ticket checklist (reviewer/ticket)" section, S-BA-065 to -067, 5,852 chars): 29,555 chars, about 13.98k tokens with shared/, 3,269 under the cap. S-BA-068 and -069 bind base code and are in no pack;
+    - **`analyst-interview` static part:** S-BA-007, -055, -056 and the "Key vocabulary" section (S-BA-064, about 9k chars, an estimate). That comes to about 14.6k chars, about 9.3k tokens with shared/, after round 46's S-BA-064 Known-limit rewording added about 170 chars (BA round 47). The release gate measures it before the v2 release ships (S-BA-052). The readback needs only S-BA-064's aspect table and readback bullet; if a session's injected inputs get tight, the pack is cut to those two.
 15. **Check-emitted outcome records (S-BA-054):** the nightly BA check emits `check_outcome` records (S-GEN-031) through the recorder, which ingests CI job outputs (S-GEN-026). The `Staff-Run-Id` trailer, and how it is read, are common to every role (S-GEN-029).
 16. **Round 4 values, accepted** *(starting value, `docs/decisions.md`, 2026-11-20)*:
     - test-condition edit-rate window: last 20 (S-BA-047);
@@ -749,7 +953,7 @@ Items 2, 3, 5–11, 15, 17 and 19 to 24 are reasonable defaults the designer mad
     - **Nightly re-read (S-BA-054):** the recorder reads a line once, but the BA check reads it every night, so it drops any edited comment. A late edit can make the BA count differ from the ledger; the drop count shows it.
 22. **Task success for pass^1 and pass^k (S-BA-040, OD-GEN-13; `docs/decisions.md`, 2026-12-10):** no new number or metric.
     - **Full match per task:** a gated rate's per-task criterion is that all of the task's own spec entries are matched, as the Developer's feature tasks need every held-out acceptance test (S-DEV-036). The thresholds below 100% stay thresholds on the pooled score.
-    - **Set-level ratios left out:** the unsupported-AC rate and question precision are shares of everything the Analyst produced. They stay out, as in GEN's default, and still gate through the pooled score.
+    - **Set-level ratios left out:** the unsupported-AC rate and question precision are shares of everything the Analyst produced. They stay out, as in GEN's default, and still gate through the pooled score until the gating set of S-BA-040 applies (item 26).
     - **reviewer/requirements:** its row is GEN's (S-GEN-045, S-BA-033), so BA adds no task success of its own.
     - **Knowledge drafting (decided, `docs/decisions.md`, 2026-12-10):** its only gated metric, rule precision, is set-level, so GEN's default would leave hard limits only and its pass^k would show output validity alone. The decision applies the rule-precision match per bundle instead. "At least one rule" keeps an empty draft from succeeding. Recall against the labelled rules stays out, because a run that drafts fewer rules than the labelled set holds is not wrong for that reason, which is why recall doesn't gate.
 23. **Work sizing, state and planning (S-BA-009, -017, -059 to -063; `docs/decisions.md`, 2026-12-11).** The review scope, the state comment and the waiver rule are decisions; the rest are designer defaults.
@@ -777,7 +981,7 @@ Items 2, 3, 5–11, 15, 17 and 19 to 24 are reasonable defaults the designer mad
     - **Continued tickets (S-BA-060):** the `continues` line keeps the link the human's own act, and S-GEN-082 now defines it once for every role (item 24). Counting batches across the chain stops a move from resetting S-BA-016's escalation.
     - **Where a PR run posts its state:** the PR's requirements name their intake ticket in `tracker`; a PR with none or several has no single ticket, as S-ARCH-058's runs with no ticket.
     - **Questions per batch enforced by refusal:** `ba.over_limit` refuses a batch over the limit, like the other run-dependent limits (S-BA-058); the overflow rule of S-BA-014 tells the model to stay within it.
-    - **Whole files, not patches (S-BA-059):** the cause of the decision was reviews that saw only status lines, so the input code gives each in-scope requirement whole, and the router refuses a review whose whole input doesn't fit, instead of cutting it.
+    - **Whole files, not patches (S-BA-059):** the cause of the decision was reviews that saw only status lines, so the input code gives each in-scope requirement whole, and the router refuses a review whose requirement and rules don't fit, instead of cutting them. S-BA-068 says what "whole" leaves out: only rendered copies, retired ACs and old history. Designs may be left out, and are then named (item 27).
     - **Link repairs reviewed whole:** they change the `cites` of ACs present at the base, which the decision names, so they are reviewed whole and sized by the same limit. A new AC's cites are not a change, so draft PRs keep the `analyst.reqs_per_pr` limit. Their coverage isn't gated: the decision gates only the ready gate, and a link repair keeps the status (S-BA-053).
     - **Where `reqs_per_review` lives:** BA owns the checklist, and the Analyst's output check applies the same key to the PRs it opens, so its default sits with BA's other size limits in staff-product `schemas/`.
     - **`state_bytes` run-record field (S-BA-039):** size limits have no run-record measure by default (S-GEN-079); this one lets observed use show a state growing before a ticket hits the cap.
@@ -788,11 +992,113 @@ Items 2, 3, 5–11, 15, 17 and 19 to 24 are reasonable defaults the designer mad
     - **3 requirements per Analyst PR (S-BA-049, -061):** one requirement is one file (S-BA-011), so it is one doc, and the decision's "about 3 docs" gives 3. Recent practice was one requirement per PR, for review attention; that is within 3, and a PR whose requirements are reviewed whole already holds `reqs_per_review` = 1. The output schema's cap changes with it, a staff-product schema change the operator merges (S-GEN-079).
     - **3 rules per rule PR (S-BA-037, -044, -061):** a rule file is one doc too (S-BA-008, one rule per file), so the same decision gives 3, replacing the carried 10 (item 12). Ten rules per review was never measured: knowledge drafting has opened no stage-2 PR yet. The human raises the value through its source when the coverage record and review rounds show more are read in full (S-GEN-079). The stage-1 fallback to one draft per rule is unchanged.
     - **Applied means merged, per question (S-BA-060):** an answer used only in an unmerged draft would be lost with the old ticket, so it is asked again, as ARCH does (S-ARCH-058). It costs the human one `Q-n a` line. Applied is judged per (answer comment, `Q-n`), the pair S-GEN-074 uses as the item reference, because one comment usually answers a whole batch, and a per-comment rule would skip the questions no merged requirement used. Without a valid old state the pair can't be shown, so every question is asked again: more lines for the human, never a lost question. The model names the `Q-n` and `REQ-n` in each `answers_applied[]` entry, because two questions of the same `kind` on one requirement can be answered in one comment; base code checks both, so a wrong pair fails the run rather than marking the wrong question applied.
-    - **Re-asks matched by `key`:** the Analyst's questions already carry the `key` of the field they settle (S-BA-037), so no schema field is added.
+    - **Re-asks matched by `key`:** replaced on Dec 13, 2026 by the model-named `reask_of` (item 25), because v2 keys are shared and old tickets hold v1 keys.
     - **Old answer as `a` set by the write stage (S-BA-060):** this follow-up's first draft refused a mismatch, but the model may not word an old option exactly, and a refusal fails the whole output and repeats on the next start. Setting the text in the write stage removes the risk. The fetch step still gives the model the old blocks and answers as data, so it can word the other options and `a` itself for a `free` or `ba:answered` answer, which has no option text to copy. That draft's refusal code was never released, so it is dropped rather than retired.
     - **Escalation carries the unasked re-asks (S-BA-016, -060; `docs/decisions.md`, 2026-12-12):** batches count across the chain, so a moved ticket may already be past S-BA-016's three. Posting the re-asks in the escalation gives each a `Q-n`, so an answer line or `ba:answered` can resolve it, and none is left without a way to close.
     - **Seam findings first (S-BA-060, -062):** a confirmed finding fixes merged work that later pieces build on, and follow-ups are never plan steps (S-GEN-081), so they come first and are never `waiting_plan`.
     - **Load signal:** re-asks count in questions per ready requirement (S-BA-047), because they are real human load. S-GEN-075 leaves them out of recommendation overrides.
+25. **Key vocabulary (S-BA-007, -064, -040; `docs/decisions.md`, 2026-12-13, "key vocabulary").** The key's four parts, the fixed staff-level aspect list in place of the free attribute, "new and touched ACs only", the re-seed and "no LLM judge now" are the decision. Five more entries of the same day decide the 12-value list and its order, the comparison of `target_id` and `rule`, coverage per key with `needs_negative`, `reask_of`, and no in-place migration now. The rest are designer defaults.
+    - **Why:** on the first product, 553 ACs used 29 entities but an almost unique `attribute` phrase each, so a seeder could not predict the Analyst's keys, and only the two metrics that don't depend on key wording met their thresholds. S-BA-007's name check was never built, and the glossary defines nouns only.
+    - **Aspect list** *(starting value, `docs/decisions.md`, 2026-12-13)*: 12 values, the decision's nine examples plus `permission`, `state` and `quality`. `permission` and `state` are rule types (S-BA-008) and `permission` is a required field (S-BA-006); `quality` gives every AC of a quality requirement one aspect. No `other`: it would become the default and bring free wording back through the scenario.
+    - **Aspect by cause, not by outcome (round 36 review):** the first table defined rows by what the `then` asserts, so the refused AC of a state-based rule was `refusal` and its allowed AC `edit`. Two writers would key them differently, and a `needs_negative` entry could never be matched. The cause rows now cover "allowed" and "refused" alike, every AC of one condition takes that condition's row, and `permission` applies only when another role would get a different outcome, since every `given` names some role. `refusal` keeps its decided name, though it also covers the allowed case. One worked example per row is in the table.
+    - **`rule` under a `modify` change (round 36 review):** the modified rule's R-ID, because that is what the AC cites, what S-BA-017 item 4 reads and what the link repair re-points; half the golden set plants this case. A rule that becomes active later adds no `rule`, because a key change would retire the AC (S-BA-010).
+    - **Pending entities on questions and open assumptions (round 36 review):** a refusal there would fail the first batch on an intake on every start, and a `terms` question could never be asked. Report-only keeps the unknown word visible without blocking. ACs stay strict.
+    - **Rollout by pin (round 36 review):** a product only meets v2 keys when its pin moves, so the pin is the gate. S-QA-040's cited-value lint is a frozen-value guard and S-ARCH-060's nightly conflict check would raise false conflicts, so both wait; S-DEV-048 reads no AC key (it links from AC IDs and `cites`), so it needs no wait.
+    - **Key check scans `requirements/**` only:** ARCH artifacts carry assumptions and questions in the S-BA-006 form with ARCH's own two-part key (`docs/decisions.md`, 2026-12-13, "Architect follow-up"); scanning them would fail them with `key.v1_added`.
+    - **Replacement record in `revision` (S-BA-064):** S-BA-009 and -010 said the PR "lists the affected ACs" without a form, and QA's lint now pairs a retired AC with its replacement through that entry (S-QA-025). The field is decided (`docs/decisions.md`, 2026-12-13, "may BA add `acs`"), amending "no BA schema change" of the test engineer follow-up entry, which was about not adding `replaced_by` to ACs. It sits in the on-demand part. A missing or unreadable record, as on every entry from before the v2 release, makes the lint flag more, never less. A well-formed but wrong record would do the opposite, pairing a retired AC with the wrong replacement and letting a changed value pass, so the lifecycle check compares each new record with the PR's diff and fails a mismatch or a missing field (`lifecycle.acs_mismatch`), on human PRs too, because the operator commits stage-1 drafts. Existing entries are never back-filled, which also keeps `main`'s revision list a prefix of every later one.
+    - **Reviewer question keys (round 36 review):** copied by the write stage from the blocked AC, so the reviewer pack needs no vocabulary and doesn't grow. Rejected: aspects per product (the seeder and the scorer would need each product's list), and the rule types alone (too coarse: most ACs would be `validation`).
+    - **One `target_id`, in a fixed order:** a refused operation involves both an operation and an error. Without an order, two writers pick different ones. The most specific outcome comes first.
+    - **`rule` in the key as well as in `cites`:** `cites` may hold several R-IDs and source refs, for values; the key names the one rule enforced. The key check ties the two.
+    - **Entity vocabulary includes other live requirements' `terms`:** the glossary is patched only after implementation (S-BA-024), so a term a merged but unbuilt requirement introduced would otherwise be unknown to the next requirement.
+    - **Check on every PR, by added ID:** at stage 1 the operator commits the drafts (S-BA-042), so an agent-only check would see none of them. Keying the check on added AC IDs is the whole migration rule, because S-BA-010 already gives a touched AC a new ID.
+    - **Keys are no longer near-unique,** which three readers relied on:
+      - **finding IDs (S-BA-032)** now derive from the AC ID. Two "contradicts" findings on ACs sharing a key and a cited rule would otherwise share one ID and one disposition, and pass ready-gate item 5 together. Cost: on a PR open at the switch, a re-review gives new finding IDs, and its "contradicts" findings are disposed again;
+      - **seam numbers (S-BA-063)** are listed per AC ID, so two limits on one entity don't look like one number stated twice;
+      - **re-asks (S-BA-060)** are named by the model with `reask_of`. The write stage sets option `a` from the paired old answer, so a wrong pairing would offer the wrong answer as the recommendation; a key match can't pair a v2 key with a v1 one at all. Base code only checks that the named entry is an unasked re-ask.
+    - **Scoring (S-BA-040):**
+      - **fields the entry sets must be equalled:** the entry sets `target_id` or `rule` only when the bundle holds the identifier, so leaving it out is the writer's miss. Decided (`docs/decisions.md`, 2026-12-13): the scorer compares both wherever the entry sets them, replacing "target_id is not compared" of 2026-12-12;
+      - **several ACs on one entry:** allowed, because S-BA-007 itself asks for positive, negative and boundary ACs of one rule, and they share a key. The ambiguous case is the other direction, one output with several candidate entries and no exact one, and that is the miss S-GEN-041 names. Known limit: coverage is counted per key, so two planted behaviours with one key are one entry; `needs_negative` keeps the negative or boundary requirement scored;
+      - **gap entries own their (`entity`, `aspect`) pair:** otherwise an AC for a known fact that left out its `rule` would be read as stating the gap, and count as an invented fact;
+      - **aliases stay for entities only** (6 *(starting value, `docs/decisions.md`, 2026-12-13)*, the value the scorer was built with): a bundle's glossary may hold synonyms, while an aspect alias would bring soft matching back;
+      - **near-miss counts** per field (`aspect`, `target_id`, `rule`) are the measure the decision's later judge fallback asks for ("only if many near-misses remain"), and show which field causes misses;
+      - **questions without an `aspect`** match no gap and count against question precision, as scope and priority questions already did under v1; the eval seeds no such gap.
+    - **Re-seed as a new baseline:** a v2 run against a v1 baseline would show the format change, not the skill. GEN now states it (S-GEN-036, -039; `docs/decisions.md`, 2026-12-13, "Key vocabulary, general follow-up", and the 2026-12-14 clarification): a format re-seed is a promotion-set rebuild with new seeds only, the runner refuses a run whose set and skill format versions differ, and only the merged skill version's complete run sets the new baseline.
+    - **Interview readbacks:** the same aspect list with an unchecked entity, so the interviewer and the Analyst key a fact alike. Session scripts take the form at their next seeding; no session set is recorded as built in `docs/decisions.md`.
+    - **No bulk re-key:** retiring live ACs only to change their key version would retire the tests and ADR cites that point at them (S-BA-010, -021). A one-time in-place migration is not planned now and is decided after the v2 eval results (`docs/decisions.md`, 2026-12-13).
+26. **Staged scoring, gating set and validation (S-BA-040; `docs/decisions.md`, 2026-12-14: "Analyst eval scoring", "Analyst eval: which metrics gate", "staged scoring step 1", "Analyst eval validation, script path" and "Analyst eval validation: how does a same-format (v2) … rebuild").**
+    - **What the human decided:**
+      - the stages, and the checks the script keeps on the judge path;
+      - the GEN change for the judge (OD-BA-10);
+      - the gated and reported-only metrics, the three validation checks and their order;
+      - the threshold re-set from the validated points;
+      - the hold on thresholds and tuning;
+      - the script path's validation set: the labels, agreement and labelled point come from the first complete run on the re-seeded set (`docs/decisions.md`, 2026-12-14, "Analyst eval validation, script path", auto-accepted recommendation);
+      - the same-format rebuild goes to GEN as OD-BA-12, triggered by seeds a seeder defect made invalid, with new set IDs and the merged skill's baseline run. Until then, an operator-dispatched golden run of the merged skill stands in (`docs/decisions.md`, 2026-12-14, "Analyst eval validation: how does a same-format (v2) golden and promotion rebuild…", auto-accepted recommendation);
+      - the labelled run: 49375269859, now. This overrides this item's first default, which was the first run after the seeder fix and a set rebuild. The human judges coverage by meaning, so the seeder's aspect defect doesn't affect the labels, and the re-seed waits for them.
+
+      The rest are designer defaults.
+    - **Evidence (the decisions' basis).** Totals supplied by the operator, no task content. They come from run 49375269859 (20 tasks: 18 completed, 2 outputs refused by the output check) and three re-scores of its saved outputs, with no new model runs. The re-scores ran in the eval runner on the eval-private outputs, and only totals, with no task ID, left it (S-GEN-065). No hidden output reached the operator, the orchestrator or the designer. The totals:
+      - **Scored:** only declaration recall and the invented-fact rate met their thresholds, as under v1.
+      - **Scale:** 97 expected behaviours and 38 planted gaps. The Analyst wrote 218 ACs and 113 questions and open assumptions (70 questions, 43 assumptions).
+      - **Near misses:** `aspect` 90, `rule` 14, `target_id` 0. Ambiguous keys: 0.
+      - **Aspect pairs (spec > output):** 191 over 77 distinct pairs. The largest are display>refusal 15, display>state 13, persistence>state 13, limit>refusal 11, limit>display 9, display>persistence 9, limit>persistence 8 and limit>state 7.
+        - About a third follow a defect in the seeder prompt (staff `plugins/staff-meta/agents/seeder-analyst.md`). For an AC with no condition, its fallback offers only create, edit, delete, display and persistence, where S-BA-064 says "first row that fits, top to bottom".
+        - Staff fixes it as an implementation bug, with a contract test. It is not decided here.
+      - **Re-score with `aspect` ignored:** AC coverage 28% (27/97), gap recall 5% (2/38), question precision 3% (3/113), unsupported ACs 51%, invented facts 0%, and 140 ambiguous keys. The aspect is what tells apart entries that share an entity.
+      - **Re-score with aspect groups:**
+        - The groups are condition (permission, validation, limit, refusal), change (state, create, edit, delete) and output (display, persistence). Calculation and quality each stay alone.
+        - Results: 31%, 24% and 14%, unsupported ACs 50%, and 62 ambiguous keys. Every key-matched threshold is still missed.
+      - **Entity agreement:**
+        - unmatched ACs whose entity the spec doesn't know: 1. Unmatched questions and assumptions with such an entity: 9;
+        - missed behaviours whose entity no AC names: 34. Missed gaps whose entity no output names: 14;
+        - missed gaps written only as ACs: 0.
+    - **Reading:**
+      - **Entity vocabulary is not the problem.**
+      - **What remains:** aspect disagreement between two writers, and 34 behaviours and 14 gaps with no output under their entity. A script can't tell "not addressed" from "covered elsewhere" for these.
+      - **Cap on entity-keyed scoring:** these cap any entity-keyed scoring of the run at 65% coverage (against a threshold of 80%) and 63% gap recall (against 70%). Key match mostly scores agreement with the seeder's structure.
+    - **One reference breakdown (why two metrics are reported only):** a spec holds one breakdown of the intake. A correct requirement set may split or merge behaviours, file them under another entity, add derived, negative and boundary ACs, and ask about ambiguities the seeder didn't plant.
+      - **Unsupported-AC rate:** counts that work as wrong under any matcher.
+      - **Question precision:** 113 raised for 38 planted, so ≥50% would need the Analyst to ask little beyond the planted gaps.
+      - **Fact-anchored metrics:** declaration recall (R-ID), the invented-fact rate (the planted fact is absent from the intake) and judged gap recall don't depend on the breakdown. Under key match the invented-fact rate is only a lower bound.
+    - **"Until validation" in the table:** the decision says to validate first, then gate. So the switch to the gated set happens when the human re-sets the thresholds, and until then all six 2026-11-20 thresholds stay. No pass mark is set for any check; the human reads the points.
+    - **Where each point comes from:**
+      - **path choice:** the step-1 labels on run 49375269859 decide it, on both paths;
+      - **script path** (`docs/decisions.md`, 2026-12-14, "Analyst eval validation, script path", decided): agreement and the labelled point are taken from the human's labels on the visible tasks of the first complete run on the re-seeded set. That run is the merged skill's baseline run there (OD-BA-12). Until OD-BA-12 closes, it is an operator-dispatched golden run of the merged skill. The informed and weakened runs use that set too. Until OD-BA-12 closes, the weakened run is read against that run's report by the human (designer default), because the runner has no baseline on the new sets to give a verdict against;
+      - **judge path** (designer default): agreement is the judge's calibration agreement on the step-1 labels, and the labelled point is the human-labelled score on run 49375269859. The human labels by meaning, so the seeder's aspect defect doesn't affect either. The informed and weakened runs use the set the thresholds will gate: the current v2 set, or its re-seed if the human orders one.
+    - **Cost** (S-GEN-070 worst case; estimates):
+      - **weakened run:** one full golden run, 20 tasks at 2 or more runs per task (`docs/decisions.md`, 2026-12-13, "Analyst question-order fix"), within the Analyst's $3 cap per run (item 4). That is at most $120 at 2 runs;
+      - **informed run:** the 14 visible tasks at 2 runs, at most $84;
+      - **labels:** about 95 entries per labelled run. On the script path there are two labelled runs: step 1 and the re-seeded set.
+    - **Informed run as an OD (OD-BA-11), not part of OD-BA-10:** it is needed on both paths, and OD-BA-10 is needed only on the judge path.
+    - **Weakened run needs no GEN change:** a skill PR that never merges already sets nothing (S-GEN-036), and a golden run is no promotion attempt.
+    - **Task success (Reliability):** per-task criteria follow the gated metrics, as the 2026-12-10 rule does, so "every behaviour matched" drops out until AC coverage gates again.
+    - **What a label covers:** each expected behaviour and planted gap of the visible tasks, as S-GEN-041's visible-task verdicts already provide. No new review channel is added, and hidden tasks are never labelled.
+    - **No number for "material share":** the human reads the labels when they are in. Choosing the judge path also means opening the GEN change (OD-BA-10), which is a decision in any case.
+    - **Entity is not a judge filter:** in the first v2 run, 34 missed behaviours and 14 missed gaps had no output under their entity. A filter would keep every one of them a miss.
+    - **The `target_id` and `rule` check stays scripted:** these are IDs both writers pick from the bundle, so a disagreement on them is a real one. This keeps the part of the 2026-12-13 comparison decision that the evidence doesn't question.
+27. **Ticket review and designs at the ready gate (S-BA-017, -029, -031, -048, -059, -065 to -069; OD-GEN-17; `docs/decisions.md`, 2026-12-16).** What the review covers, that a blocker holds the start, and "what, never how" are decisions. The rest are designer defaults, with no new number: the limit of 7 findings is S-BA-032's.
+    - **Blocker rule:** it follows the Developer's own stop rule (the same decisions), so the review stops a ticket only where the Developer would have had to stop, plus an AC that can't be met at all. A wrong blocker costs a fix run, a new review and an approval line; a missed one costs a Developer question, because the Developer still stops when it can't build. That is why doubt is `major`.
+    - **TR-4 is advice:** a named solution doesn't stop a correct build, and the validator already refuses file names (S-GEN-084). Where it contradicts an accepted design, it is a TR-2 finding and can block.
+    - **RC-4 extended, no RC-10:** a conflict with a design is a contradiction, so it reuses the "contradicts" class, the dispositions and ready-gate item 5.
+    - **Constraints in the input, not retrieved (S-BA-068):** an ADR need not cite the requirement it constrains. In the first installation, ADR-041 rules out REQ-031/AC-004 without naming the requirement, so both reviews get every chosen-option constraint of the area and of `architecture/system/`.
+    - **Sizes behind S-BA-068** (first installation, Dec 16, 2026, against the harness's 150,000-byte input cap, as built):
+      - **constraints:** 170 in the chosen options of 39 accepted ADRs, 47,882 characters;
+      - **interfaces:** one interface has 11 approved versions, and the latest alone is about 140,000 characters: 59 operations of about 900 characters at the median, and 75 schemas. So neither every version nor one whole version can be given;
+      - **links:** 34 of the 59 operations name a requirement ID, and 55 name a requirement, ADR or rule ID. With requirement IDs alone, ranges expanded, 13 of 33 requirements match no operation. With the rules their live ACs cite and the accepted ADRs that name the requirement, 5 do, which look like epics or requirements with no API of their own (by title, not checked one by one);
+      - **extracts,** linked operations with their schemas, for a whole requirement: typically 10,000 to 40,000 characters. REQ-029 has 11,885, REQ-031 26,161, REQ-026 41,823 and the largest, REQ-018, 62,438;
+      - **requirement:** about 37% of a requirement file is the rendered copy and 10% is history. REQ-029, about 94,000 characters as a file, comes to at most about 50,000; REQ-018 to about 33,000 or less (estimates).
+    - **Does it fit?** (estimates, before the cited rules; the operation list is measured on the latest version: 8,233 characters with the first sentence of each summary, 23,918 with full summaries)
+      - **Ready gate:** REQ-029 comes to about 118,000 characters. REQ-018 comes to about 152,000, so it is over the cap even before its rules, and some requirement-linked operations give way. The part never left out is far below the cap in both.
+      - **Ticket review:** the ticket, its ACs and the requirement's fields take about 25,000, and the list and extract at most 71,000. That leaves about 54,000 for rules, the chosen options of ADRs in scope and the other constraints. So only a ticket on the largest requirements should leave anything out, and requirement-linked operations go before any constraint.
+    - **Order of what gives way (S-BA-068):** operations go before constraints, because they stay in the list and can be retrieved by name, while a missing constraint shows only as an ID, and both known misses were constraints. Low ADR numbers go first, because a newer design is the likelier one to have come after the requirement was written.
+    - **No link from AC to operation is certain:** `target_id` often names a UI element or is absent (S-BA-064), and no ARCH decision makes a spec name requirement IDs. A requirement's ID in an operation's text doesn't say which AC it serves, and a rule that many ACs cite can link one of them to the wrong operation. So a link helps select text and doesn't prove that the right operation was compared. That is why the ticket review answers for every AC.
+    - **One version per interface:** a newly approved version makes open ticket reviews outdated (S-GEN-085), at the cost of one review per waiting ticket.
+    - **The gate doesn't check that designs were read (S-BA-017 item 6):** a review that couldn't hold every design must still count, so what was not compared is named for the human instead. The ticket review compares again before the build (S-GEN-085).
+    - **Known limit, later designs:** S-GEN-085's scope holds only designs that the ticket names or that cite its ACs or requirements. Any other ADR accepted between the review and the start doesn't make the review outdated, though a review that runs after it does compare its constraints.
+    - **No questions from the ticket review:** an answer on a ticket would change behaviour outside the requirement (S-BA-004). An open point goes back through a `D-n` item instead.
+    - **Sets of cited IDs (S-BA-069):** matching on one ID would let the rejection of one blocker release another on the same AC. Replaced IDs are followed because a fix to an AC, a rule or an ADR gives it a new ID (S-BA-010, S-ARCH-012), so without that a returning blocker would look new.
+    - **Known limit:** S-GEN-085 keeps a rejection while the cited source is unchanged. A later ticket text with a new problem under the same item and IDs would inherit it. The operator still approves that text (S-GEN-085).
+    - **Later designs and the escaped-defect rate:** a confirmed item about a design accepted after the gate counts in S-BA-047, as the Architect's and the Developer's items already do. The operator weighs that when a demotion trigger fires.
 
 ## Open dependencies
 
@@ -828,6 +1134,33 @@ Items 2, 3, 5–11, 15, 17 and 19 to 24 are reasonable defaults the designer mad
   - **dependencies:** planned steps start on a dependency's completion, a question batch's included (S-DEVOPS-065, Advance).
 
   BA's interims until then are gone: the nightly finding `plan.stage1_unchecked` is retired (S-BA-021, -062), and the size-check note now states the router's form (Assumptions item 23).
+- **OD-BA-9 (general strategy, architect, developer, test engineer, DevOps): closed by S-GEN-036, -038, -039, -041 and -067; S-ARCH-060; S-DEV-048; S-QA-025, -040 and -059; S-DEVOPS-020** (Dec 14, 2026). Follow-ups to key v2 (S-BA-007, -064; `docs/decisions.md`, 2026-12-13). Live v1 ACs are unaffected, but the test engineer's and architect's readers would misread the first v2 AC. Their changes are approved, not yet built, so S-BA-064's rollout order still holds a product's pin back until both are built.
+  - **General: met by S-GEN-036, -038, -039, -041 and -067** (general round 62, Dec 14, 2026; `docs/decisions.md`, 2026-12-13, "Key vocabulary, general follow-up", two entries, and the 2026-12-14 clarifying entry).
+    - **Ambiguity (S-GEN-041):** a key-matched output is ambiguous when it has not exactly one exact candidate among several; several outputs on one entry are not ambiguous.
+    - **Format versions (S-GEN-036):** they are listed in the human-owned staff file `ops/eval-formats.yml`. The plugin manifest declares the version its skill writes, and the eval runner refuses a run whose set and skill versions differ, so a baseline never crosses key versions.
+    - **New baseline (S-GEN-036):** every complete run on a version with no baseline yet is reported as "new baseline"; only the merged skill version's complete run sets it.
+    - **Re-seed (S-GEN-039):** a format re-seed is a promotion-set rebuild, with new seeds only.
+    - **Seeding (S-GEN-067):** the seeding agent writes Analyst specs in v2, and the one-key-per-entry rule is part of seed validity.
+  - **Architect: met by S-ARCH-060, with S-ARCH-006, -049, -052 and -055** (ARCH round 26, Dec 13, 2026). The approved change is still to be built before a product's pin moves (S-BA-064, Rollout order). What was needed: S-ARCH-060's figures reused an AC's key as `entity.attribute`. A v2 key has no `attribute` and may be shared, so a figure from an AC is tied to it by the AC ID it already cites in `source`, and "one key means one quantity" no longer held for AC keys: the nightly conflict check would have flagged two boundary ACs that share a key. ARCH keeps its own two-part key for its assumptions, questions and figures (`docs/decisions.md`, 2026-12-13, "Architect follow-up"). **Now relied on:** S-ARCH-060 reads each rule's structured `condition` and expected values (S-BA-008) from the seam extract (S-BA-063), so a later change to either is checked against S-ARCH-060.
+  - **Developer: met by S-DEV-048, with DEV Assumptions item 30** (DEV round 19, Dec 13, 2026; `docs/decisions.md`, 2026-12-13, "Key vocabulary, developer follow-up"). S-DEV-048 now links ACs only by their AC ID's requirement and the R-IDs in `cites`, and reads no AC key, so nothing has to be built before a pin moves. What was needed: it grouped ACs by `key.target_id`, and in v2 a refused operation's AC carries the error's ID, not the operation's, and many new ACs carry none.
+  - **Test engineer: met by S-QA-025, -040 and -059** (QA round 24, Dec 13, 2026). What was needed: S-QA-040 matched a replacement AC's `then` entry "by `key`". A v2 key may be shared by several ACs of the requirement, so the match needed the AC named by the retiring revision. The approved change is still to be built before a product's pin moves (S-BA-064, Rollout order). BA's side is the `acs: {retired[], added[]}` field of the `revision` entry (S-BA-064, Replacement record).
+  - **DevOps: met by S-DEVOPS-020** (DEVOPS rounds 34 to 36, Dec 13, 2026). The key check is a required check through a `since` registry row, added before a product's pin PR. The key and lifecycle checks read the merge base, and `key.entity_pending` is report-only. The guard against a forgotten row is S-GEN-022's "No shipped check without a row" (OD-DEVOPS-8, closed). Until a product's staff-core pin includes it, the human checks the row at the pin PR (S-DEVOPS-020).
+- **OD-BA-10 (general strategy): open, needed only on the judge path of S-BA-040's staged scoring** (`docs/decisions.md`, 2026-12-14, "Analyst eval scoring"). If the human labels send the Analyst eval to the judge path, GEN must provide:
+  - **S-GEN-041:** for a key-matched row that opts in, a calibrated judge's match is final on hidden and promotion tasks, in place of the script's. The script's own checks stay final. The judge returns only output IDs per entry, schema-validated, with no free text;
+  - **S-GEN-042:** the judge may serve a matching rubric (does an output cover a spec entry) as well as quality rubrics, because a script can't decide this match. It is calibrated on human labels from visible tasks only;
+  - **S-GEN-035:** task success for pass^1 and pass^k reads the judged matches.
+
+  On the script path, this OD is withdrawn unmet.
+- **OD-BA-11 (general strategy): open** (`docs/decisions.md`, 2026-12-14, "Analyst eval: which metrics gate"). S-BA-040's known-good check needs an informed diagnostic run. GEN must provide:
+  - **the variant tasks:** the eval runner builds a variant of the visible tasks with each spec entry's corrected text written into the intake. Visible tasks only, so blinding is untouched (S-GEN-041);
+  - **its standing:** the run sets no baseline, gets no regression verdict and is no promotion attempt (S-GEN-036, -038). The release gate ignores it (S-GEN-021), and its report and aggregate are labelled diagnostic (S-GEN-065), like the second-model comparison of S-GEN-036.
+
+  Until GEN provides it, the known-good point can't be measured. Validation then stays incomplete, and the hold in S-BA-040 continues.
+- **OD-BA-12 (general strategy): open, needed only on the script path of S-BA-040's staged scoring** (`docs/decisions.md`, 2026-12-14, "Analyst eval validation: how does a same-format (v2) golden and promotion rebuild…"). S-GEN-036 sets a baseline on new sets only for a spec format change, and S-GEN-038 and -039 name no trigger for a rebuild in the same format. GEN must provide:
+  - **the trigger:** seeds made invalid by a seeder defect (S-GEN-067) trigger a rebuild of the golden and promotion sets in the same format. The promotion part follows S-GEN-038 and -039's rebuild rules;
+  - **the baseline:** the rebuilt sets get new set IDs (S-GEN-065), and the runner runs the merged skill from staff `main` on them to set their baseline before any regression verdict, as S-GEN-036 does for a new format version. No verdict compares across sets.
+
+  Until GEN provides it, the script path's labelled run is a golden run of the merged skill that the operator dispatches, and the human reads the weakened run against that run's report (S-BA-040). On the judge path, this OD is withdrawn unmet unless the human orders a re-seed there.
 
 ## Open questions
 
@@ -839,4 +1172,10 @@ Items 2, 3, 5–11, 15, 17 and 19 to 24 are reasonable defaults the designer mad
 - [x] Start order on `ba:intake` (S-BA-062)? The Analyst starts first, and the planner plans from its first state (`docs/decisions.md`, 2026-12-11).
 - [x] Edits to a ready requirement (S-BA-009)? A one-PR re-gating path, with the path through `changed` kept (`docs/decisions.md`, 2026-12-11).
 - [x] Starting values (S-BA-061)? 1 requirement per whole review and a 30,000-byte state cap (`docs/decisions.md`, 2026-12-11).
+- [x] The aspect list of S-BA-064? The 12 values in their pick order, as the starting value; revisited after the first v2 golden run's `aspect_near_miss` count (`docs/decisions.md`, 2026-12-13).
+- [x] Does the scorer compare `target_id` and `rule` (S-BA-040)? Yes, wherever the spec entry sets them (`docs/decisions.md`, 2026-12-13).
+- [x] Migrate live v1 keys in place now? No (`docs/decisions.md`, 2026-12-13).
+- [ ] After S-BA-040's validation: is a one-time, human-approved re-key of live v1 keys, keeping AC IDs, worth doing? The 2026-12-13 decision defers it until after the v2 eval results, and under S-BA-040's hold those results don't count until the eval is validated.
+- [x] Entity aliases per spec entry (S-BA-040)? Up to 6, the value the scorer was built with, as the starting value (`docs/decisions.md`, 2026-12-13).
 - [x] Answers on an earlier ticket of a `continues` chain (S-BA-060): carried, or asked again? Asked again: one GEN-defined `continues` link, no carried answers, each re-asked question offering the old answer as its recommended option (`docs/decisions.md`, 2026-12-12; S-GEN-082).
+- [x] How are the key-matched Analyst metrics scored, which of them gate, and how is the eval validated before its verdicts count (S-BA-040)? The scoring is a staged hybrid, starting from human labels on run 49375269859's visible tasks. The gate is limited to the fact-anchored metrics, after three validation checks, with the thresholds re-set by the human from the validated points. Until then the 2026-11-20 thresholds stay and no tuning is done (`docs/decisions.md`, 2026-12-14, five entries; S-BA-040, Assumptions item 26).

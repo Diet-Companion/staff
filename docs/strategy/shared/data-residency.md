@@ -1,6 +1,6 @@
 # Shared: Data residency (DATA)
 
-Updated Dec 8, 2026
+Updated Dec 13, 2026
 
 Covers where model calls and stored data may go, and which data agents may handle. It applies to every agent, every staff identity and every CI job, in all disciplines. Role strategies reference these IDs and never restate them.
 
@@ -28,7 +28,7 @@ Markers: *(starting value)* = accepted by the human in `docs/decisions.md`. No *
 
 - **S-DATA-007** Retention periods:
   - **Transcripts of live and visible-set runs:** 90 days *(starting value, `docs/decisions.md`, 2026-11-20)*.
-  - **Hidden-run and promotion-run records and transcripts** (eval-private object storage, S-GEN-065): kept until the hidden task rotates to visible, or until that agent's promotion set is rebuilt. That covers leak checks. At that point the eval runner releases the items the human must review to the outcome store (S-GEN-041). The eval-private copies are deleted within 90 days of release *(starting value)*.
+  - **Hidden-run and promotion-run records and transcripts** (eval-private object storage, S-GEN-065): kept until the eval runner releases the items the human must review to the outcome store (S-GEN-041). That covers leak checks. The eval-private copies are deleted within 90 days of release *(starting value)*.
   - **Run records:** kept for the life of the project, in the ledger repo or under `eval-records/` (S-GEN-010), with no expiry rule on either. They hold no transcripts or raw inputs. They do hold redacted structured fields and short free text (S-SEC-002), which counts as untrusted (S-SEC-001).
   - **The eval runner's scoring state** (eval-private storage, S-GEN-010): scores and counts only, kept like run records, not under the hidden-run rule.
   - **`private-findings/` objects:** kept until the human files and deletes them (S-GEN-063).
@@ -41,7 +41,7 @@ Markers: *(starting value)* = accepted by the human in `docs/decisions.md`. No *
 
 1. **Residency is a product fact:** it is a placeholder until a product is chosen. The fail-closed default turns a missing value into a one-line fix, not a silent leak.
 2. **Provider terms:** a commercial API tier without training on inputs is available in every allowed region.
-3. **Transcript retention:** 90 days *(starting value, `docs/decisions.md`, 2026-11-20)*. That is long enough for the weekly improver and for debugging bad runs. Reusing the same 90 days after rotation or rebuild for eval-private records is the designer's application of that value. So is the 90 days that S-DATA-007 applies to S-SEC-012's spans: they hold the same content as a live transcript.
+3. **Transcript retention:** 90 days *(starting value, `docs/decisions.md`, 2026-11-20)*. That is long enough for the weekly improver and for debugging bad runs. Reusing the same 90 days after release (S-GEN-041: rotation, rebuild or format re-seed) for eval-private records is the designer's application of that value. So is the 90 days that S-DATA-007 applies to S-SEC-012's spans: they hold the same content as a live transcript.
 
 ## Open dependencies
 
