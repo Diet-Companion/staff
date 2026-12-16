@@ -64,7 +64,7 @@ The part under "On-demand reference" is not always loaded (S-DEV-026). Markers: 
 
   **Slicing event** (S-GEN-080), in list mode only (S-GEN-084): `dev:implement` on a ticket that links ACs and that no list names, or that ticket turning ready (S-DEV-007), starts the ticket writer, never the Developer.
 
-  **Starts go through the router** (S-DEVOPS-017): `dev:upkeep` and `dev:bootstrap` are its operator dispatches, and the weekly `dev-upkeep` run its schedule event. Each run joins its area's concurrency group there (S-GEN-060). *Depends on:* S-GEN-005, S-GEN-060, S-GEN-080, S-GEN-084, S-GEN-085, S-BA-034, S-ARCH-028, S-DEV-007, S-DEV-047, S-DEV-051, S-DEVOPS-017, S-DEVOPS-031, OD-GEN-1, OD-DEV-6.
+  **Starts go through the router** (S-DEVOPS-017): `dev:upkeep` and `dev:bootstrap` are its operator dispatches, and the weekly `dev-upkeep` run its schedule event. Each run joins its area's concurrency group (S-GEN-060). *Depends on:* S-GEN-005, S-GEN-060, S-GEN-080, S-GEN-084, S-GEN-085, S-BA-034, S-ARCH-028, S-DEV-007, S-DEV-047, S-DEV-051, S-DEVOPS-017, S-DEVOPS-031, S-DEVOPS-067, OD-GEN-1.
 - **S-DEV-007** Readiness check (closes the trigger parts of OD-BA-2 and OD-BA-3 for DEV, and OD-ARCH-1's wait on design). A script, run before every Developer read stage and in the contract check (S-DEV-010), on the BA and ARCH trace matrices of the latest `main` run. A ticket that links ACs is `ready` only when:
   - every linked AC is ready (S-BA-019);
   - the design status of every linked REQ is not `pending` (S-ARCH-015, S-ARCH-030);
@@ -84,15 +84,15 @@ The part under "On-demand reference" is not always loaded (S-DEV-026). Markers: 
 
 - **S-DEV-009** PR declaration (closes OD-BA-2's declaration, and OD-ARCH-1's `implements` and `check: review` parts). Every DEV agent PR opens with its decision summary (S-DEV-024), then a block in the product-PR schema (staff-engineering `schemas/`):
   - `kind`: `feature`, `fix`, `drift`, `refactor` or `upkeep`; `ticket`; a build's `ticket_version`; and a planned piece's `plan_ref` (S-DEV-047);
-  - `implements_acs[] {ac, part: full | partial}` (REQ-n/AC-m). Required for `feature`. A `full` declaration feeds the implementation status of S-DEV-044, not the PR merge itself;
+  - `implements_acs[] {ac, part: full | partial}` (REQ-n/AC-m). Required for `feature`. A `full` declaration feeds S-DEV-044's status, not the PR merge itself;
   - `left_out_acs[]`: the ticket's ACs the run stopped on (S-DEV-008), which the write stage fills from its questions;
-  - `implements[]`: IF-n@x.y.z (S-ARCH-021);
+  - `implements[]`: the IF-n@x.y.z built against, never a replaced one (S-ARCH-062);
   - `fixes {ticket, target}`: for `fix` and `drift`. The target is an AC, R-ID, IF element or ADR-n/C-k;
   - `constraints[] {id, disposition: conform | n/a, reason}`: every `check: review` constraint (S-ARCH-026) of the accepted ADRs that the touched components cite;
   - `untested_acs[] {ac, reason: other-layer | not-unit-observable}`; `not_unit_observable {target, test_gap}` for a `fix`; `characterization[]` (test IDs, S-DEV-045);
   - `dependencies[] {name, from, to, reason}` and `flags[] {flag_id, reason}`.
 
-  `refactor` and `upkeep` PRs declare no AC and change no assertion, except as S-DEV-018 allows. Human PRs may carry the block, which then counts the same way. *Depends on:* S-GEN-022, S-ARCH-021, S-ARCH-026, S-BA-023, S-DEV-008, S-DEV-018, S-DEV-024, S-DEV-044, S-DEV-045, S-DEV-047, OD-BA-2, OD-ARCH-1.
+  `refactor` and `upkeep` PRs declare no AC and change no assertion, except as S-DEV-018 allows. Human PRs may carry the block, which then counts the same way. *Depends on:* S-GEN-022, S-ARCH-021, S-ARCH-026, S-ARCH-062, S-BA-023, S-DEV-008, S-DEV-018, S-DEV-024, S-DEV-044, S-DEV-045, S-DEV-047, OD-BA-2, OD-ARCH-1.
 - **S-DEV-010** PR contract check, a script (S-DEV-027). It fails a DEV agent PR (`agent/developer/*`, `agent/dev-upkeep/*`) that:
   - doesn't open with the decision summary and a schema-valid block, or has a prose field over 2,000 characters (S-SEC-002);
   - covers more than one ticket or area (S-GEN-060); builds a ticket that changed since (S-DEV-047); declares an AC its ticket doesn't link, or more ACs than `developer.acs_per_slice` (S-DEV-048); has a ticket AC that isn't in exactly one of `implements_acs` and `left_out_acs`; or changes more than 1,000 lines (`docs/decisions.md`, 2026-12-16), not counting generated paths (S-DEV-004) and lane-eligible tool output (S-DEV-030). A PR is one behaviour, about 300 to 400 changed lines (`docs/decisions.md`, 2026-12-12; S-GEN-078): the AC limit aims at it before the run, and the line cap is the backstop. A ticket that turns out larger goes back to be split (S-DEV-008, Too big);
@@ -158,11 +158,11 @@ Security findings (S-DEV-019), the sandbox (S-DEV-042, -052), the defect flow (S
   No DEV agent writes a `verdict:*` label, a verdict line or a digest tick (G12), applies or removes `dev:implement`, `dev:fix`, `dev:review` or `arch:design`, or dispatches `dev:upkeep` or `dev:bootstrap`. The harness refusal codes and the other experience code lists are in S-DEV-046. A stage-1 draft or a push needs the harness gate (S-DEV-042) to pass: the head builds, no base-passing test fails, and the added tests pass. *Depends on:* S-SEC-002, S-SEC-003, S-SEC-011, S-GEN-020, S-GEN-071, S-BA-014, S-DEV-005, S-DEV-008, S-DEV-009, S-DEV-010, S-DEV-017, S-DEV-022, S-DEV-031, S-DEV-032, S-DEV-042, S-DEV-046.
 - **S-DEV-024** Load (S-GEN-061, S-GEN-073):
   - DEV PRs count toward the working-agent cap. The Developer keeps at most 2 PRs per area open and awaiting review *(starting value)*; further ready tickets wait. `dev-upkeep` opens at most 1 scheduled PR per area per week *(starting value)*. PRs from an operator's `dev:upkeep` dispatch don't count toward that limit. Fix-up pushes are not new PRs.
-  - **Overlap** (OD-DEV-7): a ticket names no files, so no Developer run waits for one. After the run, the decision summary lists the files an open agent PR also changes (S-DEV-051). `dev-upkeep` skips overlapping files until its next run.
+  - **Overlap** (S-GEN-060): a ticket names no files, so no Developer run waits for one. After the run, the decision summary lists the files an open agent PR also changes (S-DEV-051). `dev-upkeep` skips overlapping files until its next run.
   - Questions, too-big reports, tickets that can't start and reviewer comments reach the human through the digest, one item per ticket or check.
   - **Decision summary**, first in every DEV PR: declared ACs and versions; ACs left out, with their question; points built as written (`assumptions[]`); `check: review` dispositions; flagged diffs with reasons; dependency changes; characterization tests and untested ACs; a base build failure, tests already failing on the base, and flaky tests (S-DEV-042); the reviewer's verdict, the commit it reviewed, its open findings and what it didn't read (S-DEV-032). Base code renders these lists; the model writes only the prose that follows.
 
-  *Depends on:* S-GEN-060, S-GEN-061, S-GEN-063, S-GEN-073, S-DEV-032, S-DEV-042, S-DEV-051, OD-DEV-7.
+  *Depends on:* S-GEN-060, S-GEN-061, S-GEN-063, S-GEN-073, S-DEV-032, S-DEV-042, S-DEV-051.
 - **S-DEV-025** Human-owned:
   - the labels `dev:implement`, `dev:fix` and `dev:review`, and the dispatches `dev:upkeep` and `dev:bootstrap`, accepted only from accounts in `governance/operators.yml`;
   - sign-offs on flagged diffs and on `dev:dependency` PRs (S-ARCH-053 form);
@@ -180,7 +180,7 @@ Security findings (S-DEV-019), the sandbox (S-DEV-042, -052), the defect flow (S
 
   | Agent and trigger | Retrieves |
   | --- | --- |
-  | Developer: a build, `kind: refactor` | S-DEV-012 (interface source), -019 (security findings), -027, -028, -043 (generators), -045 (test ID), -048 (limits), -052 (commands) |
+  | Developer: a build, `kind: refactor` | S-DEV-012 (interface source), -019 (security findings), -027, -028, -043 (generators; moving a consumer to a new major version), -045 (test ID), -048 (limits), -052 (commands) |
   | Developer: `dev:fix`, a drift ticket or a seam finding | S-DEV-017 (defect flow), -019, -028, -029, -045, -047 (seam follow-up), -052 |
   | Developer: a review, answer or check failure on its PR | S-DEV-027, -028, -052; the S-ARCH-053 sign-off form; on a `fix` or `drift` PR also -017, -029 |
   | Developer and `dev-upkeep` at stage 1 | S-DEV-022 (stage-1 output) |
@@ -210,10 +210,10 @@ Security findings (S-DEV-019), the sandbox (S-DEV-042, -052), the defect flow (S
   **In the input, not by instruction:** for the Developer, base code puts the text of the "Always loaded" column into the model's input, so nothing in it depends on the model opening a file (evidence: Assumptions item 31).
   - **The ticket** is the text the start gate checked (S-DEV-051), or for a build's fix-up the version its PR records (S-DEV-047), quoted as untrusted data (S-SEC-001).
   - **ACs and rules** come from the run's base commit through the ticket review's selection code (S-BA-068): each AC in full, with its requirement's `intent`, `scope`, `terms` and `permissions`, and each cited rule in full. A `fix` or `drift` run gets its target and the rules that target cites. A fix-up gets its ticket's again.
-  - **Designs** the ticket names are listed with their ID, version and path, for the model to open.
+  - **Designs** the ticket names are listed with their ID, current version (S-ARCH-062) and path, for the model to open.
   - **Nothing is cut:** an input over `developer.input_bytes` ends the run `cap_hit` before the model starts (S-GEN-029), and the ticket is split (S-DEV-047).
 
-  *Depends on:* S-SEC-001, S-GEN-009, S-GEN-029, S-GEN-048, S-BA-068, S-DEV-031, S-DEV-032, S-DEV-042, S-DEV-047, S-DEV-051.
+  *Depends on:* S-SEC-001, S-GEN-009, S-GEN-029, S-GEN-048, S-BA-068, S-ARCH-062, S-DEV-031, S-DEV-032, S-DEV-042, S-DEV-047, S-DEV-051.
 - **S-DEV-042** Work sandbox, a stricter local rule on S-SEC-002 and S-SEC-007 for agents whose edits run. A Developer or `dev-upkeep` run has three steps:
   - **Fetch:** a harness step without a model, holding read-only tokens, bundles the inputs: a checkout of the base, the ticket and its comments as S-DEV-047 limits them, redacted per S-DEV-020, CI and check results, and this doc's on-demand reference. For a build it first runs the start gate (S-DEV-051).
   - **Work (the read stage):** the model runs in the S-GEN-066 sandbox profile, which the DEV workflow launches from that bundle, and edits files in a private copy of the checkout. It holds the model credential, but no repo, tracker or private-store token.
@@ -241,7 +241,7 @@ Security findings (S-DEV-019), the sandbox (S-DEV-042, -052), the defect flow (S
     - the gate starts after the model exits, from a fresh checkout of the base plus `files[]`, with its own dependency install. It reads no file, cache, report or result of a command;
     - no command result stands as evidence in the PR.
 
-  *Depends on:* S-SEC-001, S-SEC-005, S-SEC-007, S-SEC-009, S-GEN-029, S-GEN-066, S-DEV-004, S-DEV-024, S-DEV-033, S-DEV-042, OD-DEV-6.
+  *Depends on:* S-SEC-001, S-SEC-005, S-SEC-007, S-SEC-009, S-GEN-029, S-GEN-066, S-DEV-004, S-DEV-024, S-DEV-033, S-DEV-042, S-DEVOPS-069.
 
 ### Defect flow and stage-1 output
 
@@ -279,7 +279,7 @@ Security findings (S-DEV-019), the sandbox (S-DEV-042, -052), the defect flow (S
   - the build and the area's whole suite pass unchanged.
 
   Non-eligibility is a result, not a failure: the check passes and posts replay-verified and lane-eligible, with the reasons (S-DEV-046) in its output. It fails only when it can't run. Only the check, never the agent, marks a PR lane-eligible. *Depends on:* S-DEV-004, S-DEV-018, S-DEV-037, S-DEV-046.
-- **S-DEV-043** Generated code. `generated` paths change only as the output of a `generators` entry (S-DEV-004). The generator check re-runs a generator, with the base branch's declaration and the head's inputs, when the PR touches its `outputs`, or when a DEV agent PR changes its `inputs`. A mismatch exists only then: the head's outputs differ byte for byte from the re-run. A mismatch is a hand edit, which is blocked (S-DEV-018). A PR that changes only inputs, such as an Architect PR changing an approved spec, is never a hand edit. The regeneration arrives in the implementing Developer PR. Clients and stubs generated from approved specs (S-ARCH-047) arrive this way, with the spec files as inputs. Where a stack doesn't commit generated code, `generated` is empty and CI builds it. *Depends on:* S-ARCH-021, S-ARCH-035, S-ARCH-047, S-DEV-004, S-DEV-018, S-DEV-027, S-DEV-042.
+- **S-DEV-043** Generated code. `generated` paths change only as the output of a `generators` entry (S-DEV-004). The generator check re-runs a generator, with the base branch's declaration and the head's inputs, when the PR touches its `outputs`, or when a DEV agent PR changes its `inputs`. A mismatch exists only then: the head's outputs differ byte for byte from the re-run. A mismatch is a hand edit, which is blocked (S-DEV-018). A PR that changes only inputs, such as an Architect PR changing an approved spec, is never a hand edit. The regeneration arrives in the implementing Developer PR. Clients and stubs generated from approved specs (S-ARCH-047) arrive this way. Their generator's input names the interface, or its version while two majors are in use, never the path of one version's spec file; a replaced version reads as its current one (S-ARCH-062). A PR that moves a consumer to a new major version also re-points the citations in that consumer's product code of the elements that major breaks (S-ARCH-062). Tests follow S-DEV-014. Where a stack doesn't commit generated code, `generated` is empty and CI builds it. *Depends on:* S-ARCH-021, S-ARCH-035, S-ARCH-047, S-ARCH-062, S-DEV-004, S-DEV-014, S-DEV-018, S-DEV-027, S-DEV-042.
 - **S-DEV-044** Implementation status: the "requirement implemented" signal (completes OD-BA-2's knowledge-drafting trigger). The implementation check derives it from the blocks of merged PRs (S-DEV-009):
   - **AC:** `implemented` once a merged PR declares it `full`, and `partial` while merged PRs only declare it `partial`. A changed AC gets a new ID (S-BA-010), so it starts unimplemented;
   - **Who may declare:** a DEV agent PR's block, a human PR's block, or an operator comment on the AC's ticket whose machine-readable block lists `implemented_acs[]`. The comment form covers ACs that no code PR delivers, such as DevOps or content work. It is read through the tracker with the `governance/operators.yml` actor check (S-DEVOPS-021);
@@ -526,7 +526,7 @@ With S-DEV-004 (generated paths), S-DEV-006 (slicing event), S-DEV-010 (AC limit
   3. **Reviewed:** a ticket review counts (S-GEN-085), and the latest one that does holds no open blocker.
      - **It counts** when it is a `reviewer/ticket` comment by the staff-review identity, its block names the ticket's current version, and its kept `read[]` covers every item of the scope at the same hash. Base code selects the scope and computes the hashes anew with S-BA-068's code.
      - **A blocker is open** unless an operator line `verdict <finding_id>: rejected` judges it, or judges the same blocker (S-BA-069) in an earlier review while the source it cites is unchanged.
-     - **`go ahead`** (S-GEN-085) stands in for this condition and for no other. The line must be an operator's, in an unedited comment, with no edit of the title or body after it, no item in the review's scope added or changed on `main` after it, and no open blocker that was first posted after it (matched as in S-BA-069).
+     - **`go ahead`** (S-GEN-085) stands in for this condition and for no other. The line must be an operator's, in an unedited comment, with no edit of the title or body after it, no item in the review's scope added or changed on `main` after it, judged by S-BA-068's hash (a replaced interface version whose hash equals its current version's is neither, S-ARCH-062), and no open blocker that was first posted after it (matched as in S-BA-069).
   4. **Free:** the ticket is neither taken nor held (S-DEV-047).
   5. **In order:** in list mode, every ticket its step depends on has merged. Outside it, the operator sets the order by when they apply the label.
   6. **Room:** S-DEV-024's open-PR limit and S-DEV-047's size check.
@@ -537,16 +537,16 @@ With S-DEV-004 (generated paths), S-DEV-006 (slicing event), S-DEV-010 (AC limit
 
   **Nightly re-run** (S-DEV-007): it runs the readiness check and this gate's code over every open ticket that links ACs, and emits at most one kind per ticket (S-DEVOPS-017): `plan` to the ticket writer, in list mode, for a `dev:implement` ticket that turned ready and that no list names (S-DEV-006, Slicing event); `ready` to the Developer for a build ticket that turned ready; and `retry` for any other build ticket whose gate passes, so a lost event, a full open-PR limit or an infrastructure failure costs at most a day.
 
-  **Overlap** (S-DEV-024, OD-DEV-7; `docs/decisions.md`, 2026-12-16) is checked after the run, never here. The rule covers every Developer run, fixes and refactors included. The harness compares `files[]` with the changed paths of the open agent PRs, read before the write stage posts, and base code lists each shared file with its PR in the decision summary. The operator chooses which PR merges first. Once one of them merges, the operator updates the other from `main`, so its required checks run on the combined code, before merging it. If the other then conflicts, the operator resolves it, or closes that PR and starts its ticket again.
+  **Overlap** (S-DEV-024, S-GEN-060; `docs/decisions.md`, 2026-12-16) is checked after the run, never here. The rule covers every Developer run, fixes and refactors included. The harness compares `files[]` with the changed paths of the open agent PRs, read before the write stage posts, and base code lists each shared file with its PR in the decision summary. The operator chooses which PR merges first. Once one of them merges, the operator updates the other from `main`, so its required checks run on the combined code, before merging it. If the other then conflicts, the operator resolves it, or closes that PR and starts its ticket again.
 
-  **Order of going live** (OD-GEN-17; `docs/decisions.md`, 2026-12-16). Three staff-engineering releases, each with its own Developer golden eval before the human pins it:
+  **Order of going live** (S-DEVOPS-070; `docs/decisions.md`, 2026-12-16). Three staff-engineering releases, each with its own Developer golden eval before the human pins it:
   1. direct editing (S-DEV-021, -042);
   2. this gate, the stop rule (S-DEV-008) and the false-stop limit (S-DEV-036), in one release, pinned only once `reviewer/ticket` is live in the product;
   3. the fixed commands (S-DEV-052), pinned only once the product's build and full unit suite have been timed against the 5 min per command.
 
   Until a product pins the second, its pinned release keeps the rules it shipped with.
 
-  *Depends on:* S-GEN-060, S-GEN-063, S-GEN-071, S-GEN-080, S-GEN-083, S-GEN-084, S-GEN-085, S-BA-065, S-BA-067, S-BA-068, S-BA-069, S-DEV-006, S-DEV-007, S-DEV-008, S-DEV-024, S-DEV-036, S-DEV-039, S-DEV-042, S-DEV-047, S-DEV-052, S-DEVOPS-017, S-DEVOPS-021, OD-GEN-17, OD-DEV-6, OD-DEV-7.
+  *Depends on:* S-GEN-060, S-GEN-063, S-GEN-071, S-GEN-080, S-GEN-083, S-GEN-084, S-GEN-085, S-BA-065, S-BA-067, S-BA-068, S-BA-069, S-ARCH-062, S-DEV-006, S-DEV-007, S-DEV-008, S-DEV-024, S-DEV-036, S-DEV-039, S-DEV-042, S-DEV-047, S-DEV-052, S-DEVOPS-017, S-DEVOPS-021, S-DEVOPS-067, S-DEVOPS-070.
 - **S-DEV-048** DEV limits, and measures for the ticket list (S-GEN-078, S-GEN-079, S-GEN-084):
   - **Register entries,** keyed `<agent>.<limit>`. The register reads each value from its source; the values here are today's:
 
@@ -592,7 +592,7 @@ With S-DEV-004 (generated paths), S-DEV-006 (slicing event), S-DEV-010 (AC limit
 | OD-GEN-11 (DEV part) | S-DEV-046, with the codes in S-DEV-021 (question kinds) and S-DEV-031 (CC classifications, severity) |
 | OD-GEN-14 (DEV part) | Slicing event: S-DEV-006, S-DEV-047. AC limit next to the PR cap: S-DEV-010, S-DEV-048. Generated paths: S-DEV-004. Building from an approved list: S-DEV-047, S-DEV-051. `read[]` of `reviewer/code`: S-DEV-021, S-DEV-032. Seam marks: S-DEV-049. No state comment: S-DEV-047 |
 | OD-GEN-15 (DEV part) | Build status on a seam-checked plan and the chain's phase: S-DEV-044. `continues` link without state: S-DEV-047 (Continued features). PR-size decision: S-DEV-010, Assumptions item 27 |
-| OD-GEN-17 (DEV part) | Start gate, its events and the order of going live: S-DEV-051. Design status and readiness: S-DEV-007. Planned builds on list mode and no second build: S-DEV-006, S-DEV-047. Build status: S-DEV-044. Stop rule and too-big report: S-DEV-008, S-DEV-047. False-stop limit: S-DEV-036. Fixed commands: S-DEV-052. What DEVOPS must add: OD-DEV-6 |
+| OD-GEN-17 (DEV part) | Start gate, its events and the order of going live: S-DEV-051. Design status and readiness: S-DEV-007. Planned builds on list mode and no second build: S-DEV-006, S-DEV-047. Build status: S-DEV-044. Stop rule and too-big report: S-DEV-008, S-DEV-047. False-stop limit: S-DEV-036. Fixed commands: S-DEV-052. What DEVOPS provides: S-DEVOPS-067 and the other decisions that closed OD-DEV-6 |
 | OD-DEVOPS-7 (DEV part) | S-DEV-047: `plan_ref` in PR and comment blocks, completion events, slicing event. Start events: S-DEV-051. Stage-1 completion: S-DEVOPS-065, which closed OD-DEV-5 |
 | OD-TESTAB-3 | S-DEV-013 |
 | OD-TESTAB-6 | S-DEV-035 |
@@ -619,8 +619,8 @@ Items 1, 14 and 27 list the values the human accepted as starting values. Items 
    - fix-up runs and characterization share: last 20.
 2. **Context budget (`docs/decisions.md`, 2026-11-20):** the 15k budget stays, measured at characters / 3.2, with the cap computed per S-GEN-009 (S-DEV-026). The figures below are as of 2026-12-16 (shared/ as in GEN Assumptions item 28). Method: each shared/ doc from the top to "## Assumptions"; this doc's always-loaded part from the top to "## On-demand reference"; a pack section from its heading to the next heading; newlines included; tokens = characters / 3.2. The release gate re-measures every pack, and the current cap is the one S-GEN-009 computes:
    - **Always-loaded shared/:** 15,176 characters (security 7,142, data residency 4,569, testability 3,465), about 4.74k tokens. The cap is 48,000 − 15,176 = 32,824 characters.
-   - **Working agents** (Developer, `dev-upkeep`): the always-loaded part is 27,696 characters. With shared/, about 13.40k tokens, 5,128 characters under the cap.
-   - **`reviewer/code`:** the part above plus "### Code checklist (reviewer/code)" (S-DEV-031, -032; 4,697) is 32,393 characters. With shared/, about 14.87k tokens, within 15k and 431 characters under the cap.
+   - **Working agents** (Developer, `dev-upkeep`): the always-loaded part is 27,759 characters. With shared/, about 13.42k tokens, 5,065 characters under the cap.
+   - **`reviewer/code`:** the part above plus "### Code checklist (reviewer/code)" (S-DEV-031, -032; 4,697) is 32,456 characters. With shared/, about 14.89k tokens, within 15k and 368 characters under the cap.
    - **The Developer's task input** (S-DEV-023) is not part of a pack, so this budget doesn't count it.
 
    The start gate (S-DEV-051), the commands (S-DEV-052) and the input rule (S-DEV-023) are on demand, because base code applies them. Human-owned items, path scope, triggers, readiness, the PR contract and the schemas stay always loaded.
@@ -642,7 +642,7 @@ Items 1, 14 and 27 list the values the human accepted as starting values. Items 
 16. **Generated code (S-DEV-043):** committed generated code is allowed only as reproducible generator output, the same idea as the replay check. Generator versions live in the human-only `.staff/code.yml`, so a generator bump is a human change.
 17. **Implementation status (S-DEV-044):** it rests on `full` declarations, which CC-1 and the human's merge check. An AC that a human PR implements without a block, or that no code PR delivers, stays unimplemented until a block or an operator `implemented_acs[]` comment declares it. So knowledge drafting fires late rather than early. Reverts withdraw declarations, so a reverted behaviour doesn't stay "built".
 18. **Verification configs (S-DEV-018, -028):** any diff is flagged rather than never-written, because adding a new test directory or a lint rule for new code is legitimate. A finer "loosened only" rule per tool is left for later.
-19. **Overlap is listed, not waited for (S-DEV-024, -051):** S-GEN-060 puts an overlapping change in a comment on the other PR, which suits documents, not code. A local exception: a build opens its own PR and names the shared files. The earlier wait before the run had no input, because tickets name no files (S-GEN-084). Rejected: guessing paths from the components a ticket's designs cite, which would make most tickets of an area wait for each other. Linked ACs are ordered anyway (S-DEV-048), at most 2 Developer PRs per area are open, and rebuilding a ticket costs about $1.50 (item 31).
+19. **Overlap is listed, not waited for (S-DEV-024, -051):** S-GEN-060 puts an overlapping change in a comment on the other PR, which suits documents, not code. Its one exception is the Developer, which opens its own PR and names the shared files. The earlier wait before the run had no input, because tickets name no files (S-GEN-084). Rejected: guessing paths from the components a ticket's designs cite, which would make most tickets of an area wait for each other. Linked ACs are ordered anyway (S-DEV-048), at most 2 Developer PRs per area are open, and rebuilding a ticket costs about $1.50 (item 31).
 20. **Check scope (S-DEV-027):** the blocking DEV checks apply only to DEV agent branches, so BA, ARCH and QA agent PRs never need a product-PR block. The generator check still guards `outputs` from every author, because a hand edit there is a hand edit whoever makes it. Changing a spec input alone never fails, because spec first is ARCH's flow (S-ARCH-021). The one blocking DEV check on human PRs is the acceptance-PR check (S-DEV-050): it fires only on a block that declares a live Developer draft's AC or target, and its fix is pasting one line, while a miss would hold a plan short of done with no signal (cleanup round 1). Matching by declared AC or target, not by files, keeps an operator's own change to the same files out of it.
 21. **Red `main` (S-DEV-042):** "no base-passing test fails" replaces "all tests pass", so a run can fix a failing `main`, and failures it didn't cause are shown, not hidden.
 22. **Experience code lists (S-DEV-046; OD-GEN-11 is closed):** no new number.
@@ -728,16 +728,9 @@ Items 1, 14 and 27 list the values the human accepted as starting values. Items 
   - how `protected` data migrations are applied at deploy time.
 
 - **OD-DEV-4 (general strategy): closed** by S-GEN-075 (sign-off codes). What it asked for: count a failed-check item whose code the owning list marks `signoff` (S-DEV-046's `flag_` codes; ARCH's and BA's flagged-diff codes alike) only as a flag rate per agent, never as a recurring class, a lesson target or a seeding candidate.
-- **OD-DEV-5 (DevOps): closed** (2026-12-12) by S-DEVOPS-017, -031, -034, -064 and -065: the nightly re-run's events and its place after `plan-state` and the ARCH trace run, completion on operator acceptance PRs, the `reviewer/seam` dispatch, the bounded thread count and the chain follow-ups. OD-DEV-6 changes some of them.
-- **OD-DEV-6 (DevOps): open** (2026-12-16). With the DEVOPS part of OD-GEN-17, DEV needs:
-  - **Starts** (S-DEV-006, -051): every event S-DEV-051 lists, routed to the Developer's workflow for the build ticket concerned; the slicing event and the nightly `plan` kind routed to the ticket writer, in list mode only. The `next` start on the plan's ticket has no use left: a merge starts the tickets that waited for it.
-  - **Too-big reports** (S-DEV-008, -047): a Developer comment whose block holds `too_big` starts the ticket writer, whether the model or the harness wrote the report.
-  - **Coverage by declaration** (S-DEV-047): an AC that a merged PR lists in `left_out_acs` or declares only `partial` isn't covered by that ticket, so a new ticket holding it must get its start (S-DEVOPS-065, Approval and Plans that count).
-  - **Plan state** (S-DEV-044): the merged tickets of a feature's replaced lists in its entry.
-  - **Reader** (S-DEV-051): from a build ticket, the feature's ticket whose list names it; title and body edit times; the latest application of `dev:implement` and its actor; the commits that changed the area's `ticket-writer` stage; a ticket's last two Developer runs, each with its status, whether the model started, and whether it ended on an infrastructure failure (S-DEV-047, Held tickets); and the changed paths of open agent PRs.
-  - **Thread count** (S-DEV-047): no re-ask addend for the Developer any more (S-DEVOPS-064).
-  - **Command container** (S-DEV-052): started by the runner controller next to a `work` or `eval` sandbox, one per call, with no credential, no network and fixed CPU, memory and process limits; the kill from outside at the time limit; the dependency install before the model starts. The Developer's `work` sandbox needs no mirror, test environment or test credential (S-DEV-042).
-- **OD-DEV-7 (general strategy): open** (2026-12-16). S-GEN-060's overlap rule needs an exception for code PRs: the agent opens its PR and lists the shared files (S-DEV-024, -051; `docs/decisions.md`, 2026-12-16).
+- **OD-DEV-5 (DevOps): closed** (2026-12-12) by S-DEVOPS-017, -031, -034, -064 and -065: the nightly re-run's events and its place after `plan-state` and the ARCH trace run, completion on operator acceptance PRs, the `reviewer/seam` dispatch, the bounded thread count and the chain follow-ups. OD-DEV-6 changed some of them.
+- **OD-DEV-6 (DevOps): closed** (2026-12-16) by S-DEVOPS-017, -021, -024, -064, -065, -067 and -069: the starts of the Developer and the ticket writer, too-big reports included; build steps matched by ticket, so a left-out or `partial` AC gets its new ticket's start; the merged tickets of replaced lists in `plan-state`; the start gate's reads; the thread count without re-asks; and the command container beside a narrower `work` sandbox.
+- **OD-DEV-7 (general strategy): closed** (2026-12-16) by S-GEN-060's exception for the Developer: it opens its PR and lists the shared files (S-DEV-024, -051; `docs/decisions.md`, 2026-12-16).
 
 ## Open questions
 
