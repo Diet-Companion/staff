@@ -2,6 +2,9 @@
 # One runner slot: a fresh container per job until stop.sh leaves the stop file. Started by start.sh.
 set -uo pipefail
 n=$1
+kind=${2:-}              # "docker": the job also gets a Docker engine of its own
+label="eval-local${kind:+-$kind}"
+here=$(cd "$(dirname "$0")" && pwd)
 repo=Diet-Companion/staff-evals-private
 state="$HOME/.eval-runner"
 while [ ! -f "$state/stop" ]; do
@@ -11,13 +14,23 @@ while [ ! -f "$state/stop" ]; do
     sleep 60
     continue
   fi
+  engine=()
+  if [ "$kind" = docker ]; then
+    if ! bash "$here/engine.sh" up "$n"; then
+      echo "$(date -u +%FT%TZ) the Docker engine didn't start; retrying in 60 s"
+      sleep 60
+      continue
+    fi
+    engine=(-v "$label-$n:/run/engine:ro" -e DOCKER_HOST=unix:///run/engine/docker.sock)
+  fi
   echo "$(date -u +%FT%TZ) container up"
-  # No Docker socket, no host mounts: a job cannot reach the host or other containers.
-  REG_TOKEN="$token" docker run --rm --name "eval-local-$n" \
+  # No socket of the machine's own Docker and no folder of the machine, whatever the kind.
+  REG_TOKEN="$token" docker run --rm --name "$label-$n" ${engine[@]+"${engine[@]}"} \
     --cpus 4 --memory 8g --pids-limit 4096 \
-    -e REG_TOKEN -e REPO_URL="https://github.com/$repo" -e RUNNER_NAME="eval-local-$n" -e RUNNER_LABEL=eval-local \
+    -e REG_TOKEN -e REPO_URL="https://github.com/$repo" -e RUNNER_NAME="$label-$n" -e RUNNER_LABEL="$label" \
     diet-companion/eval-runner:local
   echo "$(date -u +%FT%TZ) container exited ($?)"
+  [ -z "$kind" ] || bash "$here/engine.sh" down "$n"
   unset token
   sleep 5
 done
