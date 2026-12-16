@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "staff-review/ticket-review-output.schema.json",
+  "title": "reviewer/ticket read-stage output, version 1",
+  "description": "What the ticket review returns (S-BA-067). The harness adds the ticket's version, finding IDs and read hashes. There are no questions: an open point is a finding.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "findings", "read", "operations_checked"],
+  "properties": {
+    "verdict": {
+      "description": "not_ready with at least one blocker, else ready. Advice; never a human verdict (G12).",
+      "enum": ["ready", "not_ready"]
+    },
+    "findings": {
+      "description": "At most 7, blockers first. One finding per checklist item and set of cited IDs.",
+      "type": "array",
+      "maxItems": 7,
+      "items": {"$ref": "#/$defs/finding"}
+    },
+    "read": {
+      "description": "The ID of every item under sources.scope that you read in full and compared the ticket with, as the input gives it. The review counts only when all of them are here. Add a constraint under sources.context only when a finding cites it.",
+      "type": "array",
+      "maxItems": 200,
+      "items": {"type": "string", "minLength": 3, "maxLength": 40}
+    },
+    "operations_checked": {
+      "description": "One entry for every AC of the ticket: the interface operations that building it touches, or none.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ac", "names"],
+        "properties": {
+          "ac": {"type": "string", "maxLength": 32, "pattern": "^REQ-[0-9]{3,}/AC-[0-9]{3,}$"},
+          "names": {"type": "array", "maxItems": 40, "items": {"type": "string", "minLength": 1, "maxLength": 200}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checklist_id", "classification", "severity", "location", "text", "rewording", "cited_ids"],
+      "properties": {
+        "checklist_id": {"enum": ["TR-1", "TR-2", "TR-3", "TR-4", "TR-5"]},
+        "classification": {
+          "description": "One code of the item's own row (S-BA-066).",
+          "enum": ["constraint", "interface", "component", "impossible", "ac", "rule", "design", "operator_decision",
+                   "sources_conflict", "conflict", "overlap", "order", "solution_named", "missing", "ambiguous", "untestable"]
+        },
+        "severity": {
+          "description": "blocker only when an AC can't be met at all, or building the ticket as written would force the Developer to invent product behaviour, to change an accepted design or approved interface, or to satisfy two statements that demand opposite results.",
+          "enum": ["blocker", "major", "minor"]
+        },
+        "location": {"description": "Where in the ticket: an AC, or the first words of the sentence.", "type": "string", "minLength": 1, "maxLength": 300},
+        "text": {"description": "What is wrong and why. Never how to build it.", "$ref": "#/$defs/text"},
+        "rewording": {
+          "description": "Better ticket text, only when the ticket's own text is the problem, else null.",
+          "anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]
+        },
+        "cited_ids": {
+          "description": "The sources the finding rests on. A blocker cites at least one.",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^(REQ-[0-9]{3,}/AC-[0-9]{3,}|R-[0-9]{3,}|ADR-[0-9]{3,}(/C-[0-9]{3,})?|IF-[0-9]{3,}@[0-9]+\\.[0-9]+\\.[0-9]+)$"
+          }
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"severity": {"const": "blocker"}}}, "then": {"properties": {"cited_ids": {"minItems": 1}}}},
+        {"if": {"properties": {"checklist_id": {"const": "TR-1"}}}, "then": {"properties": {"classification": {"enum": ["constraint", "interface", "component", "impossible"]}}}},
+        {"if": {"properties": {"checklist_id": {"const": "TR-2"}}}, "then": {"properties": {"classification": {"enum": ["ac", "rule", "design", "operator_decision", "sources_conflict"]}}}},
+        {"if": {"properties": {"checklist_id": {"const": "TR-3"}}}, "then": {"properties": {"classification": {"enum": ["conflict", "overlap", "order"]}}}},
+        {"if": {"properties": {"checklist_id": {"const": "TR-4"}}}, "then": {"properties": {"classification": {"const": "solution_named"}, "severity": {"enum": ["major", "minor"]}}}},
+        {"if": {"properties": {"checklist_id": {"const": "TR-5"}}}, "then": {"properties": {"classification": {"enum": ["missing", "ambiguous", "untestable"]}}}}
+      ]
+    }
+  }
+}

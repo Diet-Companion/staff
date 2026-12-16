@@ -1,4 +1,6 @@
-"""The read-stage input of reviewer/ticket, the review of one build ticket (S-BA-065 to -068, S-GEN-085).
+"""reviewer/ticket, the review of one build ticket (S-BA-065 to -069, S-GEN-085): its input, and the check of its output.
+
+`input` builds what the reviewer reads.
 
 The sources come from review_selection.py, as the ticket's version and the repo stand now. The tracker text, which is
 the ticket and the operator decisions it cites, goes under `untrusted` and is data, never instructions (S-SEC-001).
@@ -8,16 +10,23 @@ every comment by an operator on that issue is given, each `Q-n: b` answer with t
 Two files come out. `--out` is what the reviewer reads. `--meta-out` is for the write stage only: the ticket's version,
 the hash of every item the reviewer may claim to have read, and which of them the review must cover to count.
 
+`check` turns the model's output into the validated review. Base code, not the model, sets the ticket's version, the
+verdict (not ready with a blocker, else ready), the finding IDs and the hash of each item read. Findings with the same
+checklist item and cited IDs are one finding (S-BA-069). An ID that names nothing live is dropped from a finding, and a
+blocker left without one refuses the output. An item in scope that wasn't read is listed as `missing`: the review is
+posted, but doesn't count.
+
 GH_TOKEN must be set for `gh api`; tests pass --issue-file and --comments-dir instead.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
 
 import review_selection as selection
 from build_review_input import DEFAULT_MAX_BYTES, classify, gh_json
-from common import HarnessError, load_json, run_main, write_json
+from common import HarnessError, current_version, load_json, run_main, write_json
 from contract import load_areas, load_operators
 from dev_bundle import AREA_RE
 from state_comment import ANSWER_LINE
@@ -187,6 +196,120 @@ def write_input(args):
           f"{len(meta['not_compared'])} left out, {len(data['untrusted']['operator_decisions'])} operator comments")
 
 
+# ---- the output ---------------------------------------------------------------------------------
+
+SEVERITIES = ("blocker", "major", "minor")
+
+
+def live_id(records, cited):
+    """A cited ID as the sources hold it now, or None when it names nothing live."""
+    base, _, part = cited.partition("/")
+    if base.startswith("REQ-"):
+        acs = (records["reqs"].get(base) or {}).get("acceptance_criteria") or []
+        return cited if any(a.get("id") == cited and a.get("status") != "retired" for a in acs if isinstance(a, dict)) else None
+    if base.startswith("R-"):
+        return cited if (records["rules"].get(base) or {}).get("status") == "active" else None
+    if base.startswith("IF-"):
+        iid, version = base.split("@")
+        entry = current_version(records["arch"], iid, version)
+        return f"{iid}@{entry['version']}" if entry and entry.get("status") in ("approved", "deprecated") else None
+    adr = records["arch"].get(base) or {}
+    if adr.get("status") != "accepted":
+        return None
+    ids = [c.get("id") for c in (selection.chosen(adr) or {}).get("constraints") or [] if isinstance(c, dict)]
+    return cited if not part or cited in ids else None
+
+
+def cited_set(records, cited):
+    """The live IDs of a finding, sorted. A bare ADR goes when one of its constraints is cited too (S-BA-067)."""
+    live = {i for i in (live_id(records, c) for c in cited) if i}
+    return sorted(i for i in live if not any(o.startswith(i + "/C-") for o in live))
+
+
+def finding_id(checklist_id, cited, location):
+    """S-BA-069: from the checklist ID and the cited set, or the location when nothing is cited."""
+    if cited:
+        return f"{checklist_id}|{','.join(cited)}"
+    words = " ".join(location.lower().split())
+    return f"{checklist_id}|at-{hashlib.sha256(words.encode('utf-8')).hexdigest()[:10]}"
+
+
+def join_findings(records, findings):
+    """One finding per checklist item and cited set: the highest severity, and every text."""
+    out = {}
+    for i, f in enumerate(findings):
+        cited = cited_set(records, f["cited_ids"])
+        if f["severity"] == "blocker" and not cited:
+            raise HarnessError("unknown_reference", f"/findings/{i} is a blocker, and none of its cited IDs is live")
+        fid = finding_id(f["checklist_id"], cited, f["location"])
+        part = {k: f[k] for k in ("location", "text", "rewording")}
+        same = out.get(fid)
+        if same is None:
+            out[fid] = {"finding_id": fid, "checklist_id": f["checklist_id"], "severity": f["severity"],
+                        "classification": f["classification"], "cited_ids": cited, "parts": [part]}
+            continue
+        same["parts"].append(part)
+        if SEVERITIES.index(f["severity"]) < SEVERITIES.index(same["severity"]):
+            same.update(severity=f["severity"], classification=f["classification"])
+    return sorted(out.values(), key=lambda f: SEVERITIES.index(f["severity"]))
+
+
+def check(out, meta, records):
+    """(the validated review, {counts of what was corrected})."""
+    findings = join_findings(records, out["findings"])
+    verdict = "not_ready" if any(f["severity"] == "blocker" for f in findings) else "ready"
+    claims, known = set(out["read"]), {**meta["context"], **meta["scope"]}
+    kept = sorted(claims & set(known))
+    ops = {}
+    for entry in out["operations_checked"]:
+        if entry["ac"] in meta["acs"]:
+            ops.setdefault(entry["ac"], set()).update(n for n in entry["names"] if n in meta["operations"])
+    named = sum(len(e["names"]) for e in out["operations_checked"])
+    validated = {
+        "agent": "reviewer", "artifact_type": "ticket", "target": {"kind": "ticket", "ref": meta["ticket"]},
+        "reviewed_sha": None, "ticket_version": meta["ticket_version"], "area": meta["area"],
+        "product_sha": meta["product_sha"], "list": meta["list"], "verdict": verdict, "findings": findings,
+        "questions": [],
+        "read": [{"id": i, "rev": known[i]} for i in kept],
+        "missing": sorted(set(meta["scope"]) - claims),
+        "operations_checked": [{"ac": a, "names": sorted(ops[a])} for a in meta["acs"] if a in ops],
+        "not_checked": [a for a in meta["acs"] if a not in ops],
+        "not_compared": meta["not_compared"],
+    }
+    corrected = {
+        "findings_joined": len(out["findings"]) - len(findings),
+        "verdict_corrected": verdict != out["verdict"],
+        "read_unverified": len(claims - set(known)),
+        "cited_ids_dropped": sum(1 for f in out["findings"] for c in f["cited_ids"] if live_id(records, c) is None),
+        "operations_unknown": named - sum(len([n for n in e["names"] if n in meta["operations"]]) for e in out["operations_checked"]),
+    }
+    return validated, corrected
+
+
+def check_output(args):
+    from validate_output import check_run, check_schema, extract, metrics      # needs jsonschema; `input` doesn't
+    result = {"ok": False, "reason": None, "detail": None}
+    try:
+        env = load_json(args.envelope, "envelope_invalid")
+        if isinstance(env, dict):
+            result.update(metrics(env))
+        check_run(env, args.max_run_usd)
+        out = extract(env)
+        check_schema(out, load_json(args.schema, "agent_invalid"))
+        validated, corrected = check(out, load_json(args.meta, "input_invalid"), selection.load_records(args.product_dir))
+        result.update(corrected)
+        result["refusal_codes"] = ["ba.read_unverified"] if corrected["read_unverified"] else []
+    except HarnessError as err:
+        result.update(reason=err.reason, detail=err.detail)
+        write_json(args.result, result)
+        raise
+    result.update(ok=True, outcome=validated["verdict"], complete=not validated["missing"])
+    write_json(args.result, result)
+    write_json(args.out, validated)
+    print(f"output valid: verdict={validated['verdict']}, {len(validated['findings'])} findings, "
+          f"{len(validated['missing'])} items not read, cost {result['cost_usd']} USD")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="mode", required=True)
@@ -205,6 +328,15 @@ def main():
     p.add_argument("--issue-file", help="read the ticket from this JSON file instead of gh api")
     p.add_argument("--comments-dir", help="read <issue>.json and comment-<id>.json from here instead of gh api")
     p.set_defaults(run=write_input)
+    p = sub.add_parser("check")
+    p.add_argument("--envelope", required=True, help="stdout of claude -p --output-format json")
+    p.add_argument("--schema", required=True, help="staff-review schemas/ticket-review-output.schema.json")
+    p.add_argument("--meta", required=True, help="the --meta-out file of `input`")
+    p.add_argument("--product-dir", required=True, help="the product checkout that `input` read")
+    p.add_argument("--max-run-usd", type=float, required=True)
+    p.add_argument("--out", required=True, help="the validated review, written only on success")
+    p.add_argument("--result", required=True, help="validation result for the run record")
+    p.set_defaults(run=check_output)
     args = ap.parse_args()
     args.run(args)
 

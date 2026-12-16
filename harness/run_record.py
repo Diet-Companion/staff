@@ -169,6 +169,9 @@ def role_fields(validated):
             "blocking_questions": sum(1 for q in validated["questions"] if q["blocking"]),
             "proposed_changes": len(validated.get("proposed_changes", [])),
             "test_conditions": len(validated.get("test_conditions", [])),
+            # The ticket review (S-GEN-085): the version it reviewed, and whether it covered its whole scope.
+            **({"ticket_version": validated["ticket_version"], "complete": not validated["missing"],
+                "not_compared": len(validated["not_compared"])} if validated["artifact_type"] == "ticket" else {}),
         }
     reqs = validated["requirements"]
     return {
@@ -192,7 +195,7 @@ def review_type(agent, input_path):
             kind = json.load(fh).get("artifact_type")
     except (OSError, ValueError, AttributeError):
         return None
-    return kind if kind in ("requirements", "architecture", "code", "tests", "pipeline") else None
+    return kind if kind in ("requirements", "architecture", "code", "tests", "pipeline", "ticket") else None
 
 
 TIMESTAMP = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
