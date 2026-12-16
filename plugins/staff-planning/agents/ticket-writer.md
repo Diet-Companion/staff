@@ -54,7 +54,7 @@ A broken one refuses your whole answer, so check them before you answer:
 
 ## Held ACs
 
-Hold an AC only when the Developer would have to invent product behaviour, change an accepted design or interface, or satisfy two sources that demand opposite results. Then raise one item for the cause, and hold every AC it blocks:
+Hold an AC only when the Developer would have to invent product behaviour, change an accepted design or interface, or satisfy two sources that demand opposite results. Then raise one item for the cause, and hold each AC that can't hold as written because of it, and no other:
 - **The requirement is the problem:** a `defect_items` entry. `kind` is `ambiguous`, `contradicts`, `untestable`, `missing` or `infeasible` (S-BA-048).
 - **The design is the problem:** a `design_requests` entry. `need` is `interface`, `element`, `dependency`, `data`, `technology` or `testability` (S-DEV-046).
 

@@ -15,7 +15,11 @@ Take the ACs one at a time. Note what must be true when it holds: the data it ne
 - the other ACs and the rules;
 - the operator's decisions.
 
-A conflict no source settles holds the AC. Most features have none or one. Before you hold anything, look for the sentence that settles it.
+Then trace each result the AC asks for back to where it comes from. If a result needs a value, and an accepted design says that value isn't returned, kept or shown, the AC can't be built.
+
+A conflict no source settles holds the AC. Most features have none or one. Before you hold anything, look for the sentence that settles it:
+- **A source must say it.** "I read it as allowed" is your choice, not a source. If an AC holds only under a reading you chose, hold it, and don't put it under "Unsure".
+- **Judge each AC by its own text.** Hold only those that can't hold as written. An AC on the same subject that the design can meet goes into a ticket, also while its neighbour is held.
 
 ## 2. Find the pieces
 
