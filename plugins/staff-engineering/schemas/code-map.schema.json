@@ -293,6 +293,9 @@
         },
         "sandbox": {
           "$ref": "#/$defs/sandbox"
+        },
+        "work_commands": {
+          "$ref": "#/$defs/work_commands"
         }
       },
       "description": "One area's entry (S-DEV-004). The same form as the Developer's dev:bootstrap draft (developer-output code_map.entry)."
@@ -376,6 +379,82 @@
       "type": "string",
       "maxLength": 64,
       "pattern": "^[a-z0-9][a-z0-9+_.-]{0,63}$"
+    },
+    "argument": {
+      "description": "One argument of a command that is started without a shell.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+    },
+    "work_commands": {
+      "description": "Optional: the fixed commands the Developer may start during its run (S-DEV-052), each in a container with no network and no credential (S-DEVOPS-069). Each is a list of arguments, started without a shell. A command left out isn't offered.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "mirror",
+        "install"
+      ],
+      "properties": {
+        "image": {
+          "description": "The toolchain image of the area's build, pinned by digest (S-SEC-009). It needs sh, tar, find and sleep.",
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$"
+        },
+        "mirror": {
+          "description": "The one host the dependency install may reach.",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+        },
+        "install": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/argument"
+          },
+          "description": "Installs the base's dependencies from its lockfile, once per run, before the model starts."
+        },
+        "type_check": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/argument"
+          },
+          "description": "Type-checks the area."
+        },
+        "build": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/argument"
+          },
+          "description": "Builds the area."
+        },
+        "unit_tests": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/argument"
+          },
+          "description": "Runs the area's whole unit test suite."
+        },
+        "one_test_file": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/argument"
+          },
+          "description": "Runs one test file. Exactly one argument is {file}, which becomes the file's path."
+        }
+      }
     }
   }
 }
