@@ -1,0 +1,63 @@
+{
+  "schema_version": "2.0.0",
+  "agent": "developer",
+  "decision_summary": "Decide first: Q-001. REQ-012/AC-004 allows cancelling a shipped order and R-004 forbids it. No code was written.",
+  "pr": null,
+  "proposed_files": [],
+  "too_big": null,
+  "questions": [
+    {
+      "id": "Q-001",
+      "key": {
+        "entity": "order",
+        "target_id": "cancel-order",
+        "attribute": "cancel after shipping"
+      },
+      "kind": "conflict",
+      "blocks": [
+        "REQ-012/AC-004",
+        "R-004"
+      ],
+      "blocking": true,
+      "text": "AC-004 allows cancelling a shipped order; R-004 forbids it. Which one holds?",
+      "options": [
+        {
+          "id": "a",
+          "text": "R-004: a shipped order can't be cancelled."
+        },
+        {
+          "id": "b",
+          "text": "AC-004: it can."
+        }
+      ],
+      "recommended": "a",
+      "priority": 1
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "A-001",
+      "key": {
+        "entity": "order",
+        "target_id": null,
+        "attribute": "shipped state"
+      },
+      "text": "shipped_at is set when the carrier confirms pickup.",
+      "blocking": false
+    }
+  ],
+  "private_reports": [
+    {
+      "id": "SR-001",
+      "kind": "exposed_secret",
+      "location": "src/orders/config.py:3",
+      "text": "A credential-like literal; value withheld."
+    }
+  ],
+  "code_map": null,
+  "source_refs": [
+    "example/shop#31",
+    "knowledge/rules/orders/R-004.md"
+  ],
+  "defect_items": []
+}

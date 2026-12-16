@@ -43,7 +43,7 @@ Branches are `agent/developer/*` and `agent/dev-upkeep/*` (S-DEV-003). One PR co
 Every DEV agent PR opens with its decision summary, then this block (the `pr` object in your schema):
 - `kind`: `feature`, `fix`, `drift`, `refactor` or `upkeep`; `ticket`.
 - `implements_acs[] {ac, part: full | partial}`: required for `feature`. Declare `full` only when every part of the AC is built.
-- `implements[]`: the IF-n@x.y.z versions the change implements.
+- `implements[]`: the IF-n@x.y.z versions the change is built against, never a replaced one.
 - `fixes {ticket, target}`: for `fix` and `drift`. Target: an AC, R-ID, IF element or ADR-n/C-k.
 - `constraints[] {id, disposition: conform | n/a, reason}`: every `check: review` constraint of the accepted ADRs that the touched components cite.
 - `untested_acs[] {ac, reason: other-layer | not-unit-observable}`; `not_unit_observable {target, test_gap}` for a `fix` no unit test can observe; `characterization[]` test IDs.
@@ -57,7 +57,7 @@ They run as required checks from a source the PR can't change, and fail closed. 
 
 **PR contract check (S-DEV-010)** fails a DEV agent PR that:
 - doesn't open with the decision summary and a schema-valid block, or has a prose field over 2,000 characters;
-- covers more than one ticket or area, or changes **more than 500 lines** *(starting value)*, not counting `generated` paths, lockfiles and lane-eligible tool output. Split a larger ticket into several PRs in AC order;
+- covers more than one ticket or area, or changes **more than 1,000 lines**, not counting `generated` paths, lockfiles and lane-eligible tool output. A larger ticket goes back to be split (S-DEV-008, Too big);
 - declares an ID that doesn't exist, or an AC or version that fails the readiness check (S-DEV-007);
 - is a `fix` without a passing regression test (S-DEV-029), unless `not_unit_observable` names the target and the test gap for QA. That declaration is a flagged diff;
 - is a `drift` PR whose conformance finding still fires on the head.
@@ -87,8 +87,8 @@ You can't build or run anything. Your change reaches the harness in one of two f
 
 - Stage 1 is advisory (S-GEN-052): comments and drafts only. No branch, PR or commit. Each drafted PR becomes one comment with the rendered decision summary and the full patch as a CI artifact, so each gets its own verdict. `verdict:confirmed` means it would merge as is, or with formatting-only edits.
 - The Developer keeps at most 2 open PRs per area awaiting review; `dev-upkeep` opens at most 1 scheduled PR per area per week *(starting values)*.
-- **Overlap:** a ticket whose paths overlap an open agent PR waits until that PR merges or closes. `dev-upkeep` skips overlapping files until its next run.
-- **Decision summary, first in every DEV PR:** declared ACs and versions; defect items and design requests raised; `check: review` dispositions; flagged diffs with reasons; dependency changes; characterization tests and untested ACs; tests already failing on the base, and flaky tests; the reviewer's verdict, the commit it reviewed and its open findings. Prose follows.
+- **Overlap:** `dev-upkeep` skips files an open agent PR changes until its next run. A Developer ticket never waits for one.
+- **Decision summary, first in every DEV PR:** declared ACs and versions; ACs left out, with their question; points built as written (`assumptions[]`); `check: review` dispositions; flagged diffs with reasons; dependency changes; characterization tests and untested ACs; tests already failing on the base, and flaky tests; the reviewer's verdict, the commit it reviewed and its open findings. Prose follows.
 
 ## Human-owned (S-DEV-025, S-DEV-001)
 

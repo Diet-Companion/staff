@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "agent": "developer",
   "decision_summary": "Code defect: can_cancel ignores R-004 for shipped orders. Fix plus a regression test that fails on the base.",
   "pr": {
@@ -47,27 +47,7 @@
       ]
     }
   ],
-  "classification": {
-    "kind": "code_defect",
-    "defect": {
-      "target": "REQ-012/AC-002",
-      "expected": "Cancel is refused for a shipped order.",
-      "actual": "Cancel succeeds for a shipped order.",
-      "evidence_refs": [
-        "example/shop#30"
-      ]
-    },
-    "drafted": [
-      "expected"
-    ],
-    "cites": [
-      "REQ-012/AC-002",
-      "src/orders/cancel.py:8"
-    ],
-    "note": "The code differs from its cited source."
-  },
-  "defect_items": [],
-  "design_requests": [],
+  "too_big": null,
   "questions": [],
   "assumptions": [],
   "private_reports": [],

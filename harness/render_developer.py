@@ -4,10 +4,8 @@ Deterministic: the same inputs and arguments give the same bytes. Stage-1 output
 comments only (S-DEV-022):
 - one comment on the ticket per drafted change: the decision summary first, then the
   PR block, the changed files, the work-sandbox result (S-DEV-042) and what goes back
-  (questions, design requests). The full patch is a CI artifact, not comment text;
-- on dev:bootstrap, the drafted code-map entry in a code block, for the human to commit;
-- one comment per requirement-defect item, on the requirement's own ticket when
-  --req-tickets names it (S-DEV-008), else on this ticket.
+  (questions, or a too-big report, S-DEV-008). The full patch is a CI artifact, not comment text;
+- on dev:bootstrap, the drafted code-map entry in a code block, for the human to commit.
 Private reports are never rendered (S-DEV-019): the comment says only that some were withheld.
 
 At stage 2 (S-GEN-052) the harness pushes the change to an `agent/developer/*` branch and
@@ -18,7 +16,7 @@ Model text outside code blocks is escaped as in render_comment.py (S-SEC-002).
 
 CLI:
   render_developer.py render  --in validated.json --meta dev-meta.json --out-dir D
-                              [--applied applied.json] [--sandbox sandbox.json] [--req-tickets F]
+                              [--applied applied.json] [--sandbox sandbox.json]
                               [--patch-artifact NAME] <footer args>
   render_developer.py failure --reason CODE --out-dir D <footer args>
   render_developer.py pr      --in validated.json --meta dev-meta.json --issue N --out-dir D
@@ -36,12 +34,13 @@ import yaml
 from common import REASONS, HarnessError, load_json, run_main, write_json
 from render_architect import fenced
 from item_ids import Numbering
-from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, VERDICT_HINT, defect_block, esc, footer, ids, items_block,
+from render_comment import (FOOTER_FORMATS, MAX_COMMENT_CHARS, VERDICT_HINT, esc, footer, ids, items_block,
                             question_entries, quote, render_questions)
 from work_sandbox import check_result
 
 AGENT = "developer"
-TITLES = {"proposed": "draft change", "code_map": "code-map draft", "no_code": "no change proposed"}
+TITLES = {"proposed": "draft change", "code_map": "code-map draft",
+          "too_big": "ticket too big for one PR", "no_code": "no change proposed"}
 ANSWER_HINT = ("Answer in a comment as `Q-001: b` (or free text); then comment `/developer` to continue. "
                "Choosing an option is your decision (S-DEV-001); the recommendation never applies by itself.")
 STAGE_NOTE = ("Stage-1 draft: nothing is committed (S-DEV-022). To take it, apply the patch artifact "
@@ -58,7 +57,7 @@ PR_BLOCK_MARKER = "<!-- staff-pr-block:v1 {} -->"
 
 
 def outcome(data):
-    return "proposed" if data["pr"] else "code_map" if data["code_map"] else "no_code"
+    return "proposed" if data["pr"] else "code_map" if data["code_map"] else "too_big" if data["too_big"] else "no_code"
 
 
 def render_pr(pr):
@@ -132,8 +131,8 @@ def render_sandbox(result, sandbox_cmds):
 
 
 def render_main(data, meta, applied, sandbox, args, items=None):
-    """items: {"drafts": [(P-n, ref)], "design_requests": [DR-n]} from render(); none numbered when absent."""
-    items = items or {"drafts": [], "design_requests": []}
+    """items: {"drafts": [(P-n, ref)]} from render(); none numbered when absent."""
+    items = items or {"drafts": []}
     r = meta["readiness"]
     out = [f"### Developer (stage {args.stage}): {TITLES[outcome(data)]}", "",
            f"Ticket kind: {esc(meta['ticket_kind'])} ({esc(meta['work'])}) · Area: {esc(meta['area'] or 'none')}"
@@ -153,24 +152,12 @@ def render_main(data, meta, applied, sandbox, args, items=None):
                 fenced(yaml.safe_dump({cm["area"]: cm["entry"]}, allow_unicode=True, sort_keys=False, width=120), "yaml"), ""]
         out += ["Evidence: " + "; ".join(f"{esc(e['pattern_class'])} ({esc(e['stack'])}): {int(e['match_count'])} matches"
                                          for e in cm["evidence"]), ""]
-    if data["classification"]:
-        c = data["classification"]
-        out += ["#### Classification (S-DEV-017)", "", f"- **Kind:** {esc(c['kind'])} · **Target:** {esc(c['defect']['target'])}",
-                f"- **Expected:** {esc(c['defect']['expected'])}", f"- **Actual:** {esc(c['defect']['actual'])}", ""]
+    if data["too_big"]:
+        out += render_too_big(data["too_big"])
     if data["questions"]:
         out += render_questions(data["questions"], ANSWER_HINT) + [""]
-    if data["design_requests"]:
-        drs = items["design_requests"] or [None] * len(data["design_requests"])
-        out += ["#### Design requests (S-DEV-008)", ""]
-        out += [f"- {f'**{dr}** · ' if dr else ''}**{esc(d['target'])}** ({esc(d['need'])}): {esc(d['missing'])} "
-                f"Evidence: {ids(d['evidence_refs'])}" for dr, d in zip(drs, data["design_requests"])]
-        out += ["", "To act on one, open a design-need ticket with `arch:design`."
-                + (" " + VERDICT_HINT.format(id=drs[0]) if drs[0] else ""), ""]
     if data["assumptions"]:
         out += ["#### Assumptions", ""] + [f"- **{esc(a['id'])}**: {esc(a['text'])}" for a in data["assumptions"]] + [""]
-    if data["defect_items"]:
-        out += ["#### Requirement-defect items", "",
-                f"{len(data['defect_items'])} item(s) posted on the requirements' tickets (S-DEV-008).", ""]
     withheld = data.get("private_reports_withheld") or []
     if withheld:
         out += [f"{len(withheld)} private report(s) withheld from this public comment (S-DEV-019): "
@@ -184,11 +171,17 @@ def render_main(data, meta, applied, sandbox, args, items=None):
                 + VERDICT_HINT.format(id=items["drafts"][0][0]), ""]
     # S-GEN-074 Agent attribution, S-DEV-039: the write stage's block names the run, the agent and the area.
     block = items_block(AGENT, meta["area"], question_entries(data["questions"]), args,
-                        drafts=[{"id": pid, "ref": ref} for pid, ref in items["drafts"]],
-                        design_requests=[{"id": dr, "target": d["target"], "need": d["need"]}
-                                         for dr, d in zip(items["design_requests"], data["design_requests"])])
+                        drafts=[{"id": pid, "ref": ref} for pid, ref in items["drafts"]])
     out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", block]
     return "\n".join(out) + "\n"
+
+
+def render_too_big(report):
+    """The too-big report (S-DEV-008): AC IDs and numbers only."""
+    out = ["#### Too big for one PR (S-DEV-008)", "", "No code was written. Split the ticket; these ACs belong together:",
+           "", "| ACs | Estimated changed lines |", "| --- | --- |"]
+    out += [f"| {ids(g['acs'])} | {int(g['changed_lines'])} |" for g in report["groups"]]
+    return out + [""]
 
 
 def turn_limit_note(data):
@@ -240,32 +233,14 @@ def render_pr_body(data, meta, applied, sandbox, args):
     return "\n".join(out) + "\n"
 
 
-def render_defect(d, ticket, args, did, area=None):
-    out = [f"### Requirement-defect item {did}: {esc(d['target'])} ({esc(d['kind'])})", "",
-           f"From the Developer's run on {esc(ticket)} (S-DEV-008).", "",
-           quote(d["text"]), "", f"Evidence: {ids(d['evidence_refs'])}", "",
-           "The Developer never edits requirements. Fix it through the Analyst or your own commit. "
-           + VERDICT_HINT.format(id=did), "", footer(args), "", defect_block(AGENT, area, did, d, args)]
-    return "\n".join(out) + "\n"
-
-
-def render(data, meta, applied, sandbox, args, req_tickets, numbering=None):
+def render(data, meta, applied, sandbox, args, numbering=None):
     """Files and their routing. Item IDs (S-GEN-071): the run's drafts (`P-n`: the change, the code-map
-    draft) and design requests (`DR-n`) on the run's ticket, each defect item (`D-n`) on the ticket it is
-    posted to, from `numbering` (item_ids.Numbering)."""
+    draft) on the run's ticket, from `numbering` (item_ids.Numbering)."""
     numbering = numbering or Numbering()
     issue = getattr(args, "issue", None)
     drafts = [(numbering.next(issue, "P"), ref) for ref, present in (("change", data["pr"]), ("code_map", data["code_map"]))
               if present]
-    items = {"drafts": drafts, "design_requests": [numbering.next(issue, "DR") for _ in data["design_requests"]]}
-    files, routing = [("00-main.md", render_main(data, meta, applied, sandbox, args, items))], {"00-main.md": None}
-    ticket = data["pr"]["ticket"] if data["pr"] else "this ticket"
-    for n, d in enumerate(data["defect_items"], start=1):
-        name = f"{n:02d}-defect-{d['target'].replace('/', '-')}.md"
-        routing[name] = req_tickets.get(d["target"].split("/")[0])
-        did = numbering.next(routing[name] if routing[name] is not None else issue, "D")
-        files.append((name, render_defect(d, ticket, args, did, meta["area"])))
-    return files, routing
+    return [("00-main.md", render_main(data, meta, applied, sandbox, args, {"drafts": drafts}))], {"00-main.md": None}
 
 
 def render_failure(reason, args):
@@ -285,7 +260,6 @@ def main():
     ap.add_argument("--meta", help="dev-meta.json: the bundle's harness-made developer section")
     ap.add_argument("--applied", help="applied.json from work_sandbox.py apply")
     ap.add_argument("--sandbox", help="sandbox.json from work_sandbox.py test")
-    ap.add_argument("--req-tickets")
     ap.add_argument("--patch-artifact", default="")
     ap.add_argument("--reason")
     ap.add_argument("--issue", type=int, help="the ticket's issue number (pr; render: for item IDs)")
@@ -322,10 +296,7 @@ def main():
         meta = load_json(args.meta, "artifact_missing")
         if data.get("agent") != "developer":
             raise HarnessError("render_failed", "not Developer output")
-        tickets = load_json(args.req_tickets, "render_failed") if args.req_tickets else {}
-        if not all(isinstance(v, int) for v in tickets.values()):
-            raise HarnessError("render_failed", "--req-tickets values must be issue numbers")
-        files, routing = render(data, meta, load_optional(args.applied), load_optional(args.sandbox), args, tickets,
+        files, routing = render(data, meta, load_optional(args.applied), load_optional(args.sandbox), args,
                                 Numbering.load(args.item_ids))
     else:
         files, routing = render_failure(args.reason or "", args), {"00-failure.md": None}

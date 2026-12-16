@@ -120,26 +120,22 @@ class ArchitectTest(unittest.TestCase):
 
 
 class DeveloperTest(unittest.TestCase):
-    def render(self, out, numbering=None, tickets=None):
-        files, routing = render_developer.render(out, META, APPLIED, None, Args, tickets or {}, numbering)
+    def render(self, out, numbering=None):
+        files, routing = render_developer.render(out, META, APPLIED, None, Args, numbering)
         return dict(files), routing
 
     def test_main_comment_has_the_block(self):
         out = load(os.path.join("developer", "developer-feature.json"))
-        files, _ = self.render(out, item_ids.Numbering({"30": {"P": 1, "DR": 1}}))
+        files, _ = self.render(out, item_ids.Numbering({"30": {"P": 1}}))
         b = block(files["00-main.md"])
         self.assertEqual((b["agent"], b["area"], b["run_id"]), ("developer", "system", "123-1"))
         self.assertEqual(b["drafts"], [{"id": "P-2", "ref": "change"}])
-        self.assertEqual(b["design_requests"], [{"id": f"DR-{2 + i}", "target": d["target"], "need": d["need"]}
-                                                for i, d in enumerate(out["design_requests"])])
-        self.assertEqual([q["id"] for q in b["questions"]], [q["id"] for q in out["questions"]])
-        self.assertIn("**DR-2** · ", files["00-main.md"])
+        self.assertEqual([(q["id"], q["kind"]) for q in b["questions"]], [("Q-001", "changes_design")])
+        self.assertNotIn("design_requests", b)     # the Developer raises none (S-DEV-008)
 
-    def test_defect_items_get_their_own_block(self):
-        out = load(os.path.join("developer", "developer-requirement-defect.json"))
-        files, routing = self.render(out, item_ids.Numbering({"16": {"D": 5}}), {"REQ-012": 16})
-        name = next(n for n in files if "-defect-" in n)
-        self.assertEqual((routing[name], block(files[name])["defect_items"][0]["id"]), (16, "D-6"))
+    def test_a_stop_lists_no_drafts(self):
+        files, routing = self.render(load(os.path.join("developer", "developer-stop.json")))
+        self.assertEqual((list(files), routing), (["00-main.md"], {"00-main.md": None}))
         self.assertNotIn("drafts", block(files["00-main.md"]))     # no change proposed
 
 
@@ -164,26 +160,26 @@ class ReadBackTest(unittest.TestCase):
 
     def test_recorder_sees_the_numbered_ids(self):
         out = load(os.path.join("developer", "developer-feature.json"))
-        main = dict(render_developer.render(out, META, APPLIED, None, Args, {})[0])["00-main.md"]
+        main = dict(render_developer.render(out, META, APPLIED, None, Args)[0])["00-main.md"]
         run_id, found = vr.block_items(main, vr.ITEMS_BLOCK, vr.ITEM_LISTS)
         self.assertEqual(run_id, "123-1")
         self.assertIn("P-1", found)
-        self.assertTrue({f"DR-{i + 1}" for i in range(len(out["design_requests"]))} <= set(found))
 
     def test_harvest_reads_defect_items_and_design_requests(self):
-        dev = load(os.path.join("developer", "developer-feature.json"))
-        dev["defect_items"] = [{"target": "REQ-012/AC-002", "kind": "ambiguous", "evidence_refs": ["REQ-012"], "text": "t"}]
-        files = render_developer.render(dev, META, APPLIED, None, Args, {"REQ-012": 31})[0]
+        # The Developer posted these until 2026-12-16; its older comments still count.
+        texts = [(30, render_comment.items_block("developer", "system", [], Args, design_requests=[
+                     {"id": "DR-1", "target": "REQ-012/AC-003", "need": "element"}])),
+                 (31, render_comment.defect_block("developer", "system", "D-1",
+                                                  {"target": "REQ-012/AC-002", "kind": "ambiguous"}, Args))]
         at = dt.datetime(2026, 12, 1, 9, tzinfo=UTC)
-        comments = [(i + 1, 30 if name == "00-main.md" else 31, 2002, at, text) for i, (name, text) in enumerate(files)]
+        comments = [(i + 1, issue, 2002, at, text) for i, (issue, text) in enumerate(texts)]
         h = eh.Harvest(Reader(comments), load_operator_ids(os.path.join(HARVEST, "operators.yml")),
                        load_identities(os.path.join(HARVEST, "identities.yml")), eh.CodeLists(), "900-1",
                        ready={"defect_item", "design_request"})
         recs = h.run(at.date(), at.date())
         got = sorted((r["source"], r["item_ref"][1], r["agent"], r["drafting_run_id"]) for r in recs)
         self.assertEqual(got, sorted([("defect_item", "D-1", "developer", "123-1")]
-                                     + [("design_request", f"DR-{i + 1}", "developer", "123-1")
-                                        for i in range(len(dev["design_requests"]))]))
+                                     + [("design_request", "DR-1", "developer", "123-1")]))
 
 
 if __name__ == "__main__":
