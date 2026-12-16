@@ -53,6 +53,8 @@ REASONS = {
     "state_question_missing", "state_too_large", "candidate_invalid",
     # the ticket list's measures (ticket_measures.py; S-DEV-048)
     "measures_unreadable",
+    # the ticket list (ticket_list.py; S-GEN-084)
+    "ac_unplanned", "hold_invalid", "ticket_too_big", "order_invalid", "file_named", "review_too_big",
     # spec format versions (eval_format.py; S-GEN-036)
     "format_mismatch",
 }
