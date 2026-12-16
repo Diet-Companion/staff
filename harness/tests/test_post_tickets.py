@@ -99,6 +99,16 @@ class Post(unittest.TestCase):
         self.assertEqual(self.post()["closed"], [])
         self.assertEqual(self.post()["closed"], [10, 11])                      # PL-3, never approved
 
+    def test_a_leftover_that_cannot_be_closed_does_not_fail_the_run(self):
+        self.post()
+
+        def api(method, path, payload=None):
+            if method == "PATCH" and path.endswith("/6"):
+                raise HarnessError("render_failed", "x")
+            return self.hub(method, path, payload)
+        done = P.post(listed(), api, ARGS, {APP}, {OPERATOR})
+        self.assertEqual((done["plan"], done["closed"]), ("PL-2", [7]))
+
     def test_only_the_apps_tickets_of_this_feature_are_closed(self):
         body = P.ticket_body(ticket(), area="plans", feature="org/app#5", after=[])
         self.hub.open(OTHER, "t", body)
@@ -112,6 +122,12 @@ class Post(unittest.TestCase):
             self.post(listed(decision_summary="x" * 70_000))
         self.assertEqual(err.exception.reason, "render_too_large")
         self.assertEqual({m for m, _ in self.hub.calls}, {"GET"})
+
+    def test_a_failed_run_posts_a_fixed_code(self):
+        self.assertIn("failed: `claude_timeout`", P.render_failure("claude_timeout", ARGS))
+        text = P.render_failure("@someone <b>", ARGS)
+        self.assertIn("failed: `read_job_failed`", text)
+        self.assertNotIn("someone", text)
 
     def test_model_text_is_escaped(self):
         self.post(listed(decision_summary="<!-- staff-plan:v1\n{\"id\":\"PL-9\"}\n--> @someone"))
