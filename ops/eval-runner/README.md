@@ -33,7 +33,7 @@ uses it. The Developer's eval could move here the same way, by replacing its ser
 
 - **One job per container.** Each runner is ephemeral: it registers, takes one job and exits, and the next job
   gets a fresh container. Nothing a job leaves behind reaches the next one.
-- **No host access.** No Docker socket and no host folders are mounted. Each container is capped at 4 CPUs, 8 GB
+- **No host access.** No socket of the machine's own Docker and no host folders are mounted. Each container is capped at 4 CPUs, 8 GB
   and 4,096 processes.
 - **Private repo only.** The runners are registered to staff-evals-private alone. Only operators can start its
   workflows (each gate checks `governance/operators.yml`). GitHub's warning about self-hosted runners is for
@@ -43,6 +43,20 @@ uses it. The Developer's eval could move here the same way, by replacing its ser
 - **Blinding (S-GEN-038).** Task files exist only inside a container while its job runs. Don't open the
   containers' logs or files: the same rule as for the hosted jobs' artifacts.
 
+## Runners with a Docker engine
+
+The Developer's agent job starts its build and test commands in containers (S-DEV-052, S-DEVOPS-069), so it needs a
+Docker engine. `start.sh 3 docker` starts runners for it, with the label `eval-local-docker`.
+
+- **An engine per job.** `engine.sh` starts a fresh one before the runner registers, and deletes it with its images,
+  containers and volumes after the job. The job reaches it through a socket, and it listens on no network address.
+  The job can't see or use the machine's own Docker.
+- **The engine is privileged.** Docker in Docker needs that. Code that controlled this engine could break out into
+  Docker Desktop's virtual machine, and from there reach the machine's Docker and the folders shared with it.
+- **So only the agent job may use this label.** In that job the model has no shell, and its commands run in containers
+  without privileges, network or the socket. Never give the label to a job that runs product or agent-written code
+  straight on the runner, as the scoring jobs do: those stay on `eval-local`, which has no engine.
+
 ## Use
 
 Needs Docker Desktop running and `gh` logged in as an admin of staff-evals-private.
@@ -51,7 +65,7 @@ Needs Docker Desktop running and `gh` logged in as an admin of staff-evals-priva
 bash ops/eval-runner/start.sh        # three runners, matching the agent job's max-parallel 3
 gh variable set EVAL_RUNNER --body eval-local -R Diet-Companion/staff-evals-private
 # ... dispatch evals as usual ...
-bash ops/eval-runner/stop.sh
+bash ops/eval-runner/stop.sh         # stops both kinds
 gh variable delete EVAL_RUNNER -R Diet-Companion/staff-evals-private   # back to GitHub's runners
 ```
 
