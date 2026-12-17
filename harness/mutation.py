@@ -30,7 +30,9 @@ import threading
 MAX_COUNTED = 50              # S-QA-036 cap per run (starting value)
 RUN_TIMEOUT = 20 * 60         # seconds per Stryker run (S-QA-036 cap, starting value)
 CONTEXT = 10                  # lines of margin around each changed hunk
-TEST_TIMEOUT_MS = 10_000      # Stryker's per-mutant test timeout base
+# Stryker counts a mutant that reaches this limit as caught (S-QA-049). With 10 s, a slow machine turned missed mutants into
+# caught ones (measured 2026-12-17), so the limit is only for mutants that never end. The gate has the same value (mutation_sandbox.py).
+TEST_TIMEOUT_MS = 180_000
 CONCURRENCY = 4
 KILLED = ("Killed", "Timeout")
 NOT_RUN = ("Ignored", "CompileError", "RuntimeError", "Pending")

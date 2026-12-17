@@ -6,6 +6,7 @@ import unittest
 
 import helpers  # noqa: F401 (puts harness/ on the path)
 import mutation as M
+from mutation_sandbox import MUTANT_TIMEOUT_MS
 
 PATCH = """diff --git a/backend/src/a.ts b/backend/src/a.ts
 --- a/backend/src/a.ts
@@ -112,7 +113,8 @@ process.stdin.on("data", (d) => {
         self.assertEqual((conf["testRunner"], conf["mutate"], conf["vitest"]["configFile"], conf["coverageAnalysis"]),
                          ("vitest", ["a.ts:1-9"], M.CONFIG_NAME, "perTest"))
         self.assertNotIn("ignoreStatic", conf)
-        self.assertEqual((conf["timeoutMS"], M.stryker_config([], "r", 5)["timeoutMS"]), (M.TEST_TIMEOUT_MS, 5))     # the gate sets its own
+        self.assertEqual((conf["timeoutMS"], M.stryker_config([], "r", 5)["timeoutMS"]), (180_000, 5))
+        self.assertEqual(M.TEST_TIMEOUT_MS, MUTANT_TIMEOUT_MS)     # the eval and the gate count a catch the same way
         text = M.vitest_config(["tests/api/b.api.test.ts", "tests/api/a.api.test.ts"], ["tests/api/x.ts"])
         self.assertIn('include: ["tests/api/a.api.test.ts", "tests/api/b.api.test.ts"]', text)
         self.assertIn('exclude: ["**/node_modules/**", "tests/api/x.ts"]', text)
