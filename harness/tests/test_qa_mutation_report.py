@@ -33,6 +33,16 @@ GRAPH = {"routes": [piece(SOURCE, 3, 6, [0, 1, 2], method="post", path="/meals",
          "functions": [piece(HELPERS, 1, 5, name="own"), piece(HELPERS, 11, 15, name="shared"), piece(HELPERS, 21, 25, name="sendError")]}
 NEW = "tests/api/new.api.test.ts"
 NEW_TEST = '// cites: REQ-001/AC-002, IF-001@2.1.0#addMeal\nit("new", async () => {\n  expect(1).toBe(1);\n});\n'
+UNIT_TESTS = """import { expect, it } from "vitest";
+// cites: REQ-001/AC-002
+it("mine", () => {
+  expect(1).toBe(1);
+});
+// cites: REQ-001/AC-001
+it("another one", () => {
+  expect(2).toBe(2);
+});
+"""
 TICKET = {"version": 2, "operations": ["addMeal"], "reason": None, "interfaces": ["IF-001@2.1.0"], "acs": []}
 
 
@@ -77,6 +87,8 @@ class ReportCase(QaDiffCase):
                 case.order.append(name)
                 case.calls[name] = {"mutate": patterns, "chosen": chosen, "include": include, "timeout": timeout, "add": add, "drop": drop}
                 clock[0] += took
+                if name == "unit":
+                    return (dict.fromkeys(include, True), runs["unit"]) if "unit" in runs and runs["unit"] is not None else (dict.fromkeys(include, "unit" in runs), None)
                 return (None, None) if runs[name] is None else (passed if name == "new" else {}, runs[name])
 
             def close(self):
@@ -118,7 +130,7 @@ class Measure(ReportCase):
         self.assertEqual(self.calls["new"]["mutate"], [f"{SOURCE}:3:0-3:5", f"{SOURCE}:4:0-4:5", f"{SOURCE}:5:0-5:5", f"{SOURCE}:5:8-5:13"])
         self.assertEqual(self.calls["existing"]["mutate"], self.calls["new"]["mutate"])
         self.assertLess(self.calls["new"]["timeout"], self.calls["existing"]["timeout"])     # one limit for both
-        self.assertEqual((r["seconds"], r["timeouts"]), ({"existing": 1, "new": 1}, {"existing": 0, "new": 1}))
+        self.assertEqual((r["seconds"], r["timeouts"]), ({"unit": 0, "existing": 1, "new": 1}, {"unit": 0, "existing": 0, "new": 1}))
 
     def test_the_pr_reaches_its_own_container_only(self):
         changed, helper = TESTS.replace("toHaveLength(2)", "toHaveLength(3)"), "tests/api/support/x.ts"
@@ -187,17 +199,21 @@ class Measure(ReportCase):
         """The base gets a merged change for REQ-001/AC-002: line 11 of the source and a unit test that cites it."""
         lines = REPO_FILES[SOURCE].split("\n")
         lines[10] = "2;"
-        self.base = self.commit({SOURCE: "\n".join(lines), "backend/src/meals.test.ts": "// cites: REQ-001/AC-002\n"})
+        self.base = self.commit({SOURCE: "\n".join(lines), "backend/src/meals.test.ts": UNIT_TESTS})
         return {**TICKET, "operations": [], "reason": "missing", "acs": ["REQ-001/AC-002", "REQ-001/AC-009"]}
 
     def test_without_a_line_the_scope_is_the_code_built_for_the_ticket(self):
-        ticket, runs = self.built(), {"new": {key(11): "Killed"}, "existing": {key(11): "Killed"}}
-        r = self.measure({NEW: NEW_TEST}, runs, ticket=ticket)
+        ticket, runs = self.built(), {"unit": {key(11): "Killed", key(11, 9): "Survived"}, "new": {key(11): "Killed"}, "existing": {key(11): "Killed"}}
+        r = self.measure({NEW: NEW_TEST}, runs, ticket=ticket, made=[key(11), key(11, 9), key(11, 20)])
         self.assertEqual([r[k] for k in ("status", "source", "why", "operations", "changes", "acs_without_change", "unreadable")],
                          ["measured", "changes", None, [], [self.base], ["REQ-001/AC-009"], []])
         self.assertEqual((self.listed, counts(r, "changed"), counts(r)), ([f"{SOURCE}:11-11"], [0, 1, 0, 0, 1, 1], [0] * 6))
+        # The unit tests choose what is scored, before the PR's code runs, and without the test of another AC.
+        self.assertEqual((self.order, self.calls["existing"]["chosen"]), (["build", "discover", "unit", "existing", "new", "close"], {key(11)}))
+        self.assertEqual(list(self.calls["unit"]["add"]), ["backend/src/meals.test.ts"])
+        self.assertEqual(r["unit"], {"tests": 1, "failed": 0, "untied": 2})
         text = render(r)
-        for part in (f"wrote for the ticket's criteria, from git: {self.base}.", "| **Code that was built for this ticket** | 1 of 1 (100%) |",
+        for part in ("the Developer's 1 unit tests for these criteria catch are scored; 2 others were left out.", f"wrote for the ticket's criteria, from git: {self.base}.", "| **Code that was built for this ticket** | 1 of 1 (100%) |",
                      "| Changed code | 0 | 1 | 0 | 0 | 1 | 1 |", "so their code isn't measured: `REQ-001/AC-009`."):
             self.assertIn(part, text)
         self.assertNotIn("| Handlers |", text)
@@ -205,15 +221,42 @@ class Measure(ReportCase):
         self.assertEqual(self.measure({NEW: NEW_TEST}, runs, ticket={**ticket, "operations": ["listMeals"], "reason": None})["source"], "ticket")
 
     def test_no_change_for_the_ticket_falls_back_to_the_citations(self):
-        runs = {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}}
+        runs = {"unit": {}, "new": {key(4): "Killed"}, "existing": {key(4): "Killed"}}
         r = self.measure({NEW: NEW_TEST}, runs, ticket={**self.built(), "acs": ["REQ-001/AC-009"]})
+        self.assertNotIn("unit", self.order)
         self.assertEqual((r["source"], r["why"], r["operations"], r["changes"]), ("citations", "no_change", ["addMeal"], []))
-        self.assertIn("git shows no merged change that built its criteria", render(r))
+        self.assertIn("no merged change with a unit test for its criteria was found", render(r))
+
+    def test_unit_tests_that_tie_nothing_fall_back_and_a_run_that_fails_does_not(self):
+        ticket, rest = self.built(), {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}}
+        for unit, failed in (({"unit": {key(4): "Survived"}}, 0), ({}, 1)):          # they catch nothing, or fail on the unbroken code
+            self.git("reset", "-q", "--hard", self.base)
+            r = self.measure({NEW: NEW_TEST}, {**unit, **rest}, ticket=ticket)
+            self.assertEqual((r["status"], r["source"], r["why"], r["operations"], r["unit"]["failed"]), ("measured", "citations", "no_change", ["addMeal"], failed))
+        self.git("reset", "-q", "--hard", self.base)
+        r = self.measure({NEW: NEW_TEST}, {"unit": None, **rest}, ticket=ticket)                                  # they pass, and the mutation run ends early
+        self.assertEqual((r["reason"], self.order[-2:]), ("unfinished", ["unit", "close"]))
+
+    def test_the_unit_tests_of_the_tickets_acs(self):
+        pats = {k: [Q.rx(p) for p in self.entry["guard_patterns"][0][k]] for k in ("test_decl", "assertion", "skip", "expected_failure")}
+
+        def linked(files):
+            return Q.linked_tests(self.repo, self.commit(files), ["REQ-001/AC-002"], self.entry, {"routes": [{"file": SOURCE}]}, pats)
+        files, kept = linked({"backend/src/a.test.ts": UNIT_TESTS, "backend/src/a.int.test.ts": UNIT_TESTS, "client/src/a.test.ts": UNIT_TESTS,
+                              "backend/src/b.test.ts": UNIT_TESTS.replace("AC-002", "AC-003")})
+        self.assertEqual((list(files), kept), (["backend/src/a.test.ts"], 1))
+        text = files["backend/src/a.test.ts"].decode()
+        self.assertIn('it("mine"', text)
+        self.assertNotIn("expect(2)", text)
+        self.assertIn('it("left out 7", () => {});', text)
+        self.assertEqual(len(text.split("\n")), len(UNIT_TESTS.rstrip("\n").split("\n")))
+        # A test to empty that has no clear end: the file ties nothing.
+        self.assertEqual(linked({"backend/src/a.test.ts": UNIT_TESTS.replace("  expect(2).toBe(2);\n});", "  expect(2).toBe(2); });")}), ({}, 0))
 
     def test_the_prs_own_tests_cannot_choose_the_code(self):
         # The PR's test cites an AC that no merged change built. The ticket's ACs and the base's history decide.
         ticket = self.built()
-        r = self.measure({NEW: NEW_TEST.replace("AC-002", "AC-009")}, {"new": {key(11): "Killed"}, "existing": {key(11): "Killed"}}, ticket=ticket)
+        r = self.measure({NEW: NEW_TEST.replace("AC-002", "AC-009")}, {"unit": {key(11): "Killed"}, "new": {key(11): "Killed"}, "existing": {key(11): "Killed"}}, ticket=ticket)
         self.assertEqual((r["changes"], r["acs_without_change"]), ([self.base], ["REQ-001/AC-009"]))
 
     def test_a_file_the_tool_cannot_read_is_left_out(self):
@@ -284,15 +327,16 @@ def outcomes(*n):
 
 
 class Render(unittest.TestCase):
-    RESULT = {"version": 4, "changes": [], "acs_without_change": [], "unreadable": [], "status": "measured", "reason": None, "source": "ticket", "why": None, "operations": ["addMeal"],
+    RESULT = {"version": 4, "changes": [], "acs_without_change": [], "unreadable": [], "unit": {"tests": 0, "failed": 0, "untied": 0},
+              "status": "measured", "reason": None, "source": "ticket", "why": None, "operations": ["addMeal"],
               "not_found": ["lost"], "unknown": ["nope"], "not_cited": ["listMeals"], "setup": ["login"],
               "groups": {"handlers": outcomes(1, 1, 1, 1, 9, 4), "own": outcomes(1, 0, 0, 0, 1, 1), "shared": outcomes(0, 0, 2, 0, 3, 3),
                          "changed": outcomes(0, 0, 0, 0, 0, 0)},
               "missed": [{"file": SOURCE, "line": 5, "mutator": "StringLiteral", "replacement": "[x](http://evil) | @you", "group": "own", "caught_by_existing": True}],
               "functions": [{"name": "Store.#sum", "file": HELPERS, "line": 3, "group": "shared", "routes": 7}],
               "left_out": [{"name": "sendError", "file": HELPERS, "line": 9, "reason": "plumbing"}],
-              "unresolved": [{"file": SOURCE, "line": 20}], "files_left_out": 1, "seconds": {"existing": 125, "new": 59},
-              "timeouts": {"existing": 0, "new": 0}}
+              "unresolved": [{"file": SOURCE, "line": 20}], "files_left_out": 1, "seconds": {"unit": 0, "existing": 125, "new": 59},
+              "timeouts": {"unit": 0, "existing": 0, "new": 0}}
 
     def test_the_comment(self):
         text = render(self.RESULT, "https://github.com/o/r/actions/runs/1")
@@ -302,7 +346,7 @@ class Render(unittest.TestCase):
                      "from the ticket's line: `addMeal`.", "No single route handler found: `lost`", "not a known operation; skipped: `nope`",
                      "cited by no new or changed test: `listMeals`", "counted as setup and not broken: `login`", f"`{SOURCE}:5` | Own functions",
                      f"| `Store.#sum` | `{HELPERS}:3` | Shared functions | 7 |", f"| `sendError` | `{HELPERS}:9` | listed as plumbing |",
-                     "at most 3 steps", f"couldn't resolve: `{SOURCE}:20`", "1 test file(s) left out", "2 min 5 s for the existing tests and 0 min 59 s for this PR's, of 40 minutes", "PR 12 · head aaaaaaa · script staff@bbbbbbb · [run]("):
+                     "at most 3 steps", f"couldn't resolve: `{SOURCE}:20`", "1 test file(s) left out", "2 min 5 s for the existing tests and 0 min 59 s for this PR's, of 40 minutes for all runs.", "PR 12 · head aaaaaaa · script staff@bbbbbbb · [run]("):
             self.assertIn(part, text)
         self.assertNotIn("[x](http", text)
         self.assertNotIn("@you", text)
@@ -310,7 +354,7 @@ class Render(unittest.TestCase):
     def test_timeouts_show_when_there_are_any(self):
         self.assertNotIn("Timed out", render(self.RESULT))
         self.assertIn("**Timed out:** 3 of the broken versions with the existing tests and 0 with this PR's.",
-                      render({**self.RESULT, "timeouts": {"existing": 3, "new": 0}}))
+                      render({**self.RESULT, "timeouts": {"unit": 0, "existing": 3, "new": 0}}))
 
     def test_a_fallback_says_why_and_that_it_does_not_count(self):
         for why, words in scope.LINE_REASONS.items():
@@ -325,7 +369,8 @@ class Render(unittest.TestCase):
             return bad(**{field: [{**self.RESULT[field][0], **kw}]})
         groups = self.RESULT["groups"]
         for r in ([], None, bad(version=1), bad(status="passed"), bad(reason="x"), bad(extra=1), bad(source="title"), bad(why="missing"),
-                  bad(source="citations"), bad(source="citations", why=["missing"]), bad(files_left_out=True), bad(seconds={"new": 1}), bad(seconds={"new": 1, "existing": "1"}),
+                  bad(source="citations"), bad(source="citations", why=["missing"]), bad(files_left_out=True), bad(seconds={"new": 1}), bad(seconds={"unit": 0, "new": 1, "existing": "1"}), bad(unit={}),
+                  bad(unit={"tests": -1, "failed": 0, "untied": 0}),
                   *(bad(**{k: v}) for k in ("operations", "not_found", "unknown", "not_cited", "setup") for v in (["a b"], "x", ["a"] * 51, [1], ["a\n"])),
                   bad(changes=["c" * 40]), bad(source="changes"), bad(source="changes", changes=["main"]), bad(acs_without_change=["REQ-001/AC-001"]),
                   bad(unreadable=[SOURCE]), bad(source="changes", changes=["c" * 40], unreadable=["a`b"]),

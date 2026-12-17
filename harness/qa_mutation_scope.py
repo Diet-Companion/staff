@@ -3,7 +3,8 @@ No model, no network, and no product code runs.
 
 Where the code under test comes from, the first that gives any:
   ticket     the line `Operations under test: getPlan, startPlan`, when an operator wrote one;
-  changes    the product changes that built the ticket's ACs, read from git (built_by, changed_lines). Nobody picks;
+  changes    the product changes that built the ticket's ACs, read from git (built_by, changed_lines), as far as the unit
+             tests for those ACs catch a break there (qa_mutation_report.py). Nobody picks;
   citations  the operations the PR's tests cite.
 
 1. ticket_facts()  The ticket's line, its ACs and its interface versions. They count only when the account that last wrote
@@ -63,7 +64,7 @@ LINE_REASONS = {
     "malformed": "the ticket's line isn't a plain list of operation IDs separated by commas",
     "repeated": "the ticket has the line more than once",
     "unknown": "the ticket's line names no known operation",
-    "no_change": "the ticket names no operation, and git shows no merged change that built its criteria",
+    "no_change": "the ticket names no operation, and no merged change with a unit test for its criteria was found",
 }
 LEFT_OUT = {"generated": "generated code", "protected": "protected path", "plumbing": "listed as plumbing"}
 
@@ -204,6 +205,11 @@ def built_by(repo, commit, acs, code_entry):
     return out
 
 
+def packages(graph):
+    """The top folders that hold the routes."""
+    return tuple(sorted({r["file"].split("/")[0] + "/" for r in graph["routes"]}))
+
+
 def blamed(repo, commit, path, commits):
     """The lines of a file at `commit` that one of these commits wrote last."""
     out, n = {}, None
@@ -226,12 +232,11 @@ def changed_lines(repo, commit, changes, code_entry, graph, plumbing):
         members[sha] = sha
         for c in git(repo, "rev-list", f"{sha}^1..{sha}").decode().split():
             members.setdefault(c, sha)
-    packages = {r["file"].split("/")[0] + "/" for r in graph["routes"]}
     skip = [*(code_entry.get("generated") or []), *(code_entry.get("protected") or []), *(code_entry.get("unit_tests") or []), *plumbing[0]]
     touched = {p for sha in changes for p in git(repo, "diff", "--name-only", "--no-renames", "-z", f"{sha}^1", sha).decode("utf-8", "replace").split("\0")}
     there = set(git(repo, "ls-tree", "-r", "--name-only", "-z", commit).decode("utf-8", "replace").split("\0"))
     out = {}
-    for path in sorted(p for p in touched & there if p.startswith(tuple(packages)) and matches(p, code_entry.get("source") or [])
+    for path in sorted(p for p in touched & there if p.startswith(packages(graph)) and matches(p, code_entry.get("source") or [])
                        and mutation.SOURCE_RE.search(p) and not mutation.TEST_RE.search(p) and not matches(p, skip)):
         lines = {n: members[c] for n, c in blamed(repo, commit, path, members).items()}
         if lines:

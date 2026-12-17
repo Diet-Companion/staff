@@ -5,6 +5,8 @@ mutation.py) and counts what the tests catch. It blocks nothing: the result is a
 
 Scope (qa_mutation_scope.py). A test PR to `main` changes no product code, so there are no changed lines to mutate.
 Instead it mutates the lines that the merged product changes for the ticket's ACs wrote, which the script finds in git.
+One change often builds the ACs of several tickets, so only the mutants count that the Developer's unit tests for this
+ticket's ACs catch. Code and unit tests come from the merge base, so the PR can't influence what is measured.
 When the ticket has an operator's `Operations under test:` line, it mutates those operations' route handlers and the
 functions behind them. With neither, the operations that the PR's new or changed tests cite are under test. A test PR based on a product PR (S-QA-012) isn't supported: run it only on PRs to the default branch.
 
@@ -69,6 +71,8 @@ REASONS = {
 PATH_RE = re.compile(r"^[A-Za-z0-9_./@-]{1,200}$")
 NAME_RE = re.compile(r"^#?[A-Za-z_$][\w$]{0,79}(\.#?[A-Za-z_$][\w$]{0,79})?$")
 MUTATOR_RE = re.compile(r"^[A-Za-z]{1,60}$")
+SIDES = ("unit", "existing", "new")
+INTEGRATION_RE = re.compile(r"\.int\.test\.[a-z]+$")     # these need a database of their own, and the sides have one for all
 OUTCOMES = ("new_only", "both", "existing_only", "neither")
 COUNTS = (*OUTCOMES, "generated", "chosen")
 TITLES = {"handlers": "Handlers", "own": "Own functions", "shared": "Shared functions", "changed": "Changed code"}
@@ -137,6 +141,27 @@ def pr_files(repo, old, head, entry):
     return add, [p for p in drop if p not in add]
 
 
+def linked_tests(repo, commit, acs, code_entry, graph, pats):
+    """({unit test file: its content with every test emptied that cites none of these ACs}, the number of tests kept), for
+    the files in the routes' own packages. A file is left out when a test to empty has no clear end."""
+    out, kept = {}, 0
+    for path in git(repo, "ls-tree", "-r", "--name-only", "-z", commit).decode("utf-8", "replace").split("\0"):
+        if not path.startswith(scope.packages(graph)) or INTEGRATION_RE.search(path) or not matches(path, code_entry.get("unit_tests") or []):
+            continue
+        raw = list(text_lines(blob(repo, commit, path)) or [])
+        tests = list(TestFile(path, raw, pats).tests.values())
+        mine = [bool({c.split("/TC-")[0] for c in t["cites"]} & set(acs)) for t in tests]
+        rest = [t for t, m in zip(tests, mine) if not m]
+        if not any(mine) or any(not t["block"] for t in rest):
+            continue
+        for t in rest:
+            first, word = t["line"] - 1, re.match(r"\s*(\w+)", t["decl"])
+            raw[first:first + len(t["block"])] = [""] * len(t["block"])
+            raw[first] = f'{word.group(1) if word else "it"}("left out {t["line"]}", () => {{}});'     # an empty group would fail the file
+        out[path], kept = "\n".join(raw).encode(), kept + sum(mine)
+    return out, kept
+
+
 def discover_each(box, ranges):
     """(the mutants in these lines or None, [the files the tool can't read]). One file that its parser refuses fails the
     whole listing, so then each file is listed alone."""
@@ -159,10 +184,11 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     add, drop = pr_files(repo, old, head, entry)
     files, cites = changed_tests(repo, old, head, entry, pats)
     ops = scope.operations(repo, scope.checked_ticket(ticket), cites)
-    result = {"version": 4, "changes": [], "acs_without_change": [], "unreadable": [], "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
+    result = {"version": 4, "changes": [], "acs_without_change": [], "unreadable": [],
+              "unit": {"tests": 0, "failed": 0, "untied": 0}, "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
               "operations": [], "not_found": [], **{k: ops[k][:scope.MAX_OPERATIONS] for k in ("unknown", "not_cited", "setup")},
               "groups": {g: dict.fromkeys(COUNTS, 0) for g in scope.GROUPS}, "missed": [], "functions": [], "left_out": [],
-              "unresolved": [], "files_left_out": 0, "seconds": {"existing": 0, "new": 0}, "timeouts": {"existing": 0, "new": 0}}
+              "unresolved": [], "files_left_out": 0, "seconds": dict.fromkeys(SIDES, 0), "timeouts": dict.fromkeys(SIDES, 0)}
 
     def stop(reason):
         return {**result, "reason": reason}
@@ -174,26 +200,20 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     os.makedirs(work, exist_ok=True)
     log = os.path.join(work, "mutation.log")
     graph = scope.call_graph(repo, code_entry, work, mutation_env(), tool)
-    plumbing, lines = scope.plumbing_of(entry), {}
+    plumbing, lines, tests = scope.plumbing_of(entry), {}, {}
+    units, left_out, found, missing = scope.groups(graph, ops["routes"], code_entry, plumbing)
     if ops["source"] != "ticket" and ticket["acs"]:
         built = scope.built_by(repo, old, ticket["acs"], code_entry)
         lines = scope.changed_lines(repo, old, sorted({s for shas in built.values() for s in shas}), code_entry, graph, plumbing)
-        wrote = {s for numbers in lines.values() for s in numbers.values()}
-        if lines:
-            ops = {**ops, "source": "changes", "why": None, "routes": {}, "unknown": []}
-            result.update(source="changes", why=None, unknown=[], changes=sorted(wrote)[:scope.MAX_CHANGES],
-                          acs_without_change=[a for a in ticket["acs"] if not wrote & set(built.get(a, ()))])
-        elif ops["why"] in ("missing", "empty"):
-            result["why"] = "no_change"
-    if lines:
-        (units, left_out), found, missing = scope.changed_units(graph, lines, plumbing), [], []
-    else:
-        units, left_out, found, missing = scope.groups(graph, ops["routes"], code_entry, plumbing)
-    result.update(operations=found[:scope.MAX_OPERATIONS], not_found=missing[:scope.MAX_OPERATIONS],
-                  unresolved=scope.unresolved(graph)[:MAX_LISTED],
-                  functions=[{k: u[k] for k in ("group", "name", "file", "line", "routes")} for u in units if u["group"] != "handlers" and u["name"]][:MAX_FUNCTIONS],
-                  left_out=[{k: f[k] for k in ("name", "file", "line", "reason")} for f in left_out][:MAX_FUNCTIONS])
-    if not units:
+        tests, result["unit"]["tests"] = linked_tests(repo, old, ticket["acs"], code_entry, graph, pats) if lines else ({}, 0)
+
+    def under_test(units, left_out, found=(), missing=()):
+        result.update(operations=list(found)[:scope.MAX_OPERATIONS], not_found=list(missing)[:scope.MAX_OPERATIONS],
+                      functions=[{k: u[k] for k in ("group", "name", "file", "line", "routes")} for u in units if u["group"] != "handlers" and u["name"]][:MAX_FUNCTIONS],
+                      left_out=[{k: f[k] for k in ("name", "file", "line", "reason")} for f in left_out][:MAX_FUNCTIONS])
+    result["unresolved"] = scope.unresolved(graph)[:MAX_LISTED]
+    under_test(units, left_out, found, missing)
+    if not units and not tests:
         return stop("no_operation")
     base_tree = os.path.join(work, "base")
     sandbox.base_files(repo, old, base_tree)
@@ -201,15 +221,46 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     try:
         if not box.build(base_tree):
             return stop("build_failed")
+        left = GATE_CAP
+
+        def side(name, include, patterns, scored, **files):
+            """One container's (test files, mutants), and its time off the limit that all share."""
+            nonlocal left
+            began = time.monotonic()
+            out = box.run(name, patterns, scored, include, left, **files) if left > 0 else (None, None)
+            result["seconds"][name] = round(time.monotonic() - began)
+            left -= time.monotonic() - began
+            result["timeouts"][name] = sum(1 for s in (out[1] or {}).values() if s == "Timeout")
+            return out
         # Every mutant is listed, and the ones to score are chosen, before any code of the PR runs.
-        if lines:
-            made, result["unreadable"] = discover_each(box, scope.line_ranges(lines))
+        tied = []
+        if tests:
+            made, unreadable = discover_each(box, scope.line_ranges(lines))
+            if made is None:
+                return stop("unfinished")
+            if made:
+                passed, caught = side("unit", sorted(tests), mutation.patterns_for_mutants(made), set(made), add=tests)
+                if passed is None or caught is None and any(passed.get(f) is True for f in tests):
+                    return stop("unfinished")
+                # Otherwise no report of the mutants means that no test file passed, so nothing is tied.
+                tied = [k for k in made if (caught or {}).get(k) in mutation.KILLED]
+                result["unit"].update(failed=sum(1 for f in tests if passed.get(f) is not True), untied=len(made) - len(tied))
+        if tied:
+            made, (units, left_out) = tied, scope.changed_units(graph, lines, plumbing)
+            under_test(units, left_out)
+            wrote = {s for numbers in lines.values() for s in numbers.values()}
+            result.update(source="changes", why=None, unknown=[], setup=[], not_cited=[], unreadable=unreadable, changes=sorted(wrote)[:scope.MAX_CHANGES],
+                          acs_without_change=[a for a in ticket["acs"] if not wrote & set(built.get(a, ()))])
         else:
+            if result["why"] in ("missing", "empty") and ticket["acs"]:
+                result["why"] = "no_change"
+            if not units:
+                return stop("no_operation")
             made = box.discover(mutation.patterns_for_ranges(scope.ranges(units)))
         if made is None:
             return stop("unfinished")
         assigned = scope.assign(made, units, left_out)
-        chosen = scope.choose(assigned, units, scope.CHANGED_SLOTS if lines else None)
+        chosen = scope.choose(assigned, units, scope.CHANGED_SLOTS if tied else None)
         for i, keys in assigned.items():
             result["groups"][units[i]["group"]]["generated"] += len(keys)
         for g, keys in chosen.items():
@@ -218,24 +269,14 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
             return stop("no_mutants")
         # Stryker takes source ranges, so smaller mutants inside a chosen one run too. They aren't scored.
         scored = {k for keys in chosen.values() for k in keys}
-        patterns, left = mutation.patterns_for_mutants(scored), GATE_CAP
-
-        def side(name, include, **files):
-            """One container's (test files, mutants), and its time off the limit both share."""
-            nonlocal left
-            began = time.monotonic()
-            out = box.run(name, patterns, scored, include, left, **files) if left > 0 else (None, None)
-            result["seconds"][name] = round(time.monotonic() - began)
-            left -= time.monotonic() - began
-            result["timeouts"][name] = sum(1 for s in (out[1] or {}).values() if s == "Timeout")
-            return out
+        patterns = mutation.patterns_for_mutants(scored)
         # The existing tests first, as they are on the base, so their result is taken before the PR's code starts.
         existing = None
         if any(is_test_file(p, entry) for p in git(repo, "ls-tree", "-r", "--name-only", "-z", old).decode().split("\0")):
-            _, existing = side("existing", entry["paths"])
+            _, existing = side("existing", entry["paths"], patterns, scored)
             if existing is None:
                 return stop("unfinished")
-        passed, new = side("new", sorted(files), add=add, drop=drop)
+        passed, new = side("new", sorted(files), patterns, scored, add=add, drop=drop)
     except (sandbox.SetupError, subprocess.SubprocessError, OSError) as err:
         # Not the PR's doing. The log on the runner has the details: they can hold the repo's own output.
         raise HarnessError("sandbox_failed", f"the containers didn't work ({type(err).__name__})") from None
@@ -280,7 +321,7 @@ def checked(r):
     try:
         ok = (set(r) == {"version", "status", "reason", "source", "why", "operations", "not_found", "unknown", "not_cited", "setup",
                          "groups", "missed", "functions", "left_out", "unresolved", "files_left_out", "seconds", "timeouts", "changes",
-                         "acs_without_change", "unreadable"} and r["version"] == 4
+                         "acs_without_change", "unreadable", "unit"} and r["version"] == 4
               and (r["status"] == "measured" and r["reason"] is None or r["status"] == "not_measured" and r["reason"] in REASONS)
               and (r["source"] in ("ticket", "changes") and r["why"] is None or r["source"] == "citations" and r["why"] in scope.LINE_REASONS)
               and all(names(r[k]) for k in ("operations", "not_found", "unknown", "not_cited", "setup"))
@@ -297,7 +338,8 @@ def checked(r):
               and rows(r["functions"], MAX_FUNCTIONS, {**function, "group": lambda v: v in ("own", "shared", "changed"), "routes": whole})
               and rows(r["left_out"], MAX_FUNCTIONS, {**function, "reason": lambda v: v in scope.LEFT_OUT})
               and rows(r["unresolved"], MAX_LISTED, place) and whole(r["files_left_out"])
-              and all(set(r[k]) == {"existing", "new"} and all(whole(v) for v in r[k].values()) for k in ("seconds", "timeouts")))
+              and all(set(r[k]) == set(SIDES) and all(whole(v) for v in r[k].values()) for k in ("seconds", "timeouts"))
+              and set(r["unit"]) == {"tests", "failed", "untied"} and all(whole(v) for v in r["unit"].values()))
     except (AttributeError, KeyError, TypeError):
         ok = False
     if not ok:
@@ -359,7 +401,7 @@ def body(r, pr, head, staff, run_url=""):
         out += [f"**Not measured:** {REASONS[r['reason']]}.", ""]
     if any(r["seconds"].values()):
         out += [f"**Time:** {minutes(r['seconds']['existing'])} for the existing tests and {minutes(r['seconds']['new'])} for this PR's, "
-                f"of {GATE_CAP // 60} minutes for both.", ""]
+                f"of {GATE_CAP // 60} minutes for all runs" + (f" ({minutes(r['seconds']['unit'])} for the unit tests)" if r["seconds"]["unit"] else "") + ".", ""]
     if any(r["timeouts"].values()):
         out += [f"**Timed out:** {r['timeouts']['existing']} of the broken versions with the existing tests and {r['timeouts']['new']} with this PR's. "
                 "They count as caught, so check them when there are many.", ""]
@@ -368,7 +410,10 @@ def body(r, pr, head, staff, run_url=""):
     if r["reason"] == "no_tests":
         pass
     elif changed:
-        out += ["**Code under test:** the lines that these merged changes wrote for the ticket's criteria, from git: " + ", ".join(r["changes"]) + "."]
+        out += ["**Code under test:** the lines that these merged changes wrote for the ticket's criteria, from git: " + ", ".join(r["changes"])
+                + f". Only breaks that the Developer's {r['unit']['tests']} unit tests for these criteria catch are scored; {r['unit']['untied']} others were left out."]
+        if r["unit"]["failed"]:
+            out += [f"- {r['unit']['failed']} unit test file(s) fail on the unbroken code here, so they tie nothing."]
         if r["acs_without_change"]:
             out += ["- No merged change found for these criteria, so their code isn't measured: " + listed(r["acs_without_change"]) + "."]
         if r["unreadable"]:

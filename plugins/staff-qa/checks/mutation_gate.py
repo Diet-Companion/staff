@@ -11,7 +11,6 @@ The first row that fits decides:
   the run couldn't complete, or left no readable result          fails    check.error
   there was nothing to measure                                   passes   "not measured"
   a fallback PR, or one that is or was based on a product PR      passes   marked: the human judges the tests
-  the code under test came from git, not from the ticket's line   passes   marked, until the operator lets its share block
   mutants in shared functions and none in own functions          passes   marked
   narrow share of at least THRESHOLD percent                     passes
   anything else                                                  fails    gate.below_threshold
@@ -32,7 +31,6 @@ from common import HarnessError, load_json, run_main, write_json  # noqa: E402
 
 CHECK = "staff/mutation-gate"
 THRESHOLD = 60                      # percent of the narrow share (docs/decisions.md 2026-12-15, starting value)
-CHANGES_BLOCK = False               # may a share over the code found in git fail a PR? An operator decision (S-QA-060)
 ERRORS = ("build_failed", "unfinished", "no_green_tests")
 NOTHING = ("no_tests", "no_operation", "no_mutants")
 assert {*ERRORS, *NOTHING} == set(report.REASONS)
@@ -61,10 +59,6 @@ def decide(result, based_on_product=False):
         if result["reason"] in ERRORS:
             return verdict(False, f"The run couldn't complete: {why}.", "check.error")
         return verdict(True, f"Not measured: {why}.")
-    if result["source"] == "changes" and not CHANGES_BLOCK:
-        mine, total = caught(result)
-        return verdict(True, f"These tests catch {mine} of {total} broken versions of the code that was built for this ticket. The script found that "
-                             "code in git, and such a share doesn't block yet.", marked=True)
     if result["source"] == "citations":
         return verdict(True, f"The code under test isn't known ({scope.LINE_REASONS[result['why']]}), so the tests' own citations "
                              "set what was measured.", marked=True)
@@ -95,7 +89,7 @@ def comment(v, result, args):
     else:
         lines += [f"**{'Passed' if v['passed'] else 'Failed'}.** {v['text']}", ""]
     if not v["passed"] and v["code"] == "gate.below_threshold":
-        lines += ["What helps: review the gaps below and ask for stronger tests. If the ticket's operations line was wrong, correct it and run the gate again.", ""]
+        lines += ["What helps: review the gaps below and ask for stronger tests. If the code under test is wrong, an operator can write or correct the ticket's `Operations under test:` line and run the gate again.", ""]
     lines += [LIMIT, ""]
     if result is not None:
         lines += [report.body(result, args.pr, args.head, args.staff, args.run_url)]

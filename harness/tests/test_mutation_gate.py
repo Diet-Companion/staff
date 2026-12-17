@@ -6,7 +6,6 @@ import re
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "plugins", "staff-qa", "checks"))
 from helpers import STAFF
@@ -52,15 +51,12 @@ class Table(unittest.TestCase):
         self.assertEqual(self.row(weak, based_on_product=True), (True, None, True))
         self.assertEqual(self.row(None, based_on_product=True), (True, None, True))
 
-    def test_code_found_in_git_is_for_the_human_until_the_operator_lets_it_block(self):
+    def test_code_found_in_git_blocks_like_the_line(self):
         weak = result(changed=scored(both=1, existing=3), source="changes", changes=["c" * 40], functions=[])
-        self.assertEqual(self.row(weak), (True, None, True))
-        self.assertIn("These tests catch 1 of 4", G.decide(weak)["text"])
+        self.assertEqual(self.row(weak), (False, "gate.below_threshold", False))
+        self.assertEqual(self.row({**weak, "groups": {**weak["groups"], "changed": scored(both=3, existing=2)}}), (True, None, False))
         for reason in G.ERRORS:
             self.assertEqual(self.row({**weak, "status": "not_measured", "reason": reason}), (False, "check.error", False))
-        with mock.patch.object(G, "CHANGES_BLOCK", True):
-            self.assertEqual(self.row(weak), (False, "gate.below_threshold", False))
-            self.assertEqual(self.row({**weak, "groups": {**weak["groups"], "changed": scored(both=3, existing=2)}}), (True, None, False))
 
     def test_shared_functions_only(self):
         self.assertEqual(self.row(result(handlers=scored(existing=5), shared=scored(existing=5))), (True, None, True))
