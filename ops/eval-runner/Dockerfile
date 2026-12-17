@@ -16,6 +16,9 @@ RUN apt-get update -y \
     && pg_dropcluster 16 main \
     && rm -rf /var/lib/apt/lists/*
 
+# As on the hosted image. Without it initdb makes a SQL_ASCII database, where char_length counts bytes, not characters.
+ENV LANG=C.UTF-8
+
 COPY --chmod=755 entrypoint.sh /home/runner/entrypoint.sh
 USER runner
 ENTRYPOINT ["/home/runner/entrypoint.sh"]
