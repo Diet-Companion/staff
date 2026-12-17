@@ -33,7 +33,7 @@ GRAPH = {"routes": [piece(SOURCE, 3, 6, [0, 1, 2], method="post", path="/meals",
          "functions": [piece(HELPERS, 1, 5, name="own"), piece(HELPERS, 11, 15, name="shared"), piece(HELPERS, 21, 25, name="sendError")]}
 NEW = "tests/api/new.api.test.ts"
 NEW_TEST = '// cites: REQ-001/AC-002, IF-001@2.1.0#addMeal\nit("new", async () => {\n  expect(1).toBe(1);\n});\n'
-TICKET = {"version": 1, "operations": ["addMeal"], "reason": None, "interfaces": ["IF-001@2.1.0"]}
+TICKET = {"version": 2, "operations": ["addMeal"], "reason": None, "interfaces": ["IF-001@2.1.0"], "acs": []}
 
 
 def key(line, n=1, file=SOURCE):
@@ -166,7 +166,7 @@ class Measure(ReportCase):
     def test_the_groups(self):
         new = {key(4): "Killed", key(2, file=HELPERS): "Survived", key(12, file=HELPERS): "Survived"}
         r = self.measure({NEW: NEW_TEST}, {"new": new, "existing": {k: "Killed" for k in new}}, made=[*new, key(11), key(22, file=HELPERS)])
-        self.assertEqual([counts(r, g) for g in scope.GROUPS], [[0, 1, 0, 0, 1, 1], [0, 0, 1, 0, 1, 1], [0, 0, 1, 0, 1, 1]])
+        self.assertEqual([counts(r, g) for g in scope.GROUPS], [[0, 1, 0, 0, 1, 1], [0, 0, 1, 0, 1, 1], [0, 0, 1, 0, 1, 1], [0] * 6])
         self.assertEqual([(f["name"], f["group"], f["routes"]) for f in r["functions"]], [("own", "own", 1), ("shared", "shared", 2)])
         self.assertEqual([(f["name"], f["reason"]) for f in r["left_out"]], [("sendError", "plumbing")])
         self.assertEqual(r["unresolved"], [{"file": SOURCE, "line": 20}])
@@ -182,6 +182,48 @@ class Measure(ReportCase):
         r = self.measure({NEW: NEW_TEST}, runs, ticket={**scope.NO_TICKET, "reason": "missing"})
         self.assertEqual([r[k] for k in ("source", "why", "operations", "setup")], ["citations", "missing", ["addMeal"], []])
         self.assertEqual(self.calls["new"]["mutate"], [f"{SOURCE}:4:0-4:5"])
+
+    def built(self):
+        """The base gets a merged change for REQ-001/AC-002: line 11 of the source and a unit test that cites it."""
+        lines = REPO_FILES[SOURCE].split("\n")
+        lines[10] = "2;"
+        self.base = self.commit({SOURCE: "\n".join(lines), "backend/src/meals.test.ts": "// cites: REQ-001/AC-002\n"})
+        return {**TICKET, "operations": [], "reason": "missing", "acs": ["REQ-001/AC-002", "REQ-001/AC-009"]}
+
+    def test_without_a_line_the_scope_is_the_code_built_for_the_ticket(self):
+        ticket, runs = self.built(), {"new": {key(11): "Killed"}, "existing": {key(11): "Killed"}}
+        r = self.measure({NEW: NEW_TEST}, runs, ticket=ticket)
+        self.assertEqual([r[k] for k in ("status", "source", "why", "operations", "changes", "acs_without_change", "unreadable")],
+                         ["measured", "changes", None, [], [self.base], ["REQ-001/AC-009"], []])
+        self.assertEqual((self.listed, counts(r, "changed"), counts(r)), ([f"{SOURCE}:11-11"], [0, 1, 0, 0, 1, 1], [0] * 6))
+        text = render(r)
+        for part in (f"wrote for the ticket's criteria, from git: {self.base}.", "| **Code that was built for this ticket** | 1 of 1 (100%) |",
+                     "| Changed code | 0 | 1 | 0 | 0 | 1 | 1 |", "so their code isn't measured: `REQ-001/AC-009`."):
+            self.assertIn(part, text)
+        self.assertNotIn("| Handlers |", text)
+        self.git("reset", "-q", "--hard", self.base)                                       # an operator's line still wins
+        self.assertEqual(self.measure({NEW: NEW_TEST}, runs, ticket={**ticket, "operations": ["listMeals"], "reason": None})["source"], "ticket")
+
+    def test_no_change_for_the_ticket_falls_back_to_the_citations(self):
+        runs = {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}}
+        r = self.measure({NEW: NEW_TEST}, runs, ticket={**self.built(), "acs": ["REQ-001/AC-009"]})
+        self.assertEqual((r["source"], r["why"], r["operations"], r["changes"]), ("citations", "no_change", ["addMeal"], []))
+        self.assertIn("git shows no merged change that built its criteria", render(r))
+
+    def test_the_prs_own_tests_cannot_choose_the_code(self):
+        # The PR's test cites an AC that no merged change built. The ticket's ACs and the base's history decide.
+        ticket = self.built()
+        r = self.measure({NEW: NEW_TEST.replace("AC-002", "AC-009")}, {"new": {key(11): "Killed"}, "existing": {key(11): "Killed"}}, ticket=ticket)
+        self.assertEqual((r["changes"], r["acs_without_change"]), ([self.base], ["REQ-001/AC-009"]))
+
+    def test_a_file_the_tool_cannot_read_is_left_out(self):
+        def box(bad):
+            return mock.Mock(discover=lambda patterns: None if any(p.startswith(bad) for p in patterns) else [tuple(patterns)])
+        ranges = {SOURCE: [(1, 2)], HELPERS: [(3, 4)]}
+        self.assertEqual(Q.discover_each(box(("none",)), ranges), ([(f"{HELPERS}:3-4", f"{SOURCE}:1-2")], []))
+        self.assertEqual(Q.discover_each(box((SOURCE,)), ranges), ([(f"{HELPERS}:3-4",)], [SOURCE]))
+        self.assertEqual(Q.discover_each(box((SOURCE, HELPERS)), ranges), (None, []))
+        self.assertEqual(Q.discover_each(box((SOURCE,)), {SOURCE: [(1, 2)]}), (None, []))
 
     def test_only_shared_functions_leave_the_narrow_share_out(self):
         new = {key(12, file=HELPERS): "Killed"}
@@ -242,9 +284,10 @@ def outcomes(*n):
 
 
 class Render(unittest.TestCase):
-    RESULT = {"version": 3, "status": "measured", "reason": None, "source": "ticket", "why": None, "operations": ["addMeal"],
+    RESULT = {"version": 4, "changes": [], "acs_without_change": [], "unreadable": [], "status": "measured", "reason": None, "source": "ticket", "why": None, "operations": ["addMeal"],
               "not_found": ["lost"], "unknown": ["nope"], "not_cited": ["listMeals"], "setup": ["login"],
-              "groups": {"handlers": outcomes(1, 1, 1, 1, 9, 4), "own": outcomes(1, 0, 0, 0, 1, 1), "shared": outcomes(0, 0, 2, 0, 3, 3)},
+              "groups": {"handlers": outcomes(1, 1, 1, 1, 9, 4), "own": outcomes(1, 0, 0, 0, 1, 1), "shared": outcomes(0, 0, 2, 0, 3, 3),
+                         "changed": outcomes(0, 0, 0, 0, 0, 0)},
               "missed": [{"file": SOURCE, "line": 5, "mutator": "StringLiteral", "replacement": "[x](http://evil) | @you", "group": "own", "caught_by_existing": True}],
               "functions": [{"name": "Store.#sum", "file": HELPERS, "line": 3, "group": "shared", "routes": 7}],
               "left_out": [{"name": "sendError", "file": HELPERS, "line": 9, "reason": "plumbing"}],
@@ -284,7 +327,9 @@ class Render(unittest.TestCase):
         for r in ([], None, bad(version=1), bad(status="passed"), bad(reason="x"), bad(extra=1), bad(source="title"), bad(why="missing"),
                   bad(source="citations"), bad(source="citations", why=["missing"]), bad(files_left_out=True), bad(seconds={"new": 1}), bad(seconds={"new": 1, "existing": "1"}),
                   *(bad(**{k: v}) for k in ("operations", "not_found", "unknown", "not_cited", "setup") for v in (["a b"], "x", ["a"] * 51, [1], ["a\n"])),
-                  bad(groups={}), bad(groups={**groups, "own": outcomes(1, 0, 0, 0, 1)}), bad(groups={**groups, "own": outcomes(-1, 0, 0, 0, 1, 1)}),
+                  bad(changes=["c" * 40]), bad(source="changes"), bad(source="changes", changes=["main"]), bad(acs_without_change=["REQ-001/AC-001"]),
+                  bad(unreadable=[SOURCE]), bad(source="changes", changes=["c" * 40], unreadable=["a`b"]),
+                  bad(source="changes", changes=["c" * 40], acs_without_change=["AC-001"]), bad(groups={}), bad(groups={**groups, "own": outcomes(1, 0, 0, 0, 1)}), bad(groups={**groups, "own": outcomes(-1, 0, 0, 0, 1, 1)}),
                   bad(groups={**groups, "own": outcomes(True, 0, 0, 0, 1, 1)}), bad(groups={**groups, "own": outcomes(2, 0, 0, 0, 1, 1)}),
                   bad(groups={**groups, "own": outcomes(1, 0, 0, 0, 1, 2)}), bad(missed=self.RESULT["missed"] * 51),
                   row("missed", file="a`b"), row("missed", mutator="<b>"), row("missed", replacement="x" * 121), row("missed", extra=1),

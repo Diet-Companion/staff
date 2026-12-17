@@ -11,6 +11,7 @@ The first row that fits decides:
   the run couldn't complete, or left no readable result          fails    check.error
   there was nothing to measure                                   passes   "not measured"
   a fallback PR, or one that is or was based on a product PR      passes   marked: the human judges the tests
+  the code under test came from git, not from the ticket's line   passes   marked, until the operator lets its share block
   mutants in shared functions and none in own functions          passes   marked
   narrow share of at least THRESHOLD percent                     passes
   anything else                                                  fails    gate.below_threshold
@@ -31,6 +32,7 @@ from common import HarnessError, load_json, run_main, write_json  # noqa: E402
 
 CHECK = "staff/mutation-gate"
 THRESHOLD = 60                      # percent of the narrow share (docs/decisions.md 2026-12-15, starting value)
+CHANGES_BLOCK = False               # may a share over the code found in git fail a PR? An operator decision (S-QA-060)
 ERRORS = ("build_failed", "unfinished", "no_green_tests")
 NOTHING = ("no_tests", "no_operation", "no_mutants")
 assert {*ERRORS, *NOTHING} == set(report.REASONS)
@@ -41,7 +43,7 @@ LIMIT = ("The gate finds tests that are weak by accident. It can't find tests wr
 
 def caught(result):
     """(mutants of the narrow share the PR's tests catch, those that they or the existing tests catch)."""
-    c = {o: sum(result["groups"][g][o] for g in ("handlers", "own")) for o in report.OUTCOMES}
+    c = {o: sum(result["groups"][g][o] for g in scope.NARROW) for o in report.OUTCOMES}
     return c["new_only"] + c["both"], c["new_only"] + c["both"] + c["existing_only"]
 
 
@@ -59,8 +61,12 @@ def decide(result, based_on_product=False):
         if result["reason"] in ERRORS:
             return verdict(False, f"The run couldn't complete: {why}.", "check.error")
         return verdict(True, f"Not measured: {why}.")
-    if result["source"] != "ticket":
-        return verdict(True, f"The ticket has no usable operations line ({scope.LINE_REASONS[result['why']]}), so the tests' own citations "
+    if result["source"] == "changes" and not CHANGES_BLOCK:
+        mine, total = caught(result)
+        return verdict(True, f"These tests catch {mine} of {total} broken versions of the code that was built for this ticket. The script found that "
+                             "code in git, and such a share doesn't block yet.", marked=True)
+    if result["source"] == "citations":
+        return verdict(True, f"The code under test isn't known ({scope.LINE_REASONS[result['why']]}), so the tests' own citations "
                              "set what was measured.", marked=True)
     if result["groups"]["shared"]["chosen"] and not result["groups"]["own"]["chosen"]:
         return verdict(True, "The operations under test share all the functions behind them with others, so the share says little.", marked=True)

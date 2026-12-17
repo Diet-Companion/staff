@@ -1,13 +1,23 @@
-"""What the mutation report breaks (S-QA-060): the operations under test, the code behind them and the mutants to score.
+"""What the mutation report breaks (S-QA-060): the code under test and the mutants to score.
 No model, no network, and no product code runs.
 
-1. ticket_facts()  The ticket's line `Operations under test: getPlan, startPlan`. It counts only when the account that
-                   last wrote the body is in governance/operators.yml. The caller passes the body and that account's ID.
+Where the code under test comes from, the first that gives any:
+  ticket     the line `Operations under test: getPlan, startPlan`, when an operator wrote one;
+  changes    the product changes that built the ticket's ACs, read from git (built_by, changed_lines). Nobody picks;
+  citations  the operations the PR's tests cite.
+
+1. ticket_facts()  The ticket's line, its ACs and its interface versions. They count only when the account that last wrote
+                   the body is in governance/operators.yml. The caller passes the body and that account's ID.
 2. operations()    Each named ID in the interface version the ticket cites (the highest per interface), or in the latest
                    approved version when it cites none. Without a usable line, the operations the PR's tests cite.
+   built_by()      A change built an AC when it added a unit test line that cites it (S-DEV-016). Only changes merged
+                   before the test PR's merge base count, so the PR can't add one.
+   changed_lines() The lines those changes wrote that are still there (git blame), in the source a route can reach.
+                   Lines that a later change rewrote belong to that one.
 3. groups()        The handlers of those operations, and the functions behind them at most DEPTH steps away: `own` when
                    only routes under test reach them, at any depth, `shared` when another route does too. The graph
                    comes from mutation/callgraph.cjs, over every route the area's source declares.
+   changed_units() The functions that hold changed lines. They form one group, `changed`, with one share.
 4. choose()        At most 50 mutants, before any of them runs: SLOTS per group, by a hash of each mutant's key.
 
 Static analysis misses code that arrives as a value: an injected store or provider, a callback held in a variable, a
@@ -26,11 +36,16 @@ import mutation
 from code_map import matches
 from common import HarnessError, current_version
 from dev_bundle import front_matter
-from dev_diff_check import git
+from dev_diff_check import cite_tokens, git
 
 DEPTH = 3                                             # steps from a handler (starting value)
 SLOTS = {"handlers": 20, "own": 20, "shared": 10}     # starting values; unused slots move on in this order
-GROUPS = tuple(SLOTS)
+CHANGED_SLOTS = {"changed": sum(SLOTS.values())}
+GROUPS = (*SLOTS, "changed")
+NARROW = ("handlers", "own", "changed")               # the groups of the share the threshold applies to
+MAX_ACS = 100
+MAX_CHANGES = 50                                      # listed
+AC_NAME = r"REQ-\d{3,6}/AC-\d{3,6}"
 MAX_OPERATIONS = 50
 METHODS = ("get", "post", "put", "patch", "delete")
 OP_NAME = r"[A-Za-z][A-Za-z0-9]{0,79}"
@@ -48,6 +63,7 @@ LINE_REASONS = {
     "malformed": "the ticket's line isn't a plain list of operation IDs separated by commas",
     "repeated": "the ticket has the line more than once",
     "unknown": "the ticket's line names no known operation",
+    "no_change": "the ticket names no operation, and git shows no merged change that built its criteria",
 }
 LEFT_OUT = {"generated": "generated code", "protected": "protected path", "plumbing": "listed as plumbing"}
 
@@ -78,25 +94,27 @@ def ticket_facts(text, editor_id, operator_ids):
     """What `run` may know of the ticket. `editor_id` is the account that last wrote the body, or None. Another
     account's body isn't read at all."""
     if editor_id is None or editor_id not in operator_ids:
-        return {"version": 1, "operations": [], "reason": "other_account", "interfaces": []}
+        return {"version": 2, "operations": [], "reason": "other_account", "interfaces": [], "acs": []}
     ids, reason = parse_line(text)
     highest = {}
     for iid, version in INTERFACE_RE.findall(text):
         if iid not in highest or version_key(version) > version_key(highest[iid]):
             highest[iid] = version
-    return {"version": 1, "operations": ids, "reason": reason, "interfaces": [f"{i}@{v}" for i, v in sorted(highest.items())][:20]}
+    return {"version": 2, "operations": ids, "reason": reason, "interfaces": [f"{i}@{v}" for i, v in sorted(highest.items())][:20],
+            "acs": sorted(set(re.findall(rf"\b{AC_NAME}\b", text)))[:MAX_ACS]}
 
 
-NO_TICKET = {"version": 1, "operations": [], "reason": "no_ticket", "interfaces": []}
+NO_TICKET = {"version": 2, "operations": [], "reason": "no_ticket", "interfaces": [], "acs": []}
 
 
 def checked_ticket(t):
     """The facts, or HarnessError when they aren't what ticket_facts() returns."""
     def strings(v, pattern, cap):
         return isinstance(v, list) and len(v) <= cap and all(isinstance(x, str) and re.fullmatch(pattern, x) for x in v)
-    ok = (isinstance(t, dict) and set(t) == {"version", "operations", "reason", "interfaces"} and t["version"] == 1
+    ok = (isinstance(t, dict) and set(t) == {"version", "operations", "reason", "interfaces", "acs"} and t["version"] == 2
+          and strings(t["acs"], AC_NAME, MAX_ACS)
           and strings(t["operations"], OP_NAME, MAX_OPERATIONS) and strings(t["interfaces"], r"IF-\d{3,6}@\d+\.\d+\.\d+", 20)
-          and (t["reason"] is None and t["operations"] or t["reason"] in LINE_REASONS and not t["operations"]))
+          and (t["reason"] is None and t["operations"] or t["reason"] in LINE_REASONS and t["reason"] != "no_change" and not t["operations"]))
     if not ok:
         raise HarnessError("input_invalid", "the ticket facts don't have the expected shape")
     return t
@@ -159,6 +177,94 @@ def operations(repo, ticket, cites):
             return {**out, "routes": named, "not_cited": sorted(set(named) - set(cited)), "setup": sorted(set(cited) - set(hits))}
         why = "unknown"
     return {**out, "source": "citations", "why": why, "routes": cited}
+
+
+# ---- the changes that built the ticket's ACs ---------------------------------------------------
+
+def built_by(repo, commit, acs, code_entry):
+    """{AC: [the changes on the first-parent line of `commit` that added a unit test line citing it]}."""
+    out = {}
+    globs = code_entry.get("unit_tests") or []
+    if not acs or not globs:
+        return out
+    # git() takes paths literally, so it gets the globs' folders, and the test files are picked out here.
+    folders = sorted({g.split("*")[0].rpartition("/")[0] or "." for g in globs})
+    log = git(repo, "log", "--first-parent", "-m", "--format=%x00%H", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
+              "--no-renames", commit, "--", *folders).decode("utf-8", "replace")
+    for part in log.split("\0")[1:]:
+        sha, _, diff = part.partition("\n")
+        cited, test = set(), False
+        for line in diff.split("\n"):
+            if line.startswith("+++ "):
+                test = line.startswith("+++ b/") and matches(line[6:].rstrip("\t"), globs)
+            elif test and line.startswith("+"):
+                cited |= {c.split("/TC-")[0] for c in cite_tokens(line)}
+        for ac in cited & set(acs):
+            out.setdefault(ac, []).append(sha)
+    return out
+
+
+def blamed(repo, commit, path, commits):
+    """The lines of a file at `commit` that one of these commits wrote last."""
+    out, n = {}, None
+    for line in git(repo, "blame", "--porcelain", "-w", commit, "--", path).decode("utf-8", "replace").split("\n"):
+        m = re.match(r"^([0-9a-f]{40}) \d+ (\d+)", line)
+        if m and n is None:
+            if m.group(1) in commits:
+                out[int(m.group(2))] = m.group(1)
+            n = int(m.group(2))
+        elif line.startswith("\t"):
+            n = None
+    return out
+
+
+def changed_lines(repo, commit, changes, code_entry, graph, plumbing):
+    """({file: {line: the change that wrote it}}) for the source a route can reach: files in the routes' own packages,
+    without tests, generated, protected or plumbing files."""
+    members = {}
+    for sha in changes:
+        members[sha] = sha
+        for c in git(repo, "rev-list", f"{sha}^1..{sha}").decode().split():
+            members.setdefault(c, sha)
+    packages = {r["file"].split("/")[0] + "/" for r in graph["routes"]}
+    skip = [*(code_entry.get("generated") or []), *(code_entry.get("protected") or []), *(code_entry.get("unit_tests") or []), *plumbing[0]]
+    touched = {p for sha in changes for p in git(repo, "diff", "--name-only", "--no-renames", "-z", f"{sha}^1", sha).decode("utf-8", "replace").split("\0")}
+    there = set(git(repo, "ls-tree", "-r", "--name-only", "-z", commit).decode("utf-8", "replace").split("\0"))
+    out = {}
+    for path in sorted(p for p in touched & there if p.startswith(tuple(packages)) and matches(p, code_entry.get("source") or [])
+                       and mutation.SOURCE_RE.search(p) and not mutation.TEST_RE.search(p) and not matches(p, skip)):
+        lines = {n: members[c] for n, c in blamed(repo, commit, path, members).items()}
+        if lines:
+            out[path] = lines
+    return out
+
+
+def changed_units(graph, lines, plumbing):
+    """(units, left_out) like groups(): every function that holds a changed line, and the rest of each file as one unit."""
+    reach = [steps_from(r, graph["functions"]) for r in graph["routes"]]
+    units, left_out = [], []
+    for i, fn in enumerate(graph["functions"]):
+        if any(fn["start"][0] <= n <= fn["end"][0] for n in lines.get(fn["file"], ())):
+            at = {"name": fn["name"], "file": fn["file"], "line": fn["start"][0], "spans": [(fn["file"], fn["start"], fn["end"])]}
+            if fn["name"] in plumbing[1] or fn["name"].split(".")[-1] in plumbing[1]:
+                left_out.append({**at, "reason": "plumbing"})
+            else:
+                units.append({**at, "group": "changed", "routes": sum(i in r for r in reach)})
+    units += [{"group": "changed", "name": None, "file": f, "line": 1, "spans": [(f, [1, 0], [10 ** 7, 0])], "routes": 0} for f in sorted(lines)]
+    return units, left_out
+
+
+def line_ranges(lines):
+    """{file: [(first, last)]} of the changed lines."""
+    out = {}
+    for path, numbers in lines.items():
+        for n in sorted(numbers):
+            spans = out.setdefault(path, [])
+            if spans and spans[-1][1] == n - 1:
+                spans[-1] = (spans[-1][0], n)
+            else:
+                spans.append((n, n))
+    return out
 
 
 def shape(path):
@@ -300,7 +406,7 @@ def choose(assigned, units, slots=None):
     """{group: [the mutants to score]}: each group's slots, then the unused ones to handlers, own and shared in turn."""
     slots = slots or SLOTS
     order = {g: in_turn([ks for i, ks in assigned.items() if units[i]["group"] == g]) for g in GROUPS}
-    take = {g: min(slots[g], len(order[g])) for g in GROUPS}
+    take = {g: min(slots.get(g, 0), len(order[g])) for g in GROUPS}
     free = sum(slots.values()) - sum(take.values())
     for g in GROUPS:
         more = min(free, len(order[g]) - take[g])

@@ -4,18 +4,19 @@ How much do the PR's tests notice? The script breaks the product code in small w
 mutation.py) and counts what the tests catch. It blocks nothing: the result is a comment on the PR.
 
 Scope (qa_mutation_scope.py). A test PR to `main` changes no product code, so there are no changed lines to mutate.
-Instead it mutates the route handlers of the operations under test, which the ticket's `Operations under test:` line
-names, and the functions behind them. Without a usable line, the operations that the PR's new or changed tests cite
-are under test. A test PR based on a product PR (S-QA-012) isn't supported: run it only on PRs to the default branch.
+Instead it mutates the lines that the merged product changes for the ticket's ACs wrote, which the script finds in git.
+When the ticket has an operator's `Operations under test:` line, it mutates those operations' route handlers and the
+functions behind them. With neither, the operations that the PR's new or changed tests cite are under test. A test PR based on a product PR (S-QA-012) isn't supported: run it only on PRs to the default branch.
 
-  ticket  Reads the ticket's line from a body the caller fetched. No network. Its JSON holds operation IDs, interface
-          versions and a reason code, never other ticket text. Run it in a job that runs no PR code.
+  ticket  Reads the ticket's line from a body the caller fetched. No network. Its JSON holds operation IDs, AC IDs,
+          interface versions and a reason code, never other ticket text. Run it in a job that runs no PR code.
   run     In a checkout of the PR head, whose code it never runs outside a container (mutation_sandbox.py). Builds the
           base without the PR's files and chooses at most MAX_MUTANTS mutants. Then two fresh containers, one after
           the other: the layer's tests as they are on the base, and the PR's test files that have new or changed
           tests. Each leaves out test files that fail on the unbroken code. Both together fit in GATE_CAP.
             share = caught by the PR's files / caught by those files or by the existing tests
-          The narrow share covers handlers and own functions, the wide share the shared functions too. A mutant
+          The narrow share covers handlers and own functions, the wide share the shared functions too. The lines of
+          product changes form one group with one share. A mutant
           nobody catches is a gap, listed outside both shares.
   render  In a separate job, from result.json only. `run` executes the PR's code, so the result is untrusted:
           it is shape-checked here, and every string is matched against a pattern or escaped.
@@ -60,7 +61,7 @@ OP_RE = re.compile(scope.OP_NAME)
 REASONS = {
     "no_tests": "the PR adds or changes no test",
     "no_operation": "no operation under test has a route handler that the script can find",
-    "no_mutants": "neither the handlers nor the functions behind them gave a mutant that could run",
+    "no_mutants": "the code under test gave no mutant that could run",
     "no_green_tests": "none of the PR's test files passes on the unbroken code",
     "build_failed": "the product didn't build",
     "unfinished": "a mutation run failed or hit the time limit",
@@ -70,7 +71,9 @@ NAME_RE = re.compile(r"^#?[A-Za-z_$][\w$]{0,79}(\.#?[A-Za-z_$][\w$]{0,79})?$")
 MUTATOR_RE = re.compile(r"^[A-Za-z]{1,60}$")
 OUTCOMES = ("new_only", "both", "existing_only", "neither")
 COUNTS = (*OUTCOMES, "generated", "chosen")
-TITLES = {"handlers": "Handlers", "own": "Own functions", "shared": "Shared functions"}
+TITLES = {"handlers": "Handlers", "own": "Own functions", "shared": "Shared functions", "changed": "Changed code"}
+AC_RE = re.compile(scope.AC_NAME)
+SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
 # ---- the PR's tests ---------------------------------------------------------------------------
@@ -134,6 +137,18 @@ def pr_files(repo, old, head, entry):
     return add, [p for p in drop if p not in add]
 
 
+def discover_each(box, ranges):
+    """(the mutants in these lines or None, [the files the tool can't read]). One file that its parser refuses fails the
+    whole listing, so then each file is listed alone."""
+    made = box.discover(mutation.patterns_for_ranges(ranges))
+    if made is not None or len(ranges) < 2:
+        return made, []
+    each = {p: box.discover(mutation.patterns_for_ranges({p: spans})) for p, spans in sorted(ranges.items())}
+    if all(m is None for m in each.values()):
+        return None, []
+    return [k for m in each.values() for k in m or ()], [p for p, m in each.items() if m is None][:MAX_LISTED]
+
+
 def measure(repo, base, head, code_map, test_map, work, area="system", layer="api", tool=mutation.TOOL, ticket=scope.NO_TICKET):
     entry, code_entry = layer_entry(test_map, area, layer), (code_map.get("areas") or {}).get(area)
     if not entry or not code_entry or not entry.get("sandbox"):
@@ -144,7 +159,7 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     add, drop = pr_files(repo, old, head, entry)
     files, cites = changed_tests(repo, old, head, entry, pats)
     ops = scope.operations(repo, scope.checked_ticket(ticket), cites)
-    result = {"version": 3, "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
+    result = {"version": 4, "changes": [], "acs_without_change": [], "unreadable": [], "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
               "operations": [], "not_found": [], **{k: ops[k][:scope.MAX_OPERATIONS] for k in ("unknown", "not_cited", "setup")},
               "groups": {g: dict.fromkeys(COUNTS, 0) for g in scope.GROUPS}, "missed": [], "functions": [], "left_out": [],
               "unresolved": [], "files_left_out": 0, "seconds": {"existing": 0, "new": 0}, "timeouts": {"existing": 0, "new": 0}}
@@ -159,10 +174,24 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     os.makedirs(work, exist_ok=True)
     log = os.path.join(work, "mutation.log")
     graph = scope.call_graph(repo, code_entry, work, mutation_env(), tool)
-    units, left_out, found, missing = scope.groups(graph, ops["routes"], code_entry, scope.plumbing_of(entry))
+    plumbing, lines = scope.plumbing_of(entry), {}
+    if ops["source"] != "ticket" and ticket["acs"]:
+        built = scope.built_by(repo, old, ticket["acs"], code_entry)
+        lines = scope.changed_lines(repo, old, sorted({s for shas in built.values() for s in shas}), code_entry, graph, plumbing)
+        wrote = {s for numbers in lines.values() for s in numbers.values()}
+        if lines:
+            ops = {**ops, "source": "changes", "why": None, "routes": {}, "unknown": []}
+            result.update(source="changes", why=None, unknown=[], changes=sorted(wrote)[:scope.MAX_CHANGES],
+                          acs_without_change=[a for a in ticket["acs"] if not wrote & set(built.get(a, ()))])
+        elif ops["why"] in ("missing", "empty"):
+            result["why"] = "no_change"
+    if lines:
+        (units, left_out), found, missing = scope.changed_units(graph, lines, plumbing), [], []
+    else:
+        units, left_out, found, missing = scope.groups(graph, ops["routes"], code_entry, plumbing)
     result.update(operations=found[:scope.MAX_OPERATIONS], not_found=missing[:scope.MAX_OPERATIONS],
                   unresolved=scope.unresolved(graph)[:MAX_LISTED],
-                  functions=[{k: u[k] for k in ("group", "name", "file", "line", "routes")} for u in units if u["group"] != "handlers"][:MAX_FUNCTIONS],
+                  functions=[{k: u[k] for k in ("group", "name", "file", "line", "routes")} for u in units if u["group"] != "handlers" and u["name"]][:MAX_FUNCTIONS],
                   left_out=[{k: f[k] for k in ("name", "file", "line", "reason")} for f in left_out][:MAX_FUNCTIONS])
     if not units:
         return stop("no_operation")
@@ -173,11 +202,14 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
         if not box.build(base_tree):
             return stop("build_failed")
         # Every mutant is listed, and the ones to score are chosen, before any code of the PR runs.
-        made = box.discover(mutation.patterns_for_ranges(scope.ranges(units)))
+        if lines:
+            made, result["unreadable"] = discover_each(box, scope.line_ranges(lines))
+        else:
+            made = box.discover(mutation.patterns_for_ranges(scope.ranges(units)))
         if made is None:
             return stop("unfinished")
         assigned = scope.assign(made, units, left_out)
-        chosen = scope.choose(assigned, units)
+        chosen = scope.choose(assigned, units, scope.CHANGED_SLOTS if lines else None)
         for i, keys in assigned.items():
             result["groups"][units[i]["group"]]["generated"] += len(keys)
         for g, keys in chosen.items():
@@ -247,17 +279,22 @@ def checked(r):
     function = {**place, "name": lambda v: text(v, NAME_RE)}
     try:
         ok = (set(r) == {"version", "status", "reason", "source", "why", "operations", "not_found", "unknown", "not_cited", "setup",
-                         "groups", "missed", "functions", "left_out", "unresolved", "files_left_out", "seconds", "timeouts"} and r["version"] == 3
+                         "groups", "missed", "functions", "left_out", "unresolved", "files_left_out", "seconds", "timeouts", "changes",
+                         "acs_without_change", "unreadable"} and r["version"] == 4
               and (r["status"] == "measured" and r["reason"] is None or r["status"] == "not_measured" and r["reason"] in REASONS)
-              and (r["source"] == "ticket" and r["why"] is None or r["source"] == "citations" and r["why"] in scope.LINE_REASONS)
+              and (r["source"] in ("ticket", "changes") and r["why"] is None or r["source"] == "citations" and r["why"] in scope.LINE_REASONS)
               and all(names(r[k]) for k in ("operations", "not_found", "unknown", "not_cited", "setup"))
+              and all(isinstance(r[k], list) and len(r[k]) <= cap and all(text(x, p) for x in r[k])
+                      for k, cap, p in (("changes", scope.MAX_CHANGES, SHA_RE), ("acs_without_change", scope.MAX_ACS, AC_RE),
+                                         ("unreadable", MAX_LISTED, PATH_RE)))
+              and bool(r["changes"]) == (r["source"] == "changes") and (r["source"] == "changes" or not r["acs_without_change"] + r["unreadable"])
               and set(r["groups"]) == set(scope.GROUPS)
               and all(set(c) == set(COUNTS) and all(whole(v) for v in c.values()) and sum(c[o] for o in OUTCOMES) <= c["chosen"] <= c["generated"]
                       for c in r["groups"].values())
               and rows(r["missed"], MAX_LISTED, {**place, "mutator": lambda v: text(v, MUTATOR_RE), "group": lambda v: v in scope.GROUPS,
                                                  "replacement": lambda v: isinstance(v, str) and len(v) <= MAX_REPLACEMENT,
                                                  "caught_by_existing": lambda v: type(v) is bool})
-              and rows(r["functions"], MAX_FUNCTIONS, {**function, "group": lambda v: v in ("own", "shared"), "routes": whole})
+              and rows(r["functions"], MAX_FUNCTIONS, {**function, "group": lambda v: v in ("own", "shared", "changed"), "routes": whole})
               and rows(r["left_out"], MAX_FUNCTIONS, {**function, "reason": lambda v: v in scope.LEFT_OUT})
               and rows(r["unresolved"], MAX_LISTED, place) and whole(r["files_left_out"])
               and all(set(r[k]) == {"existing", "new"} and all(whole(v) for v in r[k].values()) for k in ("seconds", "timeouts")))
@@ -297,18 +334,23 @@ def render(r, pr, head, staff, run_url=""):
 
 def body(r, pr, head, staff, run_url=""):
     """The figures of a checked result, the same for the report and for the gate (staff-qa checks/mutation_gate.py)."""
-    out = ["The script breaks the code of the operations under test in small ways and checks whether the tests notice.", ""]
+    changed = r["source"] == "changes"
+    out = [f"The script breaks the code {'that was built for this ticket' if changed else 'of the operations under test'} in small ways "
+           "and checks whether the tests notice.", ""]
     if r["status"] == "measured":
-        narrow, wide = share(r, ("handlers", "own")), share(r, scope.GROUPS)
+        narrow, wide = share(r, scope.NARROW), share(r, scope.GROUPS)
         out += ["| Share caught by this PR's tests | |", "| --- | --- |",
-                f"| **Narrow:** handlers and own functions | {narrow or 'not measured: no mutant in them ran'} |",
-                f"| **Wide:** shared functions too | {wide} |", "",
+                *([f"| **Code that was built for this ticket** | {wide} |"] if changed else
+                  [f"| **Narrow:** handlers and own functions | {narrow or 'not measured: no mutant in them ran'} |",
+                   f"| **Wide:** shared functions too | {wide} |"]), "",
                 "The total is what these tests or the existing ones catch. A low share can still be a good PR when existing "
                 "tests already cover the operation, and it is near 100% when the operation had no tests before.", "",
                 "| Broken versions | This PR only | Both | Existing only | Nobody (gaps) | Scored | Possible |",
                 "| --- | --- | --- | --- | --- | --- | --- |"]
         for g in scope.GROUPS:
             c = r["groups"][g]
+            if (g == "changed") != changed:
+                continue
             out.append(f"| {TITLES[g]} | " + " | ".join(str(c[o]) for o in OUTCOMES) + f" | {sum(c[o] for o in OUTCOMES)} | {c['generated']} |")
         capped = sum(c["generated"] - c["chosen"] for c in r["groups"].values())
         lost = sum(c["chosen"] - sum(c[o] for o in OUTCOMES) for c in r["groups"].values())
@@ -325,6 +367,12 @@ def body(r, pr, head, staff, run_url=""):
         out += [f"{r['files_left_out']} test file(s) left out, because a test in them fails on the unbroken code.", ""]
     if r["reason"] == "no_tests":
         pass
+    elif changed:
+        out += ["**Code under test:** the lines that these merged changes wrote for the ticket's criteria, from git: " + ", ".join(r["changes"]) + "."]
+        if r["acs_without_change"]:
+            out += ["- No merged change found for these criteria, so their code isn't measured: " + listed(r["acs_without_change"]) + "."]
+        if r["unreadable"]:
+            out += ["- The tool can't read these files, so their changed lines aren't measured: " + listed(r["unreadable"]) + "."]
     elif r["source"] == "ticket":
         out += ["**Operations under test**, from the ticket's line: " + (listed(r["operations"]) or "none") + "."]
     else:
@@ -337,7 +385,7 @@ def body(r, pr, head, staff, run_url=""):
     out += details(f"Missed by this PR's tests ({len(r['missed'])})", "| Where | Group | Change | Replaced with | Existing tests |",
                    [f"| `{m['file']}:{m['line']}` | {TITLES[m['group']]} | {m['mutator']} | {esc(m['replacement']) or '(nothing)'} | "
                     f"{'catch it' if m['caught_by_existing'] else 'miss it too (gap)'} |" for m in r["missed"]])
-    out += details(f"Functions behind the handlers ({len(r['functions'])})", "| Function | Where | Group | Routes that reach it |",
+    out += details(f"{'Functions with changed lines' if changed else 'Functions behind the handlers'} ({len(r['functions'])})", "| Function | Where | Group | Routes that reach it |",
                    [f"| `{f['name']}` | `{f['file']}:{f['line']}` | {TITLES[f['group']]} | {f['routes']} |"
                     for f in sorted(r["functions"], key=lambda f: (f["group"], -f["routes"], f["file"], f["line"]))])
     out += details(f"Functions left out ({len(r['left_out'])})", "| Function | Where | Why |",

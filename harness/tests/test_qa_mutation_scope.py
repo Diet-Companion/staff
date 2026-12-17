@@ -41,19 +41,25 @@ class Line(unittest.TestCase):
 
     def test_only_an_operators_text_counts(self):
         body = "Operations under test: getPlan\nIF-001@2.0.0"
-        self.assertEqual(facts(body), {"version": 1, "operations": ["getPlan"], "reason": None, "interfaces": ["IF-001@2.0.0"]})
+        self.assertEqual(facts(body), {"version": 2, "operations": ["getPlan"], "reason": None, "interfaces": ["IF-001@2.0.0"], "acs": []})
         for editor in (8, None, "7"):
-            self.assertEqual(facts(body, editor), {"version": 1, "operations": [], "reason": "other_account", "interfaces": []})
+            self.assertEqual(facts(body, editor), {"version": 2, "operations": [], "reason": "other_account", "interfaces": [], "acs": []})
 
     def test_the_highest_cited_version_per_interface(self):
         self.assertEqual(facts("IF-001@2.9.0, IF-002@1.0.0. (IF-001@2.10.0). IF-001@2.1.0#getPlan")["interfaces"], ["IF-001@2.10.0", "IF-002@1.0.0"])
+
+    def test_the_acs_of_an_operators_ticket(self):
+        body = "REQ-002/AC-010, (REQ-001/AC-002) and REQ-001/AC-002/TC-003. Not AC-004, REQ-1/AC-001 or XREQ-003/AC-001."
+        self.assertEqual(facts(body)["acs"], ["REQ-001/AC-002", "REQ-002/AC-010"])
+        self.assertEqual(facts(body, 8)["acs"], [])
 
     def test_facts_of_another_shape_are_refused(self):
         good = facts("Operations under test: getPlan")
         self.assertEqual(S.checked_ticket(good), good)
         self.assertEqual(S.checked_ticket(S.NO_TICKET), S.NO_TICKET)
-        for bad in ([], {**good, "extra": 1}, {**good, "version": 2}, {**good, "operations": ["a b"]}, {**good, "operations": []},
-                    {**good, "reason": "missing"}, {**good, "reason": "x", "operations": []}, {**good, "interfaces": ["IF-001"]}):
+        for bad in ([], {**good, "extra": 1}, {**good, "version": 1}, {**good, "operations": ["a b"]}, {**good, "operations": []},
+                    {**good, "reason": "missing"}, {**good, "reason": "x", "operations": []}, {**good, "interfaces": ["IF-001"]},
+                    {**good, "acs": ["REQ-001"]}, {**good, "reason": "no_change", "operations": []}):
             with self.subTest(bad=bad), self.assertRaises(HarnessError):
                 S.checked_ticket(bad)
 
@@ -81,7 +87,7 @@ class Operations(QaDiffCase):
                      **interface("IF-002", ("1.0.0", "approved", {"addMeal": ADD, "ping": ("get", "/ping")}), ("1.1.0", "deprecated", {"gone": ADD}))})
 
     def ops(self, line, cites=(), **kw):
-        return S.operations(self.repo, {"version": 1, "operations": line, "reason": None, "interfaces": [], **kw}, set(cites))
+        return S.operations(self.repo, {"version": 2, "operations": line, "reason": None, "interfaces": [], "acs": [], **kw}, set(cites))
 
     def test_the_latest_approved_version_when_the_ticket_cites_none(self):
         r = self.ops(["startPlan", "addMeal", "later", "gone"], ["IF-001@1.10.0#startPlan", "IF-002@1.0.0#addMeal"])
@@ -121,6 +127,64 @@ class Operations(QaDiffCase):
         self.commit({"architecture/IF-004.md": '---\n{"versions": [{"version": "1.0.0", "status": "approved", "spec": "architecture/../x.json"}]}\n---\n',
                      "x.json": json.dumps({"paths": {"/x": {"get": {"operationId": "x"}}}})})
         self.assertEqual(S.spec_routes(self.repo, "IF-004", "1.0.0"), {})
+
+
+SRC, UNIT = "backend/src/a.ts", "backend/src/a.test.ts"
+
+
+class Changes(QaDiffCase):
+    """The changes that built an AC, and the lines they wrote."""
+    def merge(self, files, side=None):
+        """A change merged like a pull request: one commit on a branch and a merge commit. `side` lands on main meanwhile."""
+        self.git("checkout", "-q", "-b", "change")
+        self.commit(files)
+        self.git("checkout", "-q", "main")
+        if side:
+            self.commit(side)
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "change")
+        self.git("branch", "-q", "-D", "change")
+        return self.git("rev-parse", "HEAD")
+
+    def built(self, *acs):
+        return S.built_by(self.repo, "HEAD", acs, ENTRY)
+
+    def lines(self, changes, routes=({"file": SRC},), plumbing=((), ())):
+        return {f: sorted(n) for f, n in S.changed_lines(self.repo, "HEAD", changes, ENTRY, {"routes": list(routes)}, plumbing).items()}
+
+    def test_a_unit_test_that_cites_the_ac_links_the_change(self):
+        one = self.merge({SRC: "1;\n", UNIT: "// cites: REQ-001/AC-001, REQ-001/AC-002/TC-001\n"}, side={"docs/x.md": "cites: REQ-001/AC-003\n"})
+        two = self.merge({UNIT: "// cites: REQ-001/AC-001, REQ-001/AC-002/TC-001\n// cites: REQ-001/AC-001\n"})
+        self.commit({"tests/api/z.api.test.ts": "// cites: REQ-001/AC-003\n", "backend/src/b.ts": "// cites: REQ-001/AC-003\n",
+                     UNIT: "// REQ-001/AC-003 without the keyword\n"})                     # removed lines don't count either
+        self.assertEqual(self.built("REQ-001/AC-001", "REQ-001/AC-002", "REQ-001/AC-003"), {"REQ-001/AC-001": [two, one], "REQ-001/AC-002": [one]})
+        self.assertEqual(self.built(), {})
+
+    def test_only_lines_that_are_still_the_changes_own(self):
+        self.commit({SRC: "a;\nb;\nc;\n"})
+        one = self.merge({SRC: "a;\nb1;\nb2;\nb3;\nc;\n"})
+        two = self.merge({SRC: "new;\na;\nb1;\nother;\n  b3;\nc;\n"})                  # a new indent leaves a line its writer's
+        self.assertEqual((self.lines([one]), self.lines([two]), self.lines([one, two])), ({SRC: [3, 5]}, {SRC: [1, 4]}, {SRC: [1, 3, 4, 5]}))
+        self.assertEqual(set(S.changed_lines(self.repo, "HEAD", [one], ENTRY, {"routes": [{"file": SRC}]}, ((), ()))[SRC].values()), {one})
+
+    def test_what_is_left_out(self):
+        sha = self.merge({p: "1;\n" for p in (SRC, UNIT, "client/src/page.ts", "backend/src/auth/x.ts", "backend/src/pg.ts", "backend/notes.md", "docs/x.ts")})
+        self.assertEqual(self.lines([sha], plumbing=(("backend/src/pg.ts",), ())), {SRC: [1]})
+        self.commit({SRC: None})
+        self.assertEqual(self.lines([sha], plumbing=(("backend/src/pg.ts",), ())), {})
+
+    def test_the_functions_and_the_rest_of_the_file(self):
+        graph = {"routes": [route("get", "/a", [0])], "functions": [fn("used", line=10), fn("badRequest", line=20), fn("other", line=30)]}
+        units, left = S.changed_units(graph, {SRC: {2: "x", 12: "x", 21: "x"}}, ((), ("badRequest",)))
+        self.assertEqual([(u["name"], u["group"], u["routes"]) for u in units], [("used", "changed", 1), (None, "changed", 0)])
+        self.assertEqual([u["name"] for u in left], ["badRequest"])
+        made = [(SRC, n, 1, n, 5, "X", "") for n in (2, 12, 21)]
+        self.assertEqual(S.assign(made, units, left), {0: [made[1]], 1: [made[0]]})
+        self.assertEqual(S.line_ranges({SRC: {5: "x", 1: "x", 2: "x"}}), {SRC: [(1, 2), (5, 5)]})
+
+    def test_all_slots_go_to_the_changed_code(self):
+        units = [{"group": "changed", "name": "f", "file": SRC, "line": 1, "spans": [], "routes": 0}]
+        made = [(SRC, 1, n, 1, n + 1, "X", "") for n in range(80)]
+        self.assertEqual({g: len(k) for g, k in S.choose({0: made}, units, S.CHANGED_SLOTS).items()}, {"handlers": 0, "own": 0, "shared": 0, "changed": 50})
 
 
 def fn(name, calls=(), file="backend/src/a.ts", line=100):
@@ -190,9 +254,9 @@ def unit(group, first, last, file="a.ts"):
 class Choice(unittest.TestCase):
     def test_the_slots_and_where_unused_ones_go(self):
         def taken(**sizes):
-            units = [unit(g, 1, 9) for g in S.GROUPS]
-            picked = S.choose({n: [key(1, c, file=g) for c in range(sizes[g])] for n, g in enumerate(S.GROUPS) if sizes[g]}, units)
-            return tuple(len(picked[g]) for g in S.GROUPS)
+            units = [unit(g, 1, 9) for g in S.SLOTS]
+            picked = S.choose({n: [key(1, c, file=g) for c in range(sizes[g])] for n, g in enumerate(S.SLOTS) if sizes[g]}, units)
+            return tuple(len(picked[g]) for g in S.SLOTS)
         for sizes, want in (((90, 90, 90), (20, 20, 10)), ((90, 0, 90), (40, 0, 10)), ((25, 5, 90), (25, 5, 20)), ((5, 90, 90), (5, 35, 10)),
                             ((0, 3, 90), (0, 3, 47)), ((3, 3, 3), (3, 3, 3)), ((0, 0, 0), (0, 0, 0))):
             self.assertEqual(taken(handlers=sizes[0], own=sizes[1], shared=sizes[2]), want, sizes)
