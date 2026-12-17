@@ -112,6 +112,7 @@ process.stdin.on("data", (d) => {
         self.assertEqual((conf["testRunner"], conf["mutate"], conf["vitest"]["configFile"], conf["coverageAnalysis"]),
                          ("vitest", ["a.ts:1-9"], M.CONFIG_NAME, "perTest"))
         self.assertNotIn("ignoreStatic", conf)
+        self.assertEqual((conf["timeoutMS"], M.stryker_config([], "r", 5)["timeoutMS"]), (M.TEST_TIMEOUT_MS, 5))     # the gate sets its own
         text = M.vitest_config(["tests/api/b.api.test.ts", "tests/api/a.api.test.ts"], ["tests/api/x.ts"])
         self.assertIn('include: ["tests/api/a.api.test.ts", "tests/api/b.api.test.ts"]', text)
         self.assertIn('exclude: ["**/node_modules/**", "tests/api/x.ts"]', text)

@@ -46,26 +46,44 @@ class ReportCase(QaDiffCase):
         self.base = self.commit(REPO_FILES)
         self.entry = CODE_MAP["areas"]["system"]
 
-    def measure(self, files, runs, build=None, outcomes=None, made=None, graph=GRAPH, ticket=TICKET, plumbing=("sendError",)):
-        """measure() with the static analysis, Stryker, the build and the test run faked. runs: {"new": report, "existing": report}."""
-        outcomes = {f"{f}::t": "pass" for f in files} if outcomes is None else outcomes
-        head, self.calls = self.commit(files), {}
-        test_map = copy.deepcopy(TEST_MAP)
+    def measure(self, files, runs, build=True, passed=None, made=None, graph=GRAPH, ticket=TICKET, plumbing=("sendError",), took=1):
+        """measure() with the static analysis and the containers faked. runs: {"new": mutants, "existing": mutants}, each
+        None for a run that didn't end. passed: {test file: whether it passes} in the PR's container."""
+        case, head, self.calls, self.order = self, self.commit(files), {}, []
+        passed = {f: True for f in files} if passed is None else passed
+        test_map, code_map = copy.deepcopy(TEST_MAP), copy.deepcopy(CODE_MAP)
         test_map["areas"]["system"]["api"]["mutation"] = {"plumbing": {"functions": list(plumbing)}}
+        code_map["areas"]["system"]["work_commands"] = {"image": "node@sha256:" + "0" * 64, "mirror": "registry.npmjs.org"}
+        clock = [0.0]
 
-        def discover(tree, mutate, work, log, env, tool=None):
-            self.assertEqual(self.calls, {})         # the choice comes before any mutation run
-            self.listed = mutate
-            return list(runs["new"] or {}) if made is None else made
+        class Box:
+            def __init__(self, image, mirror, layer, log, tool):
+                case.image = (image, mirror)
 
-        def fake(tree, mutate, include, exclude, work, name, log, env, tool=None, timeout=None):
-            with open(os.path.join(tree, FILE), encoding="utf-8") as fh:
-                self.calls[name] = {"mutate": mutate, "include": include, "exclude": exclude, "timeout": timeout, "file": fh.read(), "new": os.path.exists(os.path.join(tree, NEW))}
-            return runs[name]
-        with mock.patch.object(mutation, "run", fake), mock.patch.object(mutation, "discover", discover), \
-                mock.patch.object(Q, "build_side", return_value=build), mock.patch.object(Q, "api_outcomes", return_value=outcomes), \
-                mock.patch.object(scope, "call_graph", return_value=graph), tempfile.TemporaryDirectory() as work:
-            return Q.measure(self.repo, self.base, head, CODE_MAP, test_map, work, ticket=ticket)
+            def build(self, folder):
+                case.order.append("build")
+                was = os.path.join(folder, FILE)
+                if os.path.exists(was):
+                    with open(was, encoding="utf-8") as fh:
+                        case.built = (fh.read(), os.path.exists(os.path.join(folder, NEW)))
+                return build
+
+            def discover(self, patterns):
+                case.order.append("discover")
+                case.listed = patterns
+                return list(runs["new"] or {}) if made is None else made or (None if made is False else [])
+
+            def run(self, name, patterns, chosen, include, timeout, add=None, drop=()):
+                case.order.append(name)
+                case.calls[name] = {"mutate": patterns, "chosen": chosen, "include": include, "timeout": timeout, "add": add, "drop": drop}
+                clock[0] += took
+                return (None, None) if runs[name] is None else (passed if name == "new" else {}, runs[name])
+
+            def close(self):
+                case.order.append("close")
+        with mock.patch.object(Q.sandbox, "Sandbox", Box), mock.patch.object(scope, "call_graph", return_value=graph), \
+                mock.patch.object(Q.time, "monotonic", lambda: clock[0]), tempfile.TemporaryDirectory() as work:
+            return Q.measure(self.repo, self.base, head, code_map, test_map, work, ticket=ticket)
 
 
 def counts(r, group="handlers"):
@@ -96,12 +114,54 @@ class Measure(ReportCase):
         self.assertEqual([(m["line"], m["group"], m["caught_by_existing"]) for m in r["missed"]], [(3, "handlers", False), (5, "handlers", True)])
         self.assertEqual(self.listed, [f"{HELPERS}:1-5", f"{HELPERS}:11-15", f"{SOURCE}:3-6"])
         self.assertEqual(self.calls["new"]["include"], sorted([FILE, NEW]))
-        # Both runs make the chosen mutants. The existing tests run as they are on the base.
+        # Both runs make the chosen mutants.
         self.assertEqual(self.calls["new"]["mutate"], [f"{SOURCE}:3:0-3:5", f"{SOURCE}:4:0-4:5", f"{SOURCE}:5:0-5:5", f"{SOURCE}:5:8-5:13"])
         self.assertEqual(self.calls["existing"]["mutate"], self.calls["new"]["mutate"])
-        self.assertEqual((self.calls["existing"]["file"], self.calls["existing"]["new"]), (TESTS, False))
-        self.assertLessEqual(self.calls["existing"]["timeout"], self.calls["new"]["timeout"])     # one cap for both
-        self.assertEqual(self.git("status", "--porcelain"), "")      # and the PR's files are back after
+        self.assertLess(self.calls["new"]["timeout"], self.calls["existing"]["timeout"])     # one limit for both
+        self.assertEqual((r["seconds"], r["timeouts"]), ({"existing": 1, "new": 1}, {"existing": 0, "new": 1}))
+
+    def test_the_pr_reaches_its_own_container_only(self):
+        changed, helper = TESTS.replace("toHaveLength(2)", "toHaveLength(3)"), "tests/api/support/x.ts"
+        self.measure({NEW: NEW_TEST, FILE: changed, helper: "1;\n"}, {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}})
+        # The choice and the existing tests' result come before any file of the PR is in a container.
+        self.assertEqual(self.order, ["build", "discover", "existing", "new", "close"])
+        self.assertEqual(self.built, (TESTS, False))
+        self.assertEqual((self.calls["existing"]["add"], self.calls["existing"]["drop"]), (None, ()))
+        self.assertEqual(self.calls["new"]["add"], {NEW: NEW_TEST.encode(), FILE: changed.encode(), helper: b"1;\n"})
+
+    def test_a_file_the_pr_removes_is_gone_for_its_own_tests(self):
+        self.git("mv", FILE, "tests/api/moved.api.test.ts")
+        self.measure({NEW: NEW_TEST}, {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}})
+        self.assertEqual((self.calls["new"]["drop"], sorted(self.calls["new"]["add"])), ([FILE], ["tests/api/moved.api.test.ts", NEW]))
+
+    def test_a_change_outside_the_tests_is_refused(self):
+        with self.assertRaises(HarnessError):
+            self.measure({NEW: NEW_TEST, SOURCE: "2;\n"}, {"new": {}, "existing": {}})
+        self.assertEqual(self.order, [])                   # nothing was built or run
+        with self.assertRaises(HarnessError):              # also when the PR has no test
+            self.measure({SOURCE: "3;\n"}, {"new": {}, "existing": {}})
+
+    def test_the_prs_run_cannot_raise_its_share_by_leaving_mutants_out(self):
+        existing = {key(4): "Killed", key(5): "Survived", key(6): "Survived"}
+        r = self.measure({NEW: NEW_TEST}, {"new": {key(4): "Killed"}, "existing": existing}, made=[*existing, key(3)])
+        self.assertEqual(counts(r), [0, 1, 0, 2, 4, 4])     # 5 and 6 count as missed; 3 couldn't run for the existing tests
+
+    def test_a_layer_without_tests_on_the_base(self):
+        self.git("rm", "-q", FILE)
+        self.git("commit", "-q", "-m", "no tests")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        r = self.measure({NEW: NEW_TEST}, {"new": {key(4): "Killed"}, "existing": None}, made=[key(4), key(5)])
+        self.assertNotIn("existing", self.order)
+        self.assertEqual((r["status"], counts(r)), ("measured", [1, 0, 0, 1, 2, 2]))
+
+    def test_containers_that_do_not_work(self):
+        with self.assertRaisesRegex(HarnessError, "sandbox_failed"), mock.patch.object(Q.scope, "assign", side_effect=Q.sandbox.SetupError("docker")):
+            self.measure({NEW: NEW_TEST}, {"new": {key(4): "Killed"}, "existing": {}})
+        self.assertEqual(self.order[-1], "close")
+
+    def test_no_time_left_for_the_prs_tests(self):
+        r = self.measure({NEW: NEW_TEST}, {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}}, took=Q.GATE_CAP)
+        self.assertEqual((r["reason"], self.order), ("unfinished", ["build", "discover", "existing", "close"]))
 
     def test_the_groups(self):
         new = {key(4): "Killed", key(2, file=HELPERS): "Survived", key(12, file=HELPERS): "Survived"}
@@ -138,25 +198,23 @@ class Measure(ReportCase):
     def test_a_mutant_that_did_not_run_is_not_scored_and_not_replaced(self):
         made = [key(4, n) for n in range(1, 81)]
         chosen = sorted(made, key=scope.hashed)[:50]
-        new = {k: "Killed" for k in chosen[1:]}
-        r = self.measure({NEW: NEW_TEST}, {"new": new, "existing": {**new, chosen[0]: "Killed"}}, made=made)
+        existing = {k: "Killed" for k in chosen[1:]}
+        r = self.measure({NEW: NEW_TEST}, {"new": {**existing, chosen[0]: "Killed"}, "existing": existing}, made=made)
         self.assertEqual(counts(r), [0, 49, 0, 0, 80, 50])
         text = render(r)
         self.assertIn("30 left out by the cap of 50, and 1 chosen but couldn't run.", text)
 
     def test_files_with_a_failing_test_are_left_out(self):
-        other = "tests/api/other.api.test.ts"
         r = self.measure({NEW: NEW_TEST, FILE: TESTS.replace("toHaveLength(2)", "toHaveLength(3)")},
-                         {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}},
-                         outcomes={f"{NEW}::a": "pass", f"{FILE}::b": "pass", f"{FILE}::c": "assertion", f"{other}::d": "error"})
-        self.assertEqual((r["files_left_out"], self.calls["new"]["include"], self.calls["existing"]["exclude"]), (1, [NEW], [other]))
+                         {"new": {key(4): "Killed"}, "existing": {key(4): "Killed"}}, passed={NEW: True, FILE: False, "tests/api/not-mine.ts": True})
+        self.assertEqual((r["status"], r["files_left_out"]), ("measured", 1))
 
     def test_every_reason_it_is_not_measured(self):
         test, ok = {NEW: NEW_TEST}, {"new": {key(4): "Survived"}, "existing": {key(4): "Survived"}}
         cases = [("no_tests", {"tests/api/support/x.ts": "1;\n"}, ok, {}), ("no_operation", test, ok, {"graph": {"routes": [], "functions": []}}),
                  ("no_operation", {NEW: NEW_TEST.replace(", IF-001@2.1.0#addMeal", "")}, ok, {"ticket": scope.NO_TICKET}),
-                 ("build_failed", test, ok, {"build": "tail"}), ("no_green_tests", test, ok, {"outcomes": {}}),
-                 ("unfinished", test, {"new": None}, {"made": [key(4)]}), ("unfinished", test, {**ok, "existing": None}, {}),
+                 ("build_failed", test, ok, {"build": False}), ("no_green_tests", test, ok, {"passed": {}}),
+                 ("unfinished", test, {**ok, "new": None}, {"made": [key(4)]}), ("unfinished", test, {**ok, "existing": None}, {}),
                  ("no_mutants", test, ok, {"made": []}), ("no_mutants", test, {"new": {}, "existing": {}}, {"made": [key(4)]})]
         self.assertEqual({c[0] for c in cases}, set(Q.REASONS))
         for reason, files, runs, kw in cases:
@@ -167,11 +225,9 @@ class Measure(ReportCase):
                 self.git("reset", "-q", "--hard", self.base)
 
     def test_a_failed_listing_stops_the_report(self):
-        with mock.patch.object(mutation, "discover", return_value=None), mock.patch.object(Q, "build_side", return_value=None), \
-                mock.patch.object(Q, "api_outcomes", return_value={f"{NEW}::t": "pass"}), mock.patch.object(scope, "call_graph", return_value=GRAPH), \
-                tempfile.TemporaryDirectory() as work:
-            r = Q.measure(self.repo, self.base, self.commit({NEW: NEW_TEST}), CODE_MAP, TEST_MAP, work, ticket=TICKET)
-        self.assertEqual(r["reason"], "unfinished")
+        with mock.patch.object(Q.scope, "assign", side_effect=AssertionError):
+            r = self.measure({NEW: NEW_TEST}, {"new": None, "existing": None}, made=False)
+        self.assertEqual((r["reason"], self.order), ("unfinished", ["build", "discover", "close"]))
 
 
 SHA, STAFF = "a" * 40, "b" * 40
@@ -186,13 +242,14 @@ def outcomes(*n):
 
 
 class Render(unittest.TestCase):
-    RESULT = {"version": 2, "status": "measured", "reason": None, "source": "ticket", "why": None, "operations": ["addMeal"],
+    RESULT = {"version": 3, "status": "measured", "reason": None, "source": "ticket", "why": None, "operations": ["addMeal"],
               "not_found": ["lost"], "unknown": ["nope"], "not_cited": ["listMeals"], "setup": ["login"],
               "groups": {"handlers": outcomes(1, 1, 1, 1, 9, 4), "own": outcomes(1, 0, 0, 0, 1, 1), "shared": outcomes(0, 0, 2, 0, 3, 3)},
               "missed": [{"file": SOURCE, "line": 5, "mutator": "StringLiteral", "replacement": "[x](http://evil) | @you", "group": "own", "caught_by_existing": True}],
               "functions": [{"name": "Store.#sum", "file": HELPERS, "line": 3, "group": "shared", "routes": 7}],
               "left_out": [{"name": "sendError", "file": HELPERS, "line": 9, "reason": "plumbing"}],
-              "unresolved": [{"file": SOURCE, "line": 20}], "files_left_out": 1}
+              "unresolved": [{"file": SOURCE, "line": 20}], "files_left_out": 1, "seconds": {"existing": 125, "new": 59},
+              "timeouts": {"existing": 0, "new": 0}}
 
     def test_the_comment(self):
         text = render(self.RESULT, "https://github.com/o/r/actions/runs/1")
@@ -202,10 +259,15 @@ class Render(unittest.TestCase):
                      "from the ticket's line: `addMeal`.", "No single route handler found: `lost`", "not a known operation; skipped: `nope`",
                      "cited by no new or changed test: `listMeals`", "counted as setup and not broken: `login`", f"`{SOURCE}:5` | Own functions",
                      f"| `Store.#sum` | `{HELPERS}:3` | Shared functions | 7 |", f"| `sendError` | `{HELPERS}:9` | listed as plumbing |",
-                     "at most 3 steps", f"couldn't resolve: `{SOURCE}:20`", "1 test file(s) left out", "PR 12 · head aaaaaaa · script staff@bbbbbbb · [run]("):
+                     "at most 3 steps", f"couldn't resolve: `{SOURCE}:20`", "1 test file(s) left out", "2 min 5 s for the existing tests and 0 min 59 s for this PR's, of 40 minutes", "PR 12 · head aaaaaaa · script staff@bbbbbbb · [run]("):
             self.assertIn(part, text)
         self.assertNotIn("[x](http", text)
         self.assertNotIn("@you", text)
+
+    def test_timeouts_show_when_there_are_any(self):
+        self.assertNotIn("Timed out", render(self.RESULT))
+        self.assertIn("**Timed out:** 3 of the broken versions with the existing tests and 0 with this PR's.",
+                      render({**self.RESULT, "timeouts": {"existing": 3, "new": 0}}))
 
     def test_a_fallback_says_why_and_that_it_does_not_count(self):
         for why, words in scope.LINE_REASONS.items():
@@ -220,7 +282,7 @@ class Render(unittest.TestCase):
             return bad(**{field: [{**self.RESULT[field][0], **kw}]})
         groups = self.RESULT["groups"]
         for r in ([], None, bad(version=1), bad(status="passed"), bad(reason="x"), bad(extra=1), bad(source="title"), bad(why="missing"),
-                  bad(source="citations"), bad(source="citations", why=["missing"]), bad(files_left_out=True),
+                  bad(source="citations"), bad(source="citations", why=["missing"]), bad(files_left_out=True), bad(seconds={"new": 1}), bad(seconds={"new": 1, "existing": "1"}),
                   *(bad(**{k: v}) for k in ("operations", "not_found", "unknown", "not_cited", "setup") for v in (["a b"], "x", ["a"] * 51, [1], ["a\n"])),
                   bad(groups={}), bad(groups={**groups, "own": outcomes(1, 0, 0, 0, 1)}), bad(groups={**groups, "own": outcomes(-1, 0, 0, 0, 1, 1)}),
                   bad(groups={**groups, "own": outcomes(True, 0, 0, 0, 1, 1)}), bad(groups={**groups, "own": outcomes(2, 0, 0, 0, 1, 1)}),
@@ -235,7 +297,7 @@ class Render(unittest.TestCase):
 
 class Cli(ReportCase):
     def test_run_and_render(self):
-        head = self.commit({"README.md": "y\n"})
+        head = self.commit({FILE: TESTS.replace("(not 10)", "(not 11)")})          # a comment only
         with tempfile.TemporaryDirectory() as d:
             out, comment, ticket = os.path.join(d, "r.json"), os.path.join(d, "c.md"), os.path.join(d, "t.json")
             with open(ticket, "w", encoding="utf-8") as fh:

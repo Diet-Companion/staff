@@ -10,10 +10,10 @@ are under test. A test PR based on a product PR (S-QA-012) isn't supported: run 
 
   ticket  Reads the ticket's line from a body the caller fetched. No network. Its JSON holds operation IDs, interface
           versions and a reason code, never other ticket text. Run it in a job that runs no PR code.
-  run     In a checkout of the PR head. Builds the product, runs the layer's tests once, and leaves out test files
-          with a failing test. It chooses at most MAX_MUTANTS mutants, then does two mutation runs over them:
-          the PR's test files that have new or changed tests, and the layer's tests as they are on the base.
-          Everything after the build fits in RUN_CAP.
+  run     In a checkout of the PR head, whose code it never runs outside a container (mutation_sandbox.py). Builds the
+          base without the PR's files and chooses at most MAX_MUTANTS mutants. Then two fresh containers, one after
+          the other: the layer's tests as they are on the base, and the PR's test files that have new or changed
+          tests. Each leaves out test files that fail on the unbroken code. Both together fit in GATE_CAP.
             share = caught by the PR's files / caught by those files or by the existing tests
           The narrow share covers handlers and own functions, the wide share the shared functions too. A mutant
           nobody catches is a gap, listed outside both shares.
@@ -25,31 +25,34 @@ CLI:
   qa_mutation_report.py run    --repo DIR --base SHA --head SHA --code-map F --test-map F --work DIR
                                --out result.json [--ticket ticket.json] [--area A] [--layer api]
   qa_mutation_report.py render --in result.json --out comment.md --pr N --head SHA --staff SHA [--run-url URL]
+`run` needs Docker 28 or later, node and the tool's packages for the static analysis.
 `ticket` without --body is a PR without a ticket. --editor-id is the account ID of the body's last editor, or of its
 author when it was never edited; leave it empty when the account is unknown. --repo has the head checked out, with
-history to the merge base; the maps come from the base branch. DATABASE_URL must point at a throwaway database. Exit 0
+history to the merge base; the maps come from the base branch. Exit 0
 with a result, also when it says `not_measured`; 2 on a harness error.
 """
 import argparse
 import os
 import re
+import subprocess
 import time
 
 import mutation
+import mutation_sandbox as sandbox
 import qa_mutation_scope as scope
-from code_map import load_code_map
+from code_map import load_code_map, matches
 from common import HarnessError, load_json, run_main, write_json
 from contract import load_operator_ids
-from dev_diff_check import blob, changed_files, merge_base, rx, text_lines
+from dev_diff_check import blob, changed_files, git, merge_base, rx, text_lines
 from qa_diff_check import CODE_MAP_SCHEMA, TEST_MAP_SCHEMA, TestFile
-from qa_eval import api_outcomes, build_side, mutation_env
+from qa_eval import mutation_env
 from render_comment import esc
 from test_map import is_test_file, layer_entry, load_test_map
 
 MARKER = "<!-- staff-qa-mutation-report:v1 -->"
 MAX_MUTANTS = mutation.MAX_COUNTED
 MAX_LISTED = MAX_MUTANTS
-RUN_CAP = mutation.RUN_TIMEOUT      # seconds for the test run and both mutation runs (S-QA-036)
+GATE_CAP = 40 * 60                  # seconds for every test and mutation run together (S-QA-060, starting value)
 MAX_REPLACEMENT = 120
 MAX_FUNCTIONS = 200                 # functions listed per result
 MAX_TICKET = 200_000                # characters of a ticket body
@@ -99,14 +102,16 @@ def body(f, tid):
 # ---- the two runs -----------------------------------------------------------------------------
 
 def tally(chosen, new, existing):
-    """({group: its outcome counts}, the mutants the PR's tests miss). A mutant that either run didn't make isn't scored."""
+    """({group: its outcome counts}, the mutants the PR's tests miss). Whether a mutant could run comes from the existing
+    tests' run alone; without one (None), every mutant counts as able to. One that the PR's run doesn't report caught
+    is missed, so leaving it out of the report never raises the share (S-QA-060, Isolation)."""
     counts, missed = {}, []
     for group, keys in chosen.items():
         counts[group] = dict.fromkeys(OUTCOMES, 0)
         for k in keys:
-            if k not in new or k not in existing:
+            if existing is not None and k not in existing:
                 continue
-            mine, theirs = new[k] in mutation.KILLED, existing[k] in mutation.KILLED
+            mine, theirs = new.get(k) in mutation.KILLED, (existing or {}).get(k) in mutation.KILLED
             counts[group]["both" if mine and theirs else "new_only" if mine else "existing_only" if theirs else "neither"] += 1
             if not mine:
                 missed.append((theirs, k, group))
@@ -114,33 +119,19 @@ def tally(chosen, new, existing):
                      "group": group, "caught_by_existing": theirs} for theirs, k, group in sorted(missed)]
 
 
-def green(outcomes):
-    """(test files whose every test passes, test files with a test that doesn't), from {test ID: outcome}."""
-    files = {}
-    for tid, outcome in outcomes.items():
-        files.setdefault(tid.split("::", 1)[0], []).append(outcome)
-    ok = {f for f, seen in files.items() if all(x == "pass" for x in seen)}
-    return ok, set(files) - ok
-
-
-def base_tests(repo, old, files):
-    """Put the base version of the PR's test files in place (none for a new file); returns an undo function."""
-    kept = {}
-    for new, was in files.items():
-        path = os.path.join(repo, new)
-        with open(path, "rb") as fh:
-            kept[path] = fh.read()
-        if was:
-            with open(path, "wb") as fh:
-                fh.write(blob(repo, old, was))
-        else:
-            os.remove(path)
-
-    def undo():
-        for path, data in kept.items():
-            with open(path, "wb") as fh:
-                fh.write(data)
-    return undo
+def pr_files(repo, old, head, entry):
+    """({path: content} of the PR's new and changed files, [paths it removed]). Only the layer's tests and fixtures count:
+    a change anywhere else can't be measured."""
+    add, drop = {}, []
+    for ch in changed_files(repo, old, head):
+        paths = [p for p in (ch["old"], ch["new"]) if p]
+        if not all(matches(p, [*entry["paths"], *entry["fixtures"]]) for p in paths):
+            raise HarnessError("input_invalid", "the PR changes files outside the layer's tests")
+        if ch["new"]:
+            add[ch["new"]] = blob(repo, head, ch["new"])
+        if ch["old"] and ch["old"] != ch["new"]:
+            drop.append(ch["old"])
+    return add, [p for p in drop if p not in add]
 
 
 def measure(repo, base, head, code_map, test_map, work, area="system", layer="api", tool=mutation.TOOL, ticket=scope.NO_TICKET):
@@ -150,20 +141,24 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     guards = [g for g in code_entry.get("guard_patterns") or [] if g.get("stack") == entry.get("stack")]
     pats = {k: [rx(p) for g in guards for p in g.get(k) or []] for k in ("test_decl", "assertion", "skip", "expected_failure")}
     old = merge_base(repo, base, head)
+    add, drop = pr_files(repo, old, head, entry)
     files, cites = changed_tests(repo, old, head, entry, pats)
     ops = scope.operations(repo, scope.checked_ticket(ticket), cites)
-    result = {"version": 2, "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
+    result = {"version": 3, "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
               "operations": [], "not_found": [], **{k: ops[k][:scope.MAX_OPERATIONS] for k in ("unknown", "not_cited", "setup")},
               "groups": {g: dict.fromkeys(COUNTS, 0) for g in scope.GROUPS}, "missed": [], "functions": [], "left_out": [],
-              "unresolved": [], "files_left_out": 0}
+              "unresolved": [], "files_left_out": 0, "seconds": {"existing": 0, "new": 0}, "timeouts": {"existing": 0, "new": 0}}
 
     def stop(reason):
         return {**result, "reason": reason}
     if not files:
         return stop("no_tests")
+    commands = code_entry.get("work_commands")         # the containers use the area's image and package mirror
+    if not commands:
+        raise HarnessError("code_map_invalid", f"area {area} has no work_commands")
     os.makedirs(work, exist_ok=True)
-    log, env = os.path.join(work, "mutation.log"), mutation_env()
-    graph = scope.call_graph(repo, code_entry, work, env, tool)
+    log = os.path.join(work, "mutation.log")
+    graph = scope.call_graph(repo, code_entry, work, mutation_env(), tool)
     units, left_out, found, missing = scope.groups(graph, ops["routes"], code_entry, scope.plumbing_of(entry))
     result.update(operations=found[:scope.MAX_OPERATIONS], not_found=missing[:scope.MAX_OPERATIONS],
                   unresolved=scope.unresolved(graph)[:MAX_LISTED],
@@ -171,42 +166,56 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
                   left_out=[{k: f[k] for k in ("name", "file", "line", "reason")} for f in left_out][:MAX_FUNCTIONS])
     if not units:
         return stop("no_operation")
-    if build_side(repo, entry["sandbox"], log) is not None:
-        return stop("build_failed")
-    end = time.monotonic() + RUN_CAP
-    passing, failing = green(api_outcomes(repo, entry["sandbox"], log))
-    mine = sorted(set(files) & passing)
+    base_tree = os.path.join(work, "base")
+    sandbox.base_files(repo, old, base_tree)
+    box = sandbox.Sandbox(commands["image"], commands["mirror"], entry["sandbox"], log, tool)
+    try:
+        if not box.build(base_tree):
+            return stop("build_failed")
+        # Every mutant is listed, and the ones to score are chosen, before any code of the PR runs.
+        made = box.discover(mutation.patterns_for_ranges(scope.ranges(units)))
+        if made is None:
+            return stop("unfinished")
+        assigned = scope.assign(made, units, left_out)
+        chosen = scope.choose(assigned, units)
+        for i, keys in assigned.items():
+            result["groups"][units[i]["group"]]["generated"] += len(keys)
+        for g, keys in chosen.items():
+            result["groups"][g]["chosen"] = len(keys)
+        if not any(chosen.values()):
+            return stop("no_mutants")
+        # Stryker takes source ranges, so smaller mutants inside a chosen one run too. They aren't scored.
+        scored = {k for keys in chosen.values() for k in keys}
+        patterns, left = mutation.patterns_for_mutants(scored), GATE_CAP
+
+        def side(name, include, **files):
+            """One container's (test files, mutants), and its time off the limit both share."""
+            nonlocal left
+            began = time.monotonic()
+            out = box.run(name, patterns, scored, include, left, **files) if left > 0 else (None, None)
+            result["seconds"][name] = round(time.monotonic() - began)
+            left -= time.monotonic() - began
+            result["timeouts"][name] = sum(1 for s in (out[1] or {}).values() if s == "Timeout")
+            return out
+        # The existing tests first, as they are on the base, so their result is taken before the PR's code starts.
+        existing = None
+        if any(is_test_file(p, entry) for p in git(repo, "ls-tree", "-r", "--name-only", "-z", old).decode().split("\0")):
+            _, existing = side("existing", entry["paths"])
+            if existing is None:
+                return stop("unfinished")
+        passed, new = side("new", sorted(files), add=add, drop=drop)
+    except (sandbox.SetupError, subprocess.SubprocessError, OSError) as err:
+        # Not the PR's doing. The log on the runner has the details: they can hold the repo's own output.
+        raise HarnessError("sandbox_failed", f"the containers didn't work ({type(err).__name__})") from None
+    finally:
+        box.close()
+    if passed is None:
+        return stop("unfinished")
+    mine = [f for f in files if passed.get(f) is True]
     result["files_left_out"] = len(files) - len(mine)
     if not mine:
         return stop("no_green_tests")
-    # Every mutant is listed, and the ones to score are chosen, before any of them runs.
-    made = mutation.discover(repo, mutation.patterns_for_ranges(scope.ranges(units)), work, log, env, tool=tool)
-    if made is None:
-        return stop("unfinished")
-    assigned = scope.assign(made, units, left_out)
-    chosen = scope.choose(assigned, units)
-    for i, keys in assigned.items():
-        result["groups"][units[i]["group"]]["generated"] += len(keys)
-    for g, keys in chosen.items():
-        result["groups"][g]["chosen"] = len(keys)
-    if not any(chosen.values()):
-        return stop("no_mutants")
-    # Stryker takes source ranges, so smaller mutants inside a chosen one run too. They aren't scored.
-    patterns = mutation.patterns_for_mutants(k for keys in chosen.values() for k in keys)
-
-    def mutate(include, exclude, name):
-        left = end - time.monotonic()
-        return mutation.run(repo, patterns, include, exclude, work, name, log, env, tool=tool, timeout=left) if left > 0 else None
-    new = mutate(mine, [], "new")
     if new is None:
-        return stop("unfinished")
-    undo = base_tests(repo, old, files)
-    try:
-        # A failing file that the PR changes says nothing about its base version, so that one still runs.
-        existing = mutate(entry["paths"], sorted(failing - set(files)), "existing")
-    finally:
-        undo()
-    if existing is None:
         return stop("unfinished")
     counts, result["missed"] = tally(chosen, new, existing)
     for g, c in counts.items():
@@ -238,7 +247,7 @@ def checked(r):
     function = {**place, "name": lambda v: text(v, NAME_RE)}
     try:
         ok = (set(r) == {"version", "status", "reason", "source", "why", "operations", "not_found", "unknown", "not_cited", "setup",
-                         "groups", "missed", "functions", "left_out", "unresolved", "files_left_out"} and r["version"] == 2
+                         "groups", "missed", "functions", "left_out", "unresolved", "files_left_out", "seconds", "timeouts"} and r["version"] == 3
               and (r["status"] == "measured" and r["reason"] is None or r["status"] == "not_measured" and r["reason"] in REASONS)
               and (r["source"] == "ticket" and r["why"] is None or r["source"] == "citations" and r["why"] in scope.LINE_REASONS)
               and all(names(r[k]) for k in ("operations", "not_found", "unknown", "not_cited", "setup"))
@@ -250,7 +259,8 @@ def checked(r):
                                                  "caught_by_existing": lambda v: type(v) is bool})
               and rows(r["functions"], MAX_FUNCTIONS, {**function, "group": lambda v: v in ("own", "shared"), "routes": whole})
               and rows(r["left_out"], MAX_FUNCTIONS, {**function, "reason": lambda v: v in scope.LEFT_OUT})
-              and rows(r["unresolved"], MAX_LISTED, place) and whole(r["files_left_out"]))
+              and rows(r["unresolved"], MAX_LISTED, place) and whole(r["files_left_out"])
+              and all(set(r[k]) == {"existing", "new"} and all(whole(v) for v in r[k].values()) for k in ("seconds", "timeouts")))
     except (AttributeError, KeyError, TypeError):
         ok = False
     if not ok:
@@ -266,6 +276,10 @@ def share(r, groups):
     mine = sums["new_only"] + sums["both"]
     total = mine + sums["existing_only"]
     return f"{mine} of {total} ({100 * mine // total if total else 0}%)"
+
+
+def minutes(seconds):
+    return f"{seconds // 60} min {seconds % 60} s"
 
 
 def listed(names):
@@ -299,6 +313,12 @@ def render(r, pr, head, staff, run_url=""):
         out += ["", f"{capped} left out by the cap of {MAX_MUTANTS}" + (f", and {lost} chosen but couldn't run" if lost else "") + ".", ""]
     else:
         out += [f"**Not measured:** {REASONS[r['reason']]}.", ""]
+    if any(r["seconds"].values()):
+        out += [f"**Time:** {minutes(r['seconds']['existing'])} for the existing tests and {minutes(r['seconds']['new'])} for this PR's, "
+                f"of {GATE_CAP // 60} minutes for both.", ""]
+    if any(r["timeouts"].values()):
+        out += [f"**Timed out:** {r['timeouts']['existing']} of the broken versions with the existing tests and {r['timeouts']['new']} with this PR's. "
+                "They count as caught, so check them when there are many.", ""]
     if r["files_left_out"]:
         out += [f"{r['files_left_out']} test file(s) left out, because a test in them fails on the unbroken code.", ""]
     if r["reason"] == "no_tests":

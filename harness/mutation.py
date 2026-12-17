@@ -116,7 +116,7 @@ def vitest_config(include, exclude=()):
             "});\n")
 
 
-def stryker_config(mutate, report):
+def stryker_config(mutate, report, timeout_ms=TEST_TIMEOUT_MS):
     return {
         "testRunner": "vitest",
         "plugins": ["@stryker-mutator/vitest-runner"],
@@ -126,7 +126,7 @@ def stryker_config(mutate, report):
         "reporters": ["json"],
         "jsonReporter": {"fileName": report},
         "concurrency": CONCURRENCY,
-        "timeoutMS": TEST_TIMEOUT_MS,
+        "timeoutMS": timeout_ms,
         "tempDirName": ".staff-stryker-tmp",
         "cleanTempDir": "always",
         "disableTypeChecks": True,
@@ -186,25 +186,31 @@ def discover(tree, mutate, work, log, env, tool=TOOL, timeout=DISCOVER_TIMEOUT):
     with open(log, "a", encoding="utf-8") as fh:
         fh.write("\n$ stryker serve stdio (discover)\n")
         fh.flush()
-        server = subprocess.Popen(["node", os.path.join(tool, STRYKER), "serve", "stdio"], cwd=tree, env=env,
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=fh)
-        timer = threading.Timer(max(timeout, 0), server.kill)
-        timer.start()
         try:
-            for n, (method, params) in enumerate((("configure", {"configFilePath": conf}), ("discover", {})), 1):
-                message = json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}).encode()
-                server.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(message), message))
-                server.stdin.flush()
-                answer = _answer(server.stdout, n)
-                if "result" not in answer:
-                    return None
-        except (OSError, ValueError):
-            return None
+            return ask_server(["node", os.path.join(tool, STRYKER), "serve", "stdio"], conf, fh, timeout, cwd=tree, env=env)
         finally:
-            timer.cancel()
-            server.kill()
-            server.communicate()
             shutil.rmtree(os.path.join(tree, ".staff-stryker-tmp"), ignore_errors=True)
+
+
+def ask_server(argv, conf, log, timeout, **popen):
+    """The mutants that a Stryker server, started with `argv`, finds with the config at `conf`. None when it fails."""
+    server = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, **popen)
+    timer = threading.Timer(max(timeout, 0), server.kill)
+    timer.start()
+    try:
+        for n, (method, params) in enumerate((("configure", {"configFilePath": conf}), ("discover", {})), 1):
+            message = json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}).encode()
+            server.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(message), message))
+            server.stdin.flush()
+            answer = _answer(server.stdout, n)
+            if "result" not in answer:
+                return None
+    except (OSError, ValueError):
+        return None
+    finally:
+        timer.cancel()
+        server.kill()
+        server.communicate()
     return [key(path, m) for path, f in answer["result"]["files"].items() for m in f["mutants"] if m.get("status") not in NOT_RUN]
 
 
