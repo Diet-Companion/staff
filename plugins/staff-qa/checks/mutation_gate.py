@@ -41,7 +41,7 @@ LIMIT = ("The gate finds tests that are weak by accident. It can't find tests wr
 
 def caught(result):
     """(mutants of the narrow share the PR's tests catch, those that they or the existing tests catch)."""
-    c = {o: sum(result["groups"][g][o] for g in ("handlers", "own")) for o in report.OUTCOMES}
+    c = {o: sum(result["groups"][g][o] for g in scope.NARROW) for o in report.OUTCOMES}
     return c["new_only"] + c["both"], c["new_only"] + c["both"] + c["existing_only"]
 
 
@@ -59,8 +59,8 @@ def decide(result, based_on_product=False):
         if result["reason"] in ERRORS:
             return verdict(False, f"The run couldn't complete: {why}.", "check.error")
         return verdict(True, f"Not measured: {why}.")
-    if result["source"] != "ticket":
-        return verdict(True, f"The ticket has no usable operations line ({scope.LINE_REASONS[result['why']]}), so the tests' own citations "
+    if result["source"] == "citations":
+        return verdict(True, f"The code under test isn't known ({scope.LINE_REASONS[result['why']]}), so the tests' own citations "
                              "set what was measured.", marked=True)
     if result["groups"]["shared"]["chosen"] and not result["groups"]["own"]["chosen"]:
         return verdict(True, "The operations under test share all the functions behind them with others, so the share says little.", marked=True)
@@ -89,7 +89,7 @@ def comment(v, result, args):
     else:
         lines += [f"**{'Passed' if v['passed'] else 'Failed'}.** {v['text']}", ""]
     if not v["passed"] and v["code"] == "gate.below_threshold":
-        lines += ["What helps: review the gaps below and ask for stronger tests. If the ticket's operations line was wrong, correct it and run the gate again.", ""]
+        lines += ["What helps: review the gaps below and ask for stronger tests. If the code under test is wrong, an operator can write or correct the ticket's `Operations under test:` line and run the gate again.", ""]
     lines += [LIMIT, ""]
     if result is not None:
         lines += [report.body(result, args.pr, args.head, args.staff, args.run_url)]
