@@ -4,7 +4,10 @@ Reads the input file from build_input.py --agent developer and the product check
 at the default branch (truth). Writes the input back with a `developer` section:
 - the area and ticket kind, parsed from the operator's ticket body only;
 - the readiness result (S-DEV-007): `ready`, or `waiting` with blockers;
-- the area's code-map entry (S-DEV-004), or null.
+- the area's code-map entry (S-DEV-004), or null;
+- for a ready ticket, the sources the run always gets: the product core, AGENTS.md, the ACs and their rules in full, and
+  where the designs the ticket names are (S-DEV-023, dev_sources.py).
+With --repo it also adds the operator decisions the ticket cites, under `untrusted`. GH_TOKEN must be set for that.
 
 The readiness rules, until the BA and ARCH trace matrices exist:
 - implement (feature): the ticket names ACs (`REQ-n/AC-k`) or whole requirements
@@ -187,12 +190,26 @@ def main():
     ap.add_argument("--product-dir", required=True)
     ap.add_argument("--code-map-schema", required=True)
     ap.add_argument("--areas", required=True, help="product .staff/areas.yml")
+    ap.add_argument("--repo", help="owner/name: fetch the operator decisions the ticket cites")
+    ap.add_argument("--operators", help="staff governance/operators.yml; needed with --repo")
     ap.add_argument("--meta-out", help="also write the developer section alone, for the write stage")
     args = ap.parse_args()
-    from contract import load_areas
+    from contract import load_areas, load_operators
+    import dev_sources                             # it imports this module
+    if args.repo and not args.operators:
+        raise HarnessError("input_invalid", "--repo needs --operators")
     data = load_json(args.input, "input_invalid")
     code_map = load_code_map(os.path.join(args.product_dir, ".staff", "code.yml"), args.code_map_schema)
     bundle(data, args.product_dir, code_map, load_areas(args.areas))
+    dev, issue = data["developer"], data["untrusted"]["issue"]
+    if dev["readiness"]["status"] == "ready":
+        title, body = issue.get("title") or "", issue.get("body") or ""
+        dev["sources"] = dev_sources.sources(args.product_dir, dev["ticket_kind"], dev["code_map_entry"], title, body, dev["readiness"])
+        if args.repo:
+            number = int(issue["ref"].rsplit("#", 1)[1])
+            found, missing = dev_sources.decisions(args.repo, number, f"{title}\n{body}", load_operators(args.operators))
+            data["untrusted"].update(operator_decisions=found, decisions_not_found=missing)
+        print(f"input: {dev_sources.check_size(data)} bytes with the sources, without an earlier draft")
     write_json(args.input, data)
     if args.meta_out:
         dev = data["developer"]
