@@ -58,6 +58,14 @@ class Table(unittest.TestCase):
         for reason in G.ERRORS:
             self.assertEqual(self.row({**weak, "status": "not_measured", "reason": reason}), (False, "check.error", False))
 
+    def test_gaps_count_only_for_code_found_in_git(self):
+        for mine, existing, neither, passed in ((5, 0, 5, True), (49, 0, 51, False), (29, 0, 21, True), (9, 0, 41, False), (6, 4, 2, True), (6, 4, 3, False), (5, 4, 0, False)):
+            with self.subTest(mine=mine, existing=existing, neither=neither):
+                counts = scored(both=mine, existing=existing, neither=neither)
+                self.assertEqual(self.row(result(changed=counts, source="changes", changes=["c" * 40], functions=[])),
+                                 (True, None, False) if passed else (False, "gate.below_threshold", False))
+                self.assertEqual(self.row(result(handlers=counts))[0], mine >= 1.5 * existing)                     # with a line they stay outside
+
     def test_shared_functions_only(self):
         self.assertEqual(self.row(result(handlers=scored(existing=5), shared=scored(existing=5))), (True, None, True))
         self.assertEqual(self.row(result(handlers=scored(existing=5), own=scored(both=1), shared=scored(existing=5))), (False, "gate.below_threshold", False))
@@ -101,6 +109,15 @@ class Files(unittest.TestCase):
         self.assertIn(G.LIMIT, text)
         self.assertIn("| **Narrow:** handlers and own functions | 1 of 4 (25%) |", text)
         self.assertNotIn("blocks nothing", text)
+
+    def test_a_pr_with_many_gaps(self):
+        kw = {"source": "changes", "changes": ["c" * 40], "functions": [], "operations": [], "not_found": [], "unknown": [], "not_cited": [], "setup": []}
+        check, text = self.run_gate(result(changed=scored(both=9, neither=41), **kw))
+        self.assertEqual((check["conclusion"], self.block(check)["codes"]), ("failure", ["gate.below_threshold"]))
+        self.assertIn("**Failed.** These tests catch 9 of 9 broken versions (100%) that any API test catches, and 9 of all 50 (18%). At least 50% of all are needed.", text)
+        self.assertIn("| **The same, with the gaps counted** | 9 of 50 (18%) |", text)
+        self.assertIn("**Passed.** These tests catch 29 of 29 broken versions (100%) that any API test catches, and 29 of all 50 (58%). At least 60% and 50% are needed.",
+                      self.run_gate(result(changed=scored(both=29, neither=21), **kw))[1])
 
     def test_a_marked_pr_says_so_first(self):
         check, text = self.run_gate(result(handlers=scored(both=4), source="citations", why="missing"))

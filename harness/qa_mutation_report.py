@@ -249,7 +249,7 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
             made, (units, left_out) = tied, scope.changed_units(graph, lines, plumbing)
             under_test(units, left_out)
             wrote = {s for numbers in lines.values() for s in numbers.values()}
-            result.update(source="changes", why=None, unknown=[], setup=[], not_cited=[], unreadable=unreadable, changes=sorted(wrote)[:scope.MAX_CHANGES],
+            result.update(source="changes", why=result["why"] if result["why"] in scope.UNUSABLE else None, setup=[], not_cited=[], unreadable=unreadable, changes=sorted(wrote)[:scope.MAX_CHANGES],
                           acs_without_change=[a for a in ticket["acs"] if not wrote & set(built.get(a, ()))])
         else:
             if result["why"] in ("missing", "empty") and ticket["acs"]:
@@ -323,7 +323,7 @@ def checked(r):
                          "groups", "missed", "functions", "left_out", "unresolved", "files_left_out", "seconds", "timeouts", "changes",
                          "acs_without_change", "unreadable", "unit"} and r["version"] == 4
               and (r["status"] == "measured" and r["reason"] is None or r["status"] == "not_measured" and r["reason"] in REASONS)
-              and (r["source"] in ("ticket", "changes") and r["why"] is None or r["source"] == "citations" and r["why"] in scope.LINE_REASONS)
+              and (r["source"] in ("ticket", "changes") and r["why"] is None or r["source"] == "changes" and r["why"] in scope.UNUSABLE or r["source"] == "citations" and r["why"] in scope.LINE_REASONS)
               and all(names(r[k]) for k in ("operations", "not_found", "unknown", "not_cited", "setup"))
               and all(isinstance(r[k], list) and len(r[k]) <= cap and all(text(x, p) for x in r[k])
                       for k, cap, p in (("changes", scope.MAX_CHANGES, SHA_RE), ("acs_without_change", scope.MAX_ACS, AC_RE),
@@ -357,6 +357,13 @@ def share(r, groups):
     return f"{mine} of {total} ({100 * mine // total if total else 0}%)"
 
 
+def share_of_all(r):
+    """`7 of 12 (58%)` over all scored mutants, those that nobody catches included."""
+    sums = {o: sum(c[o] for c in r["groups"].values()) for o in OUTCOMES}
+    mine, every = sums["new_only"] + sums["both"], sum(sums.values())
+    return f"{mine} of {every} ({100 * mine // every}%)"
+
+
 def minutes(seconds):
     return f"{seconds // 60} min {seconds % 60} s"
 
@@ -382,10 +389,10 @@ def body(r, pr, head, staff, run_url=""):
     if r["status"] == "measured":
         narrow, wide = share(r, scope.NARROW), share(r, scope.GROUPS)
         out += ["| Share caught by this PR's tests | |", "| --- | --- |",
-                *([f"| **Code that was built for this ticket** | {wide} |"] if changed else
+                *([f"| **Code that was built for this ticket** | {wide} |", f"| **The same, with the gaps counted** | {share_of_all(r)} |"] if changed else
                   [f"| **Narrow:** handlers and own functions | {narrow or 'not measured: no mutant in them ran'} |",
                    f"| **Wide:** shared functions too | {wide} |"]), "",
-                "The total is what these tests or the existing ones catch. A low share can still be a good PR when existing "
+                f"The {'first ' if changed else ''}total is what these tests or the existing ones catch. A low share can still be a good PR when existing "
                 "tests already cover the operation, and it is near 100% when the operation had no tests before.", "",
                 "| Broken versions | This PR only | Both | Existing only | Nobody (gaps) | Scored | Possible |",
                 "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -412,6 +419,8 @@ def body(r, pr, head, staff, run_url=""):
     elif changed:
         out += ["**Code under test:** the lines that these merged changes wrote for the ticket's criteria, from git: " + ", ".join(r["changes"])
                 + f". Only breaks that the Developer's {r['unit']['tests']} unit tests for these criteria catch are scored; {r['unit']['untied']} others were left out."]
+        if r["why"]:
+            out += [f"- The ticket's `Operations under test:` line wasn't used: {scope.LINE_REASONS[r['why']]}."]
         if r["unit"]["failed"]:
             out += [f"- {r['unit']['failed']} unit test file(s) fail on the unbroken code here, so they tie nothing."]
         if r["acs_without_change"]:

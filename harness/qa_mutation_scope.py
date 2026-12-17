@@ -71,6 +71,10 @@ LEFT_OUT = {"generated": "generated code", "protected": "protected path", "plumb
 
 # ---- 1. the ticket's line ---------------------------------------------------------------------
 
+# The ticket has a line, and it can't be used. The report says so whatever the script measures instead.
+UNUSABLE = ("empty", "malformed", "repeated", "unknown")
+
+
 def parse_line(text):
     """([operation IDs], None), or ([], reason)."""
     lines = [x for x in re.split(r"\r\n|\r|\n", text) if LINE_LIKE_RE.match(x)]

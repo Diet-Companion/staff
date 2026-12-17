@@ -217,6 +217,12 @@ class Measure(ReportCase):
                      "| Changed code | 0 | 1 | 0 | 0 | 1 | 1 |", "so their code isn't measured: `REQ-001/AC-009`."):
             self.assertIn(part, text)
         self.assertNotIn("| Handlers |", text)
+        self.assertNotIn("wasn't used", text)
+        for line, unknown in (({"reason": "malformed"}, []), ({"reason": None, "operations": ["nope"]}, ["nope"])):       # a line with a mistake
+            self.git("reset", "-q", "--hard", self.base)
+            r = self.measure({NEW: NEW_TEST}, runs, ticket={**ticket, **line}, made=[key(11)])
+            self.assertEqual((r["source"], r["why"], r["unknown"]), ("changes", line["reason"] or "unknown", unknown))
+            self.assertIn(f"line wasn't used: {scope.LINE_REASONS[r['why']]}.", render(r))
         self.git("reset", "-q", "--hard", self.base)                                       # an operator's line still wins
         self.assertEqual(self.measure({NEW: NEW_TEST}, runs, ticket={**ticket, "operations": ["listMeals"], "reason": None})["source"], "ticket")
 
@@ -372,7 +378,7 @@ class Render(unittest.TestCase):
                   bad(source="citations"), bad(source="citations", why=["missing"]), bad(files_left_out=True), bad(seconds={"new": 1}), bad(seconds={"unit": 0, "new": 1, "existing": "1"}), bad(unit={}),
                   bad(unit={"tests": -1, "failed": 0, "untied": 0}),
                   *(bad(**{k: v}) for k in ("operations", "not_found", "unknown", "not_cited", "setup") for v in (["a b"], "x", ["a"] * 51, [1], ["a\n"])),
-                  bad(changes=["c" * 40]), bad(source="changes"), bad(source="changes", changes=["main"]), bad(acs_without_change=["REQ-001/AC-001"]),
+                  bad(changes=["c" * 40]), bad(source="changes"), bad(source="changes", changes=["main"]), bad(source="changes", changes=["c" * 40], why="missing"), bad(acs_without_change=["REQ-001/AC-001"]),
                   bad(unreadable=[SOURCE]), bad(source="changes", changes=["c" * 40], unreadable=["a`b"]),
                   bad(source="changes", changes=["c" * 40], acs_without_change=["AC-001"]), bad(groups={}), bad(groups={**groups, "own": outcomes(1, 0, 0, 0, 1)}), bad(groups={**groups, "own": outcomes(-1, 0, 0, 0, 1, 1)}),
                   bad(groups={**groups, "own": outcomes(True, 0, 0, 0, 1, 1)}), bad(groups={**groups, "own": outcomes(2, 0, 0, 0, 1, 1)}),
