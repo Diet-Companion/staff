@@ -13,7 +13,7 @@ from helpers import FIXTURES, STAFF, run_cli
 from code_map import load_code_map
 from common import HarnessError
 from contract import load_operators
-from dev_diff_check import MARKER, flag_id, run_check, summary
+from dev_diff_check import MARKER, flag_id, own_block, run_check, summary
 
 MAP_SCHEMA = os.path.join(STAFF, "plugins", "staff-engineering", "schemas", "code-map.schema.json")
 MAP_PATH = os.path.join(FIXTURES, "developer", "code-map-diet-companion.yml")
@@ -38,6 +38,20 @@ describe('meals', () => {
   it('sums totals', () => {
     expect(totals([{ kcal: 1 }, { kcal: 2 }])).toBe(3);
     expect(totals([])).toBe(0);
+  });
+});
+"""
+HELPER = """
+function expectMeal(m) {
+  expect(m.kcal).toBeGreaterThan(0);
+  expect(m.name).toBe('x');
+}
+"""
+ADDED = """
+describe('more meals', () => {
+  // cites: REQ-001/AC-003
+  it('is new', () => {
+  expect(1).toBe(1);
   });
 });
 """
@@ -177,6 +191,49 @@ class TestsTest(DiffCheckCase):
                              "    expect(totals([])).toBe(0);\n    expect(totals([{ kcal: 5 }])).toBe(5);\n")
         result = self.check({TEST_FILE: text + "\nit('is new', () => {\n  expect(1).toBe(1);\n});\n"})
         self.assertEqual(result["flags"], [])
+
+    def with_helper(self, cites="  // cites: REQ-001/AC-002\n"):
+        """A base file whose last test is followed by a helper with two assertion lines."""
+        text = TESTS.replace("  it('sums totals'", f"{cites}  it('sums totals'") + HELPER
+        self.base = self.commit({TEST_FILE: text})
+        return text
+
+    def test_a_test_added_above_a_helper_does_not_shrink_the_test_before_it(self):
+        for cites in ("  // cites: REQ-001/AC-002\n", ""):
+            with self.subTest(cites=cites):
+                self.setUp()
+                text = self.with_helper(cites)
+                self.assertEqual(self.check({TEST_FILE: text.replace(HELPER, ADDED + HELPER)})["flags"], [])
+
+    def test_a_real_loss_is_still_flagged_when_a_test_is_added_above_a_helper(self):
+        own, helper = "    expect(totals([])).toBe(0);\n", "  expect(m.name).toBe('x');\n"
+        added = ADDED + HELPER
+        split = "  });\n\n  it('sums nothing', () => {\n"
+        cases = {
+            "the test loses an assertion": lambda t: t.replace(own, "").replace(HELPER, added),
+            "the test's assertion moves to the new test":
+                lambda t: t.replace(own, "").replace(HELPER, ADDED.replace("  expect(1).toBe(1);\n", own) + HELPER),
+            "a new test splits the test": lambda t: t.replace(own, split + own),
+            "the helper loses an assertion": lambda t: t.replace(HELPER, added).replace(helper, ""),
+            "the helper's assertion is weakened":
+                lambda t: t.replace(HELPER, added).replace(helper, "  expect(m.name).toBeDefined();\n"),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                text = self.with_helper()
+                self.assertEqual([(f["check"], f["element"]) for f in self.check({TEST_FILE: change(text)})["flags"]],
+                                 [("assertion_shrunk", f"{TEST_FILE}::sums totals")])
+
+    def test_own_block(self):
+        self.assertEqual(own_block(["  it('a', () => {", "    x({", "    });", "  });", "});"]),
+                         ["  it('a', () => {", "    x({", "    });", "  });"])
+        self.assertEqual(own_block(["it(", "  'a',", "  () => {", "    x();", "  },", ");", "y();"])[-1], ");")
+        for name, span in {"no closing line": ["it('a', () => {", "  x();"],
+                           "python": ["def test_a(", "    tmp,", "):", "    assert tmp", "", "def helper():"],
+                           "a multi-line string": ["it('a', () => {", "  x(`", "});", "`);", "});"]}.items():
+            with self.subTest(name):
+                self.assertIsNone(own_block(span))
 
     def test_parametrised_file_falls_back_to_net_assertion_count(self):
         path = "backend/src/meals/double.test.ts"

@@ -23,6 +23,10 @@ Interpretations and deferrals:
     name (parametrised: `.each`, `.for`, `%s`, `$x`, `${…}`), or when two tests share a name.
   - A changed assertion line in a cited test raises no flag here: S-QA-040's cited-value lint
     judges it (S-DEV-028). That lint isn't part of this script.
+  - A test's span runs to the next `test_decl` line (S-DEV-045), so it also holds helpers below the
+    test. A new test added between the two cuts the span, and the helpers' assertion lines leave
+    it. `assertion_shrunk` isn't raised then: the test's own block is identical in base and head,
+    and the file lost no assertion line. With no closing line found, the flag stays.
   - `generated` paths (S-DEV-043): an output change is blocked unless one of its generator's
     inputs changed in the same diff. TODO: re-run the generator with the base declaration and
     the head's inputs and compare byte for byte. Generators are never run here.
@@ -70,6 +74,7 @@ PARAM_DECL = re.compile(r"\.(each|for)\b")
 PARAM_NAME = re.compile(r"%[sdifjoOp#%]|\$\{|\$[A-Za-z_]")
 SIGNOFF_RE = re.compile(r"^[ \t]*/signoff\b(.*)$", re.M)
 FLAG_ID_RE = re.compile(r"\bDIFF-[0-9a-f]{12}\b")
+CLOSING_LINE = re.compile(r"^\s*[})\]]+[)\s;,]*$")  # only closing brackets: `});`, not `):` or `}) => {`
 PREAMBLE = "(before the first test)"
 
 
@@ -286,8 +291,21 @@ def cite_tokens(line):
     return out
 
 
+def own_block(span):
+    """A test's own lines, from its declaration to its closing line, or None when that isn't clear.
+
+    The closing line holds only closing brackets, indented no deeper than the declaration. A stack
+    that closes its tests another way (Python) always gets None, so its flags stay."""
+    indent = len(span[0]) - len(span[0].lstrip())
+    for i, line in enumerate(span[1:], 1):
+        if CLOSING_LINE.match(line) and len(line) - len(line.lstrip()) <= indent:
+            block = [x.rstrip() for x in span[:i + 1]]
+            return None if "".join(block).count("`") % 2 else block  # inside a multi-line string
+    return None
+
+
 def parse_tests(file, lines, pats):
-    """{test ID: {cites, asserts}} for one version of a test file, or None when S-DEV-045 falls back.
+    """{test ID: {cites, asserts, block}} for one version of a test file, or None when S-DEV-045 falls back.
 
     A test spans from its test_decl line to the next one. An assertion line belongs to the span
     that holds it; the lines above the first test form a preamble entry. A `cites:` token belongs
@@ -311,7 +329,8 @@ def parse_tests(file, lines, pats):
     for n, (i, name) in enumerate(decls):
         end = starts[n + 1] if n + 1 < len(starts) else len(lines)
         bounds.append((f"{file}::{name}", i, end, frozenset(cites[i])))
-    return {tid: {"cites": cited, "asserts": [x.strip() for x in lines[a:b] if first_match(pats["assertion"], x)]}
+    return {tid: {"cites": cited, "asserts": [x.strip() for x in lines[a:b] if first_match(pats["assertion"], x)],
+                  "block": None if tid.endswith("::" + PREAMBLE) else own_block(lines[a:b])}
             for tid, a, b, cited in bounds}
 
 
@@ -347,6 +366,7 @@ def check_tests(res, file, old_lines, new_lines, pats, kind):
             res.flag("assertion_net_decrease", file, f"{file}#{b}->{h}",
                      f"the file's net assertion lines drop from {b} to {h} (test IDs not derivable)")
         return
+    file_lost = assertion_lines(old_lines, pats) - assertion_lines(new_lines, pats)
     for tid, t in base.items():
         h = head.get(tid)
         preamble = tid.endswith("::" + PREAMBLE)
@@ -356,6 +376,8 @@ def check_tests(res, file, old_lines, new_lines, pats, kind):
             continue
         h = h or {"asserts": []}
         if len(h["asserts"]) < len(t["asserts"]):
+            if t["block"] and t["block"] == h.get("block") and not file_lost:
+                continue  # only the span was cut, by a test added below this one
             res.flag("assertion_shrunk", file, tid,
                      f"the test's assertion lines drop from {len(t['asserts'])} to {len(h['asserts'])}")
         elif not t["cites"] and Counter(t["asserts"]) - Counter(h["asserts"]):
