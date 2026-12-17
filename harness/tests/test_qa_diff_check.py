@@ -83,6 +83,21 @@ it("rejects an empty meal", async () => {
 """
 
 
+# A helper below the last test, with two assertions, and a test added above it.
+HELPER = """
+function expectMeal(m) {
+  expect(m.kcal).toBe(100);
+  expect(m.name).toBe("x");
+}
+"""
+ADDED = """
+// cites: R-001
+it("is new", async () => {
+  expect(400).toBe(400);
+});
+"""
+
+
 class QaDiffCase(unittest.TestCase):
     def setUp(self):
         self.repo = tempfile.mkdtemp()
@@ -187,6 +202,42 @@ class Assertions(QaDiffCase):
 
     def test_a_changed_assertion_in_an_uncited_test_is_flagged(self):
         self.assertEqual(self.codes(self.edited(("toHaveLength(2)", "toHaveLength(3)")))[0], ["assertion.uncited_changed"])
+
+    def test_a_test_added_above_a_helper_is_not_a_removal(self):
+        for cites in ("  // cites: IF-001@2.0.0#oldMeal\n", "  // characterization\n"):
+            with self.subTest(cites=cites):
+                self.setUp()
+                tests = TESTS.replace("  // cites: IF-001@2.0.0#oldMeal\n", cites)
+                self.base = self.commit({FILE: tests + HELPER})
+                self.assertClean(self.check({FILE: tests + ADDED + HELPER}))
+
+    def test_a_real_loss_is_flagged_when_a_test_is_added_above_a_helper(self):
+        own, name = "    expect(2).toBe(2);\n", '  expect(m.name).toBe("x");\n'
+        with_name = ADDED.replace("  expect(400).toBe(400);\n", name)
+        multi = HELPER.replace("expect(m.kcal).toBe(100);", "expect(m).toEqual({\n    kcal: 100,\n  });")
+        cases = {
+            "the test loses its assertion": (HELPER, TESTS.replace(own, "") + ADDED + HELPER, "assertion.line_removed"),
+            "its assertion moves to the new test":
+                (HELPER, TESTS.replace(own, "") + ADDED.replace("  expect(400).toBe(400);\n", own) + HELPER, "assertion.line_removed"),
+            "a new test splits the test":
+                (HELPER, TESTS.replace(own, '  });\n\n  // cites: R-001\n  it("is new", async () => {\n' + own) + HELPER, "assertion.line_removed"),
+            "the helper loses an assertion": (HELPER, TESTS + ADDED + HELPER.replace(name, ""), "assertion.line_removed"),
+            "the new test holds the line the helper loses": (HELPER, TESTS + with_name + HELPER.replace(name, ""), "assertion.line_removed"),
+            "a value inside the helper's assertion changes":
+                (multi, TESTS + ADDED + multi.replace("kcal: 100", "kcal: 90"), "assertion.line_removed"),
+        }
+        for case, (helper, head, code) in cases.items():
+            with self.subTest(case):
+                self.setUp()
+                self.base = self.commit({FILE: TESTS + helper})
+                self.assertIn(code, self.codes(self.check({FILE: head}))[0])
+
+    def test_a_bracket_in_a_string_does_not_close_a_test(self):
+        text = TESTS.replace("    expect(2).toBe(2);\n", "    const s = `\n  });\n`;\n    expect(s).toBe(2);\n")
+        self.base = self.commit({FILE: text + HELPER})
+        self.assertClean(self.check({FILE: text + ADDED + HELPER}))
+        moved = text.replace("    expect(s).toBe(2);\n  });\n", '  });\n\n  // cites: R-001\n  it("is new", async () => {\n    expect(s).toBe(2);\n  });\n')
+        self.assertIn("assertion.line_removed", self.codes(self.check({FILE: moved + HELPER}))[0])
 
     def test_a_second_identical_removal_needs_its_own_sign_off(self):
         twice = TESTS.replace("    expect(1).toBe(1);\n", "    expect(1).toBe(1);\n" * 3)

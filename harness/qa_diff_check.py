@@ -17,6 +17,9 @@ Interpretations and deferrals. Each one flags or blocks more than the rule asks,
     blanked out first, so a commented-out assertion or test counts as removed.
   - A removed assertion is paired with an added one in the same test that has the same subject, the text
     before the matcher. Unpaired, it is `assertion.line_removed`.
+  - A test's span runs to the next declaration, so it also holds helpers below the test. A new test added
+    between the two cuts the span. The assertions that leave it then aren't flagged, under the conditions of
+    dev_diff_check.py: the test's own block is identical in base and head, and the file lost no assertion.
   - The cited-value lint has no exception yet for a value that follows a re-pointed source (S-QA-009): every
     changed value in a cited test is flagged.
   - A changed `const` or `let` whose name an assertion uses counts as a changed expected value. A value that
@@ -52,7 +55,7 @@ from common import HarnessError, current_version, run_main, write_json
 from contract import load_operators
 from dev_bundle import load_truth
 from dev_diff_check import (blob, changed_files, cite_tokens, file_hunks, first_match, git, hunk_elements, load_comments,
-                            merge_base, rx, short_hash, signoffs, test_name, text_lines)
+                            merge_base, own_block, removes_assertion, rx, short_hash, signoffs, test_name, text_lines)
 from render_comment import esc
 from test_map import is_test_file, layer_entry, load_test_map, writable
 from validate_output import CITE_TOKEN, cite_live, forbidden
@@ -203,7 +206,9 @@ class TestFile:
                 "defect": any(DEFECT_RE.search(x) for x in above),
                 "asserts": statements(self.code, self.skel, i, end, pats["assertion"])}
             body = self.skel[i:end]
+            own = own_block(body)              # found in the skeleton: a bracket in a string closes nothing
             test = self.tests[f"{path}::{name}" if self.derivable else f"{path}#{n}"]
+            test["block"] = [x.rstrip() for x in raw[i:i + len(own)]] if own else None
             test["xfail"] = test["xfail"] or any(FAILS_OPTION.search(x) for x in body)
             test["skipped"] = test["skipped"] or any(SKIP_OPTION.search(x) for x in body)
         self.preamble = statements(self.code, self.skel, 0, starts[0] if starts else len(self.code), pats["assertion"])
@@ -332,10 +337,11 @@ def check_conventions(res, file, tid, test):
         res.block("conventions.cites_missing", file, tid, f"a new test (line {test['line']}) has no `cites:` or `characterization` comment above it")
 
 
-def check_test_file(res, file, old_raw, new_raw, pats, entry, truth):
+def check_test_file(res, file, old_raw, new_raw, hunks, pats, entry, truth):
     old, new = TestFile(file, old_raw, pats), TestFile(file, new_raw, pats)
     stack = entry.get("stack")
     if old.derivable and new.derivable:
+        lost = removes_assertion(hunks, pats) or Counter(old.all_asserts()) - Counter(new.all_asserts())
         for tid, t in old.tests.items():
             h = new.tests.get(tid)
             if h is None:
@@ -345,6 +351,8 @@ def check_test_file(res, file, old_raw, new_raw, pats, entry, truth):
                 res.flag("assertion.test_removed", file, f"{tid}|{','.join(sorted(h['cites']))}", "the test's citations change")
             if t["labelled"] and not h["labelled"] and not h["cites"]:
                 check_conventions(res, file, tid, h)
+            if t["block"] and t["block"] == h["block"] and not lost:
+                continue                       # at most its span was cut, by a test added below it
             compare_assertions(res, file, tid, t["asserts"], h["asserts"], bool(t["cites"]), entry)
         for tid, h in new.tests.items():
             check_markers(res, file, tid, h, old.tests.get(tid), stack)
@@ -436,7 +444,8 @@ def run_check(repo, base, head, test_map, code_map, truth, operators, comments, 
                 continue
             if ch["new"] and not is_test_file(ch["new"], entry):      # renamed to a name the runner doesn't match
                 new_lines = []
-            check_test_file(res, ch["new"] or ch["old"], old_lines, new_lines, pats, entry, truth)
+            check_test_file(res, ch["new"] or ch["old"], old_lines, new_lines, file_hunks(repo, mb, head, ch),
+                            pats, entry, truth)
         elif ch["old"]:
             check_support(res, ch, None if binary else file_hunks(repo, mb, head, ch), new_bytes, entry)
     signed = signoffs(comments, operators, FLAG_ID_RE)

@@ -215,6 +215,9 @@ class TestsTest(DiffCheckCase):
                 lambda t: t.replace(own, "").replace(HELPER, ADDED.replace("  expect(1).toBe(1);\n", own) + HELPER),
             "a new test splits the test": lambda t: t.replace(own, split + own),
             "the helper loses an assertion": lambda t: t.replace(HELPER, added).replace(helper, ""),
+            "the new test holds the line the helper loses":
+                lambda t: t.replace(helper, "").replace(HELPER.replace(helper, ""),
+                                                        ADDED.replace("  expect(1).toBe(1);\n", helper) + HELPER.replace(helper, "")),
             "the helper's assertion is weakened":
                 lambda t: t.replace(HELPER, added).replace(helper, "  expect(m.name).toBeDefined();\n"),
         }
