@@ -116,7 +116,7 @@ def vitest_config(include, exclude=()):
             "});\n")
 
 
-def stryker_config(mutate, report):
+def stryker_config(mutate, report, timeout_ms=TEST_TIMEOUT_MS):
     return {
         "testRunner": "vitest",
         "plugins": ["@stryker-mutator/vitest-runner"],
@@ -126,7 +126,7 @@ def stryker_config(mutate, report):
         "reporters": ["json"],
         "jsonReporter": {"fileName": report},
         "concurrency": CONCURRENCY,
-        "timeoutMS": TEST_TIMEOUT_MS,
+        "timeoutMS": timeout_ms,
         "tempDirName": ".staff-stryker-tmp",
         "cleanTempDir": "always",
         "disableTypeChecks": True,

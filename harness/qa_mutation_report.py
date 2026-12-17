@@ -147,7 +147,7 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
     result = {"version": 3, "status": "not_measured", "reason": None, "source": ops["source"], "why": ops["why"],
               "operations": [], "not_found": [], **{k: ops[k][:scope.MAX_OPERATIONS] for k in ("unknown", "not_cited", "setup")},
               "groups": {g: dict.fromkeys(COUNTS, 0) for g in scope.GROUPS}, "missed": [], "functions": [], "left_out": [],
-              "unresolved": [], "files_left_out": 0, "seconds": {"existing": 0, "new": 0}}
+              "unresolved": [], "files_left_out": 0, "seconds": {"existing": 0, "new": 0}, "timeouts": {"existing": 0, "new": 0}}
 
     def stop(reason):
         return {**result, "reason": reason}
@@ -195,6 +195,7 @@ def measure(repo, base, head, code_map, test_map, work, area="system", layer="ap
             out = box.run(name, patterns, scored, include, left, **files) if left > 0 else (None, None)
             result["seconds"][name] = round(time.monotonic() - began)
             left -= time.monotonic() - began
+            result["timeouts"][name] = sum(1 for s in (out[1] or {}).values() if s == "Timeout")
             return out
         # The existing tests first, as they are on the base, so their result is taken before the PR's code starts.
         existing = None
@@ -246,7 +247,7 @@ def checked(r):
     function = {**place, "name": lambda v: text(v, NAME_RE)}
     try:
         ok = (set(r) == {"version", "status", "reason", "source", "why", "operations", "not_found", "unknown", "not_cited", "setup",
-                         "groups", "missed", "functions", "left_out", "unresolved", "files_left_out", "seconds"} and r["version"] == 3
+                         "groups", "missed", "functions", "left_out", "unresolved", "files_left_out", "seconds", "timeouts"} and r["version"] == 3
               and (r["status"] == "measured" and r["reason"] is None or r["status"] == "not_measured" and r["reason"] in REASONS)
               and (r["source"] == "ticket" and r["why"] is None or r["source"] == "citations" and r["why"] in scope.LINE_REASONS)
               and all(names(r[k]) for k in ("operations", "not_found", "unknown", "not_cited", "setup"))
@@ -259,7 +260,7 @@ def checked(r):
               and rows(r["functions"], MAX_FUNCTIONS, {**function, "group": lambda v: v in ("own", "shared"), "routes": whole})
               and rows(r["left_out"], MAX_FUNCTIONS, {**function, "reason": lambda v: v in scope.LEFT_OUT})
               and rows(r["unresolved"], MAX_LISTED, place) and whole(r["files_left_out"])
-              and set(r["seconds"]) == {"existing", "new"} and all(whole(v) for v in r["seconds"].values()))
+              and all(set(r[k]) == {"existing", "new"} and all(whole(v) for v in r[k].values()) for k in ("seconds", "timeouts")))
     except (AttributeError, KeyError, TypeError):
         ok = False
     if not ok:
@@ -315,6 +316,9 @@ def render(r, pr, head, staff, run_url=""):
     if any(r["seconds"].values()):
         out += [f"**Time:** {minutes(r['seconds']['existing'])} for the existing tests and {minutes(r['seconds']['new'])} for this PR's, "
                 f"of {GATE_CAP // 60} minutes for both.", ""]
+    if any(r["timeouts"].values()):
+        out += [f"**Timed out:** {r['timeouts']['existing']} of the broken versions with the existing tests and {r['timeouts']['new']} with this PR's. "
+                "They count as caught, so check them when there are many.", ""]
     if r["files_left_out"]:
         out += [f"{r['files_left_out']} test file(s) left out, because a test in them fails on the unbroken code.", ""]
     if r["reason"] == "no_tests":

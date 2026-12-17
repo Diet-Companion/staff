@@ -28,6 +28,10 @@ from model_container import ISOLATED, PROXY_PORT, UID, SetupError, available, do
 POSTGRES_IMAGE = "postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"      # 17-alpine
 DATABASE_URL = "postgres://sandbox@127.0.0.1:5432/sandbox_test"
 BUILD_S = 900                       # seconds per install or build command, outside the gate's time limit
+# The tool counts a mutant that reaches its time limit as caught (S-QA-049). One that no test notices runs every test that
+# covers it, so with a short limit a slow machine turned missed mutants into caught ones (measured 2026-12-17, 10 s and one
+# CPU). This limit is for mutants that never end.
+MUTANT_TIMEOUT_MS = 180_000
 MAX_FILE = 64 * 1024 * 1024         # bytes of a file taken out of a container
 NO_PRIVILEGE = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--ipc", "private"]
 LOCKED = ["--init", "--user", UID, *NO_PRIVILEGE, "--memory", "10g", "--memory-swap", "10g", "--pids-limit", "2048"]
@@ -173,7 +177,7 @@ class Sandbox:
         box, db = f"{self.tag}-{side}", f"{self.tag}-{side}-db"
         end = time.monotonic() + timeout
         job = {"include": sorted(include), "vitest": mutation.vitest_config(["@include"])}
-        files = {"job.json": json.dumps(job).encode(), "stryker.json": json.dumps(mutation.stryker_config(patterns, "/out/mutation.json")).encode()}
+        files = {"job.json": json.dumps(job).encode(), "stryker.json": json.dumps(mutation.stryker_config(patterns, "/out/mutation.json", MUTANT_TIMEOUT_MS)).encode()}
         try:
             docker("run", "--detach", "--name", db, *DATABASE, available(POSTGRES_IMAGE))
             docker("run", "--detach", "--name", box, "--network", f"container:{db}", "--env", f"DATABASE_URL={DATABASE_URL}", "--env", "CI=true",

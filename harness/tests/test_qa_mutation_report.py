@@ -118,7 +118,7 @@ class Measure(ReportCase):
         self.assertEqual(self.calls["new"]["mutate"], [f"{SOURCE}:3:0-3:5", f"{SOURCE}:4:0-4:5", f"{SOURCE}:5:0-5:5", f"{SOURCE}:5:8-5:13"])
         self.assertEqual(self.calls["existing"]["mutate"], self.calls["new"]["mutate"])
         self.assertLess(self.calls["new"]["timeout"], self.calls["existing"]["timeout"])     # one limit for both
-        self.assertEqual(r["seconds"], {"existing": 1, "new": 1})
+        self.assertEqual((r["seconds"], r["timeouts"]), ({"existing": 1, "new": 1}, {"existing": 0, "new": 1}))
 
     def test_the_pr_reaches_its_own_container_only(self):
         changed, helper = TESTS.replace("toHaveLength(2)", "toHaveLength(3)"), "tests/api/support/x.ts"
@@ -248,7 +248,8 @@ class Render(unittest.TestCase):
               "missed": [{"file": SOURCE, "line": 5, "mutator": "StringLiteral", "replacement": "[x](http://evil) | @you", "group": "own", "caught_by_existing": True}],
               "functions": [{"name": "Store.#sum", "file": HELPERS, "line": 3, "group": "shared", "routes": 7}],
               "left_out": [{"name": "sendError", "file": HELPERS, "line": 9, "reason": "plumbing"}],
-              "unresolved": [{"file": SOURCE, "line": 20}], "files_left_out": 1, "seconds": {"existing": 125, "new": 59}}
+              "unresolved": [{"file": SOURCE, "line": 20}], "files_left_out": 1, "seconds": {"existing": 125, "new": 59},
+              "timeouts": {"existing": 0, "new": 0}}
 
     def test_the_comment(self):
         text = render(self.RESULT, "https://github.com/o/r/actions/runs/1")
@@ -262,6 +263,11 @@ class Render(unittest.TestCase):
             self.assertIn(part, text)
         self.assertNotIn("[x](http", text)
         self.assertNotIn("@you", text)
+
+    def test_timeouts_show_when_there_are_any(self):
+        self.assertNotIn("Timed out", render(self.RESULT))
+        self.assertIn("**Timed out:** 3 of the broken versions with the existing tests and 0 with this PR's.",
+                      render({**self.RESULT, "timeouts": {"existing": 3, "new": 0}}))
 
     def test_a_fallback_says_why_and_that_it_does_not_count(self):
         for why, words in scope.LINE_REASONS.items():
