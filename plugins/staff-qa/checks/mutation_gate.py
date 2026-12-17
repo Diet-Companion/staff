@@ -12,7 +12,8 @@ The first row that fits decides:
   there was nothing to measure                                   passes   "not measured"
   a fallback PR, or one that is or was based on a product PR      passes   marked: the human judges the tests
   mutants in shared functions and none in own functions          passes   marked
-  narrow share of at least THRESHOLD percent                     passes
+  narrow share of at least THRESHOLD percent, and for code found
+  in git at least FLOOR percent of all scored mutants            passes
   anything else                                                  fails    gate.below_threshold
 
 CLI: mutation_gate.py --result FILE --based-on-product true|false --pr N --head SHA --staff SHA --run-id ID --run-url URL
@@ -31,6 +32,7 @@ from common import HarnessError, load_json, run_main, write_json  # noqa: E402
 
 CHECK = "staff/mutation-gate"
 THRESHOLD = 60                      # percent of the narrow share (docs/decisions.md 2026-12-15, starting value)
+FLOOR = 50                          # percent of all scored mutants, gaps included (docs/decisions.md 2026-12-17, starting value)
 ERRORS = ("build_failed", "unfinished", "no_green_tests")
 NOTHING = ("no_tests", "no_operation", "no_mutants")
 assert {*ERRORS, *NOTHING} == set(report.REASONS)
@@ -68,9 +70,16 @@ def decide(result, based_on_product=False):
     if not total:
         return verdict(False, "Neither these tests nor the existing ones catch any broken version of the operations under test.", "gate.below_threshold")
     share = f"These tests catch {mine} of {total} broken versions ({100 * mine // total}%)"
-    if 100 * mine >= THRESHOLD * total:
+    if 100 * mine < THRESHOLD * total:
+        return verdict(False, f"{share}, and at least {THRESHOLD}% are needed.", "gate.below_threshold")
+    if result["source"] != "changes":
         return verdict(True, f"{share}. At least {THRESHOLD}% are needed.")
-    return verdict(False, f"{share}, and at least {THRESHOLD}% are needed.", "gate.below_threshold")
+    # Only here: the Developer's unit tests catch every one of these mutants, so a gap isn't one that no test can catch.
+    every = total + sum(result["groups"][g]["neither"] for g in scope.NARROW)
+    floor = f"{share} that any API test catches, and {mine} of all {every} ({100 * mine // every}%)"
+    if 100 * mine >= FLOOR * every:
+        return verdict(True, f"{floor}. At least {THRESHOLD}% and {FLOOR}% are needed.")
+    return verdict(False, f"{floor}. At least {FLOOR}% of all are needed.", "gate.below_threshold")
 
 
 def check_run(v, head, run_id, pr):
