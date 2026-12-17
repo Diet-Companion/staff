@@ -26,7 +26,7 @@ Interpretations and deferrals:
   - A test's span runs to the next `test_decl` line (S-DEV-045), so it also holds helpers below the
     test. A new test added between the two cuts the span, and the helpers' assertion lines leave
     it. `assertion_shrunk` isn't raised then: the test's own block is identical in base and head,
-    and the file lost no assertion line. With no closing line found, the flag stays.
+    and the diff removes no assertion line from the file. With no closing line found, the flag stays.
   - `generated` paths (S-DEV-043): an output change is blocked unless one of its generator's
     inputs changed in the same diff. TODO: re-run the generator with the base declaration and
     the head's inputs and compare byte for byte. Generators are never run here.
@@ -304,6 +304,12 @@ def own_block(span):
     return None
 
 
+def removes_assertion(hunks, pats):
+    """True when the diff takes an assertion line out of the file, or moves one. Read from the diff and not
+    by comparing the two texts: an equal line in a new test doesn't stand in for the one that went."""
+    return any(first_match(pats["assertion"], x) for removed, _ in hunks for x in removed)
+
+
 def parse_tests(file, lines, pats):
     """{test ID: {cites, asserts, block}} for one version of a test file, or None when S-DEV-045 falls back.
 
@@ -338,7 +344,7 @@ def assertion_lines(lines, pats):
     return Counter(x.strip() for x in lines if first_match(pats["assertion"], x))
 
 
-def check_tests(res, file, old_lines, new_lines, pats, kind):
+def check_tests(res, file, old_lines, new_lines, hunks, pats, kind):
     """The test rules of S-DEV-018/-028 for one test file. Base IDs use the head path: the rename rewrite."""
     if not pats["assertion"]:
         raise HarnessError("code_map_invalid", f"a test file changes but its area has no assertion pattern ({file})")
@@ -366,7 +372,7 @@ def check_tests(res, file, old_lines, new_lines, pats, kind):
             res.flag("assertion_net_decrease", file, f"{file}#{b}->{h}",
                      f"the file's net assertion lines drop from {b} to {h} (test IDs not derivable)")
         return
-    file_lost = assertion_lines(old_lines, pats) - assertion_lines(new_lines, pats)
+    file_lost = removes_assertion(hunks, pats)
     for tid, t in base.items():
         h = head.get(tid)
         preamble = tid.endswith("::" + PREAMBLE)
@@ -550,7 +556,7 @@ def run_check(repo, base, head, code_map, operators, comments, pr=None, kind=Non
         if any("dependency_files" in classes[p] for p in paths):
             check_dependencies(res, ch, old_bytes, new_bytes, hunks)
         if not binary and any("unit_tests" in classes[p] for p in paths):
-            check_tests(res, file, old_lines, new_lines, pats, kind)
+            check_tests(res, file, old_lines, new_lines, hunks, pats, kind)
     check_generated(res, changes, classes, entries)
     check_declaration(res, pr)
 
