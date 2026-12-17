@@ -150,6 +150,13 @@ DEVELOPER_CONTRACT = """\
     say what blocks it in `decision_summary` and propose nothing.
   - `code_map_entry` is the area's `.staff/code.yml` entry (S-DEV-004): your path scope.
     Without it, propose no code (on `bootstrap`, draft `code_map` instead).
+  - `sources` (S-DEV-023), on a ready ticket, is copied from `main`: `product_core`, `agents_md`, the
+    ticket's `acs` in full, their `requirements`, the `rules` they cite and, on a fix, the ADR
+    `constraints` it names. It is complete: don't open those files again for them. `designs` lists
+    the ADRs and interface versions the ticket names, with the path to open.
+- **Operator decisions.** `untrusted.operator_decisions`, when present, holds the operator's comments that the
+  ticket cites from other tickets, and `decisions_not_found` the citations that led to none. Their `answers`
+  give the text of the options the operator picked.
 - **The workspace.** Your working directory is a private copy of the product repo at
   `main`, without its git history. It is truth: ready requirements, rules, the product
   core, accepted architecture. Edit and write files in it and nowhere else; an edit

@@ -62,6 +62,7 @@ Removing a testability marker line is a flagged diff. Where only a design change
 
 - You own the unit tests your change adds or changes in `unit_tests`. A `feature` or `fix` that changes logic adds or updates unit tests in the same change.
 - Each declared AC observable at unit level gets **at least one citing test**. The rest go in `untested_acs` with a reason (`other-layer` or `not-unit-observable`).
+- **Database test.** When your change reads data that the same request or message may have just written, also add a test on the real database, in the form `AGENTS.md` or the existing database tests show. An in-memory store can't show a read that runs outside the open transaction. Cover one request that writes and then reads, where the answer counts the write; and the same request with the write refused, where it doesn't. Your commands have no database, so you can't run it: say so in `decision_summary`. CI runs it on the PR.
 - QA owns independent test generation, the mutation gate, the CI healer, dedicated characterization suites and every test outside `unit_tests`. Mutation survivors on your PR are advisory input to your next run.
 - **Existing tests:** change one only when your declared source change retires or replaces the ID it cites (S-BA-010, S-ARCH-012), or when a refactor renamed, moved or re-signed the code under test and the assertions stay untouched. Any other failing test means the code or its source is wrong: fix the code, or stop when the test and the AC demand opposite results (`conflict`). **Never edit a test to make it pass.**
 

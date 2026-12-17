@@ -22,7 +22,7 @@ The fetch step redacts every tracker and connector fetch (S-BA-028). You never r
 
 | Agent | Always loaded | Retrieved on demand |
 | --- | --- | --- |
-| Developer | Product core; `AGENTS.md` for the touched stack; the area's `.staff/code.yml` entry; the product-PR schema; own learnings | The ticket; ready ACs and cited rules; IF versions, components and ADRs for the touched `code_paths`; code and tests; CI, conformance and mutation results; reviewer comments; this reference |
+| Developer | In the bundle: the ticket, its ACs, the rules they cite and the operator decisions it cites; the product core; the `AGENTS.md` files for the area; the area's `.staff/code.yml` entry. Also the product-PR schema and own learnings | IF versions, components and ADRs the ticket names or the touched `code_paths` cite; other ACs and rules; code and tests; CI, conformance and mutation results; reviewer comments; this reference |
 | `dev-upkeep` | `AGENTS.md`; the area's `.staff/code.yml` entry; own learnings | Lint, deprecation and dependency reports; package release notes (untrusted); code |
 
 On-demand items come from the fetched bundle and the checkout. A run that needs a ticket outside its bundle asks instead.
