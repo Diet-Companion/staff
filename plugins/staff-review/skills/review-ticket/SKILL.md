@@ -38,7 +38,7 @@ An interface gives `operations`, all of them by name, path and a short summary, 
 1. Read the whole input.
 2. **Take the ACs one at a time.** Write down for yourself what must be true when the AC holds: the data it needs, who acts, what is stored, what is sent, what is shown, in which order, and what must not happen.
 3. **Hold that against every constraint in `scope.adrs`**, one by one, then against the statements in `context.constraints`. Ask: can both hold at once? A constraint that forbids, caps, orders or fixes something the AC needs is a conflict, also when neither text names the other.
-4. **Then against the interfaces.** Find the operations the AC touches. Does an approved version carry every input and every result the AC needs? Enter the operations under `operations_checked`, or an empty list when it touches none.
+4. **Then against the interfaces.** Find the operations the AC touches. Does an approved version carry every input and every result the AC needs? Then check the other way round: every field the operation's response must carry, such as a required code, needs a value whose description fits what happens in the AC. When no value fits, or the only near one is described as meaning something else, the AC needs an interface element no approved version has. That is TR-1 `interface`, also when the AC never names the field and its outcome can be seen some other way. Enter the operations under `operations_checked`, or an empty list when it touches none.
 5. Compare the ticket's own text with the ACs, rules, designs and decisions: does it ask for more, less or something else?
 6. Compare the ACs with each other, and with the rules.
 7. Look at the code only when an AC may be impossible in the existing product.
