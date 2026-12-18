@@ -55,7 +55,7 @@
       "then": { "contains": { "properties": { "type": { "const": "adr" } }, "required": ["type"] }, "maxContains": 3 }
     },
     "spec_versions": {
-      "description": "The full spec of each new or changed interface version, in the stack's format, validated against that format's schema by the harness (S-ARCH-008, S-ARCH-037).",
+      "description": "Each new or changed interface version: a full spec for an interface's first version, else a change to a base version, which the harness applies and validates against the format's schema (S-ARCH-008, S-ARCH-037).",
       "type": "array",
       "maxItems": 5,
       "items": { "$ref": "#/$defs/spec_version" }
@@ -645,7 +645,11 @@
         "replacement": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/if_version_id" }] },
         "provenance": { "enum": ["designed", "as-built"] },
         "provenance_confirmed_by": { "$ref": "#/$defs/owner_ref" },
-        "external_retired_by": { "$ref": "#/$defs/owner_ref" }
+        "external_retired_by": { "$ref": "#/$defs/owner_ref" },
+        "base": {
+          "description": "Set by the harness from spec_versions[].base (S-ARCH-008). Leave it out.",
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/semver" }]
+        }
       }
     },
     "interface": {
@@ -765,9 +769,10 @@
       ]
     },
     "spec_version": {
+      "description": "One new or changed interface version (S-ARCH-037). A first version of a new interface is a full document: document set, base and change null. Any other version is a change to a base: base and change set, document null. The harness applies the change and puts the new spec in document.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["if_id", "version", "format", "document"],
+      "required": ["if_id", "version", "format", "document", "base", "change"],
       "properties": {
         "if_id": { "$ref": "#/$defs/if_id" },
         "version": { "$ref": "#/$defs/semver" },
@@ -777,10 +782,16 @@
           "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"
         },
         "document": {
-          "description": "The full spec as text, at most 300,000 characters (raised from 60,000 by the operator, 2026-11-27: IF-001 1.6.0 alone is 59,009 compact; raised from 200,000 by the operator, 2026-12-13: IF-001 2.3.0 is about 240 KB). The harness validates it against its format's schema and caps each description string at 2,000 characters (S-ARCH-037).",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 300000
+          "description": "Only for an interface with no approved or deprecated version on main: the full spec as text, at most 300,000 characters (raised from 60,000 by the operator, 2026-11-27; raised from 200,000 by the operator, 2026-12-13: IF-001 2.3.0 is about 240 KB). Otherwise null. The harness validates it against its format's schema and caps each description string at 2,000 characters (S-ARCH-037).",
+          "anyOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 300000 }]
+        },
+        "base": {
+          "description": "The approved or deprecated version of the same interface on main that the change applies to. To edit an editable approved version in place, name that version as both version and base. A revision of your own earlier draft restates the whole change against the same base, never a change to the draft.",
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/semver" }]
+        },
+        "change": {
+          "description": "The change to base, as text. For a spec stored as JSON or YAML (OpenAPI, AsyncAPI, JSON Schema): a JSON Patch (RFC 6902) array as JSON. Object members go by name; list items go by index, and an operation that changes, moves or removes an existing list item, or anything inside it, comes directly after a test operation on that item's name, $ref or url, or on the whole item. Appending (path ending in /-) or inserting needs no test. Don't forget /info/version. For SDL or .proto: a unified diff whose context lines match the base exactly. At most 100,000 characters.",
+          "anyOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 100000 }]
         }
       }
     },

@@ -546,6 +546,12 @@
         "spec_invalid": {
           "scope": "output"
         },
+        "spec_base_invalid": {
+          "scope": "output"
+        },
+        "spec_change_failed": {
+          "scope": "output"
+        },
         "id_duplicate": {
           "scope": "output"
         },

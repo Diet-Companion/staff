@@ -29,6 +29,7 @@ REASONS = {
     # architect output (validate_output.py --agent architect)
     "trigger_mismatch", "constraint_id_mismatch", "option_mismatch", "owner_field_set", "spec_invalid",
     "unknown_reference", "assumption_id_used",
+    "spec_base_invalid", "spec_change_failed",
     # developer (dev_bundle.py, code_map.py, validate_output.py --agent developer, work_sandbox.py)
     "code_map_invalid", "kind_mismatch", "ticket_mismatch", "not_ready", "path_out_of_scope", "flag_missing",
     "case_clash",
@@ -78,6 +79,7 @@ OUTPUT_REFUSALS = frozenset({
     # architect
     "trigger_mismatch", "constraint_id_mismatch", "option_mismatch", "owner_field_set", "spec_invalid",
     "unknown_reference", "assumption_id_used",
+    "spec_base_invalid", "spec_change_failed",
     # developer and test-gen
     "kind_mismatch", "ticket_mismatch", "not_ready", "path_out_of_scope", "flag_missing", "case_clash",
     "ac_not_ready", "citation_missing", "cite_invalid",

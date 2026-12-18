@@ -142,7 +142,14 @@ def render_interface(a, specs, inline=True, run_id=""):
         path = declared.get(s["version"], "")
         if not (path.startswith(base) and re.fullmatch(r"[A-Za-z0-9._/-]+", path) and ".." not in path):
             path = f"{base}{s['version']}.{SPEC_EXT.get(s['format'].lower(), 'txt')}"
-        if inline:
+        if inline and s.get("base"):
+            # Written as a change (S-ARCH-037, -041): the comment shows the change and its base. The whole new
+            # spec, as the harness applied it, is in the run's validated output.
+            out += [f"<details><summary>Proposed spec <code>{esc(path)}</code> ({esc(s['format'])}), as a change "
+                    f"to {esc(s['base'])}</summary>", "", fenced(s["change"]), "", "</details>", "",
+                    f"The whole new spec ({len(s['document']):,} characters) is in the `architect-run-{run_id}` "
+                    "artifact of this run (`validated.json`, `spec_versions`).", ""]
+        elif inline:
             out += [f"<details><summary>Proposed spec <code>{esc(path)}</code> ({esc(s['format'])})</summary>", "",
                     fenced(s["document"]), "", "</details>", ""]
         else:
@@ -175,7 +182,7 @@ def render_artifact(a, data, args):
         out = render_component(a)
     elif a["type"] == "interface":
         specs = [s for s in data["spec_versions"] if s["if_id"] == a["id"]]
-        text = "\n".join(render_interface(a, specs) + patch(a) + [STAGE_NOTE, "", footer(args)]) + "\n"
+        text = "\n".join(render_interface(a, specs, run_id=args.run_id) + patch(a) + [STAGE_NOTE, "", footer(args)]) + "\n"
         if len(text) <= MAX_COMMENT_CHARS:
             return text
         out = render_interface(a, specs, inline=False, run_id=args.run_id)

@@ -125,7 +125,7 @@
     }
   ],
   "spec_versions": [
-    { "if_id": "IF-003", "version": "1.0.0", "format": "openapi", "document": "openapi: 3.1.0\ninfo: {title: order-status, version: 1.0.0}\npaths: {}\n" }
+    { "if_id": "IF-003", "version": "1.0.0", "format": "openapi", "document": "openapi: 3.1.0\ninfo: {title: order-status, version: 1.0.0}\npaths: {}\n", "base": null, "change": null }
   ],
   "conflicts": [
     { "constraint_id": "ADR-001/C-002", "adr": "ADR-004", "option_key": "b", "resolution": "avoid", "reason": "ADR-001/C-002 keeps the order store single-writer; the replica is read-only, so option b keeps it." }
