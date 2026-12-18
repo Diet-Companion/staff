@@ -6,10 +6,12 @@ The ticket reviewer tells them apart without anybody reading a hidden task. eval
   list     Writes the hidden feature tasks to a file, one line each: ID and product commit. A fix ticket is a bug report, and the
            ticket reviewer reads build tickets only.
   issue    A task's ticket as ticket_review.py `input` reads it: the issue, and its empty thread.
-  answer   From the reviews and an eval run's results, two answers and no count: does a ticket the Developer stopped
-           on have a blocker, and does any hidden ticket? A missing or incomplete review makes a `no` `unknown`.
+  answer   From the reviews and an eval run's results, two answers: does a ticket the Developer stopped on have a
+           blocker, and does any hidden ticket? A missing or incomplete review makes a `no` `unknown`. Then totals over
+           all the reviews, to show they were done in full: how many are valid, the sources they read, turns, minutes
+           and cost.
 
-Nothing here prints task content, and the answers name no task and no number (S-GEN-065).
+Nothing here prints task content, and nothing names a task or gives one review's figure: only sums (S-GEN-065).
 """
 import argparse
 import glob
@@ -62,10 +64,21 @@ def word(values):
     return "yes" if True in values else "unknown" if None in values else "no"
 
 
-def cost(task_ids, reviews_dir):
-    """The reviews' cost in USD, a failed one's included where it is known."""
-    found = [os.path.join(reviews_dir, i, "result.json") for i in task_ids]
-    return round(sum(load_json(p, "input_invalid").get("cost_usd") or 0 for p in found if os.path.isfile(p)), 2)
+def number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def totals(task_ids, reviews_dir):
+    """Sums over all the reviews, a failed one's included where it is known, and never one review's figure."""
+    def found(name):
+        paths = (os.path.join(reviews_dir, i, name) for i in task_ids)
+        return [load_json(p, "input_invalid") for p in paths if os.path.isfile(p)]
+    results = found("result.json")
+    return {"valid_reviews": f"{len(found('validated.json'))} of {len(task_ids)}",
+            "sources_read": sum(len(v["read"]) for v in found("validated.json")),
+            "turns": sum(number(r.get("num_turns")) for r in results),
+            "minutes": f"{sum(number(r.get('duration_ms')) for r in results) / 60000:.1f}",
+            "cost": f"${sum(number(r.get('cost_usd')) for r in results):.2f}"}
 
 
 def answer(task_ids, reviews_dir, results_dir):
@@ -104,9 +117,8 @@ def main():
             ids = [line.split()[0] for line in fh if line.strip()]
         if not ids:
             raise HarnessError("input_invalid", "the task list is empty")
-        for name, value in answer(ids, args.reviews, args.results).items():
+        for name, value in {**answer(ids, args.reviews, args.results), **totals(ids, args.reviews)}.items():
             print(f"{name}: {value}")
-        print(f"cost: ${cost(ids, args.reviews):.2f}")
 
 
 if __name__ == "__main__":
