@@ -314,7 +314,9 @@
       "if_id": "IF-003",
       "version": "1.0.0",
       "format": "openapi",
-      "document": "openapi: 3.1.0\ninfo: {title: order-status, version: 1.0.0}\npaths: {}\n"
+      "document": "openapi: 3.1.0\ninfo: {title: order-status, version: 1.0.0}\npaths: {}\n",
+      "base": null,
+      "change": null
     }
   ],
   "conflicts": [

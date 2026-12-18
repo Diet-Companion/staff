@@ -26,6 +26,7 @@ from contract import load_areas
 from dev_bundle import live_acs, load_truth
 from key_check import check_keys, glossary_terms
 from ready_gate import COMMENT_REF, INT_REF, ISSUE_REF, LOCAL_REF, REQ_REF, RULE_REF
+from spec_change import apply_spec_changes
 from test_map import is_test_file, writable
 from workspace import fill
 
@@ -944,6 +945,8 @@ def main():
             result["questions_reordered"] = order_questions(out)
             # Status and revision come from main (step 10 of architect.md); the checks below stay as the net.
             result["normalised"] = normalise_architect(out, truth, args.stage)
+            # A spec written as a change becomes the full new spec here, so every check below reads it (S-ARCH-037).
+            result["spec_changes_applied"] = apply_spec_changes(out, truth, args.product_dir)
             check_schema(out, schema)  # entries copied from main still fit the schema
             check_architect(out, load_json(args.input, "input_invalid"), args.stage, truth)
         elif args.agent == "developer":

@@ -24,7 +24,7 @@ RAISES = {
     "architect": _ENVELOPE + _QUESTIONS + (
         "trigger_mismatch", "unknown_area", "constraint_id_mismatch", "option_mismatch", "duplicate_id",
         "assumption_id_used", "owner_field_set", "revision_rewritten", "stage_violation", "unknown_reference",
-        "spec_invalid"),
+        "spec_invalid", "spec_base_invalid", "spec_change_failed"),
     "developer": _ENVELOPE + _QUESTIONS + (
         "kind_mismatch", "unknown_area", "not_ready", "ticket_mismatch", "ac_not_ready", "duplicate_id",
         "path_out_of_scope", "flag_missing", "case_clash"),
