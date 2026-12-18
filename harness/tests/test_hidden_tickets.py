@@ -33,7 +33,8 @@ def files(stops, findings, missing=()):
         if found is not None:
             os.makedirs(os.path.join(reviews, i))
             write(os.path.join(reviews, i), "validated.json",
-                  {"findings": [{"severity": s} for s in found], "missing": ["R-001"] if i in missing else []})
+                  {"findings": [{"severity": s} for s in found], "missing": ["R-001"] if i in missing else [],
+                   "read": [{"id": "AC-001", "rev": "1"}, {"id": "ADR-001", "rev": "1"}]})
     return reviews, results
 
 
@@ -76,6 +77,21 @@ class SetTest(unittest.TestCase):
             H.hidden_features(set_dir(golden("fix", IDS[2])))
 
 
+class TotalsTest(unittest.TestCase):
+    def test_sums_over_the_reviews_a_failed_one_included(self):
+        reviews, _ = files((False, False, False), ([], None, []))
+        write(os.path.join(reviews, IDS[0]), "result.json", {"cost_usd": 0.25, "num_turns": 12, "duration_ms": 90000})
+        os.makedirs(os.path.join(reviews, IDS[1]))
+        write(os.path.join(reviews, IDS[1]), "result.json", {"cost_usd": 0.1, "num_turns": 30, "duration_ms": 30000, "ok": False})
+        write(os.path.join(reviews, IDS[2]), "result.json", {"cost_usd": None, "num_turns": True, "duration_ms": "x"})
+        self.assertEqual(H.totals(IDS, reviews), {"valid_reviews": "2 of 3", "sources_read": 4, "turns": 42,
+                                                  "minutes": "2.0", "cost": "$0.35"})
+
+    def test_no_review_at_all(self):
+        self.assertEqual(H.totals(IDS, tempfile.mkdtemp()), {"valid_reviews": "0 of 3", "sources_read": 0, "turns": 0,
+                                                             "minutes": "0.0", "cost": "$0.00"})
+
+
 class CliTest(unittest.TestCase):
     def test_the_whole_run_prints_no_content(self):
         secret = golden("feature", IDS[0])
@@ -94,10 +110,11 @@ class CliTest(unittest.TestCase):
         with open(os.path.join(out, "c", "1.json"), encoding="utf-8") as fh:
             self.assertEqual(json.load(fh), [])
         reviews, results = files((False, True, False), ([], ["blocker"], []))
-        write(os.path.join(reviews, IDS[0]), "result.json", {"cost_usd": 0.5})
+        write(os.path.join(reviews, IDS[0]), "result.json", {"cost_usd": 0.5, "num_turns": 9, "duration_ms": 60000})
         write(os.path.join(reviews, IDS[1]), "result.json", {"cost_usd": None})
         found = run_cli("hidden_tickets.py", "answer", "--tasks", tasks, "--reviews", reviews, "--results", results)
-        self.assertEqual(found.stdout, "stopped_ticket_has_blocker: yes\nany_ticket_has_blocker: yes\ncost: $0.50\n")
+        self.assertEqual(found.stdout, "stopped_ticket_has_blocker: yes\nany_ticket_has_blocker: yes\n"
+                                       "valid_reviews: 3 of 3\nsources_read: 6\nturns: 9\nminutes: 1.0\ncost: $0.50\n")
 
 
 if __name__ == "__main__":
