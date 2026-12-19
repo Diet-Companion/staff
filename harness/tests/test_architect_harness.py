@@ -186,6 +186,29 @@ class CheckArchitectTest(unittest.TestCase):
         next(a for a in doc["artifacts"] if a["type"] == "component")["status"] = "active"
         self.assert_reason(doc, "stage_violation")
 
+    def test_an_answer_line_fixes_which_option_is_chosen(self):
+        # The comment showed the recommended option as a; base code resolved the operator's letter to an option key.
+        doc = load("architect-design.json")
+        adr = self.decide(doc, chosen="b")
+        line = {"question": "Q-001", "label": "a", "option": "a", "adr": adr["id"], "comment": f"{REPO}#40 comment 7"}
+        exp = expect_for(doc)
+        exp["answers"] = {"note": "n", "lines": [line]}
+        self.assert_reason(doc, "option_mismatch", exp)
+        line["option"] = "b"
+        check_architect(doc, exp)
+        line.update(option="a", comment=f"{REPO}#40 comment 9")  # another comment decides nothing here
+        check_architect(doc, exp)
+        self.decide(doc, outcome="rejected", chosen=None)
+        line["comment"] = f"{REPO}#40 comment 7"
+        check_architect(doc, exp)  # a rejection picks no option
+
+    def test_each_adr_question_option_names_the_adr_option_it_stands_for(self):
+        doc = load("architect-design.json")
+        q = next(q for q in doc["questions"] if q.get("adr"))
+        body = next(b for n, b in render(doc, Args, {})[0] if q["adr"] in n)  # the ADR's own comment
+        self.assertIn(f"- a) {q['options'][1]['text']} ({q['adr']} option b) **(recommended)**", body)
+        self.assertIn(f"- b) {q['options'][0]['text']} ({q['adr']} option a)", body)
+
     def test_elements_on_main_keep_their_status_and_owner_fields(self):
         other = f"{REPO}#33 comment 5"  # an answer on an earlier ticket, not an operator comment of this one
         truth = {

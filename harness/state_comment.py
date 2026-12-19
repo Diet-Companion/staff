@@ -27,6 +27,12 @@ for the Architect the artifact ID without `/C-n` or `@version`) is one of this r
 artifacts (S-BA-060, S-ARCH-058). Others are left out of the state and reported as `answer_unresolved`
 (not a run failure: the owner-field check still verifies every answer at commit).
 
+A question keeps the labels its comment showed, each with its option key (`options`), and for the Architect the ADR
+it decides (`adr`). The comment relabels the options so that `a` is the recommended one (S-BA-014), and a later run
+reads only the state and the comments after it, so without this map an answer `Q-n: a` could not be told from the
+ADR's option a. resolve_answers() turns each bare answer line into the key it picked; build_input.py gives them to
+the Architect, and validate_output.py refuses an ADR decided by that comment with another option.
+
 The Architect (S-ARCH-058): its remaining work is its design candidates (S-ARCH-056), one entry each,
 `{kind: design_candidate, items: [DC-n], plan_ref, status, candidate: {kind, title, drivers, depends_on,
 touches}}`. The model lists them in `design_candidates[]`, each naming in `artifacts` the IDs this run
@@ -53,7 +59,7 @@ from jsonschema import Draft202012Validator
 
 import previous_draft
 from common import HarnessError, load_json, run_main, write_json
-from render_comment import STAGE_LABELS, esc, hidden_block, ids
+from render_comment import STAGE_LABELS, esc, hidden_block, ids, relabelled
 
 STATE_TAG = "staff-state:v1"
 STATE_BLOCK = re.compile(r"<!-- staff-state:v1\n(\{.*?\})\n-->", re.S)
@@ -243,6 +249,37 @@ def candidates(validated, prior, drafts, mapping, on_main):
     return out + others
 
 
+def shown_options(q):
+    """{adr?, options: {label: option key}} of a question as its comment shows it: the labels are relabelled so that
+    `a` is the recommended option (render_comment.relabelled), so an answer's label is not an option key."""
+    out = {"adr": q["adr"]} if q.get("adr") else {}
+    try:
+        shown = {label: o["id"] for label, o in relabelled(q)}
+    except (KeyError, TypeError):
+        shown = {}
+    if shown:
+        out["options"] = shown
+    return out
+
+
+def resolve_answers(comments, state, ticket, operators):
+    """[{question, label, option, adr?, comment}] for every bare answer line in an operator comment whose question
+    the state shows with its labels: what the operator picked, as the option's own key. For an ADR question
+    `option` is that ADR's option key. A free-text answer, or a question without labels, resolves to nothing."""
+    shown = {q["id"]: q for q in (state or {}).get("questions") or [] if isinstance(q, dict) and q.get("options")}
+    out = []
+    for c in comments:
+        if not is_operator(c, operators):
+            continue
+        for line in (c.get("body") or "").splitlines():
+            m = ANSWER_LINE.match(line.strip())
+            q = shown.get(m.group(1)) if m else None
+            if q and m.group(2) in q["options"]:
+                out.append({"question": q["id"], "label": m.group(2), "option": q["options"][m.group(2)],
+                            **({"adr": q["adr"]} if q.get("adr") else {}), "comment": comment_ref(ticket, c)})
+    return out
+
+
 def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha, on_main=None):
     """(state, unresolved) for this run. `prior` is the previous valid state or None. `on_main(element,
     run_id)` tells whether that run's draft of the element is merged (the Architect's candidate status)."""
@@ -269,7 +306,7 @@ def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha, on_m
         questions.setdefault(qid, {"id": qid, "key": None, "blocks": [], "blocking": None, "status": "open"})
     for q in validated.get("questions") or []:
         questions[q["id"]] = {"id": q["id"], "key": q.get("key"), "blocks": list(q.get("blocks") or []),
-                              "blocking": q.get("blocking"), "status": "open"}
+                              "blocking": q.get("blocking"), "status": "open", **shown_options(q)}
     decided = {d["question"] for d in decisions}
     for q in questions.values():
         if q["id"] in answered_ids or q["id"] in decided:

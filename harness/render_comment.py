@@ -106,7 +106,9 @@ def relabelled(q):
     return list(zip(LABELS, rec + rest))
 
 
-def render_questions(questions, hint=ANSWER_HINT):
+def render_questions(questions, hint=ANSWER_HINT, note=None):
+    """The questions with their relabelled options. note(q, option) may add a short text after an option, such as
+    the ADR option a label stands for."""
     out = ["#### Questions", ""]
     for q in questions:
         mark = "**blocking**" if q["blocking"] else "non-blocking"
@@ -119,7 +121,8 @@ def render_questions(questions, hint=ANSWER_HINT):
         ]
         for label, o in relabelled(q):
             rec = " **(recommended)**" if label == LABELS[0] else ""
-            out.append(f"- {label}) {esc(o['text'])}{rec}")
+            extra = note(q, o) if note else None
+            out.append(f"- {label}) {esc(o['text'])}{f' ({esc(extra)})' if extra else ''}{rec}")
         out += ["", f"Recommended: **{LABELS[0]}**", ""]
     out.append(hint)
     return out
