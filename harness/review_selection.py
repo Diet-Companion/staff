@@ -13,8 +13,10 @@ The scope gates a review. Each item has an ID and the hash of its full text:
 Context gates nothing: the requirements' intent, scope, terms and permissions, every other accepted ADR's chosen
 constraints in the area and in `system`, and the components tied to the ADRs and interfaces in scope.
 
-An operation is linked to an AC when its own spec text names the AC or a rule it cites, or its name is the AC's
-`target_id`; one the ticket names counts for no AC. It is linked to the requirement when its text names that
+An operation is linked to an AC when its own spec text, or a definition it reaches (its request and response schemas),
+names the AC, when its own text names a rule the AC cites, or when its name is the AC's `target_id`; one the ticket names
+counts for no AC. A spec often names its ACs only in a schema's description, so without the definitions an AC whose
+operation names no ID would bring no operation and no reply shape. It is linked to the requirement when its text names that
 requirement, or an accepted ADR that names the requirement or that the ticket names. Ranges count: REQ-025 to REQ-029.
 
 fit() leaves parts out in S-BA-068's order until the rest fits, and lists them as `not_compared`.
@@ -207,7 +209,9 @@ def interface_item(product_dir, iid, entry, ticket, acs, reqs, adrs):
     words = set(re.findall(r"[A-Za-z][A-Za-z0-9_]*", ticket))
     for name, (_, full) in ops.items():
         names = named_ids(full)
-        by_ac = sorted(a["id"] for a in acs if a["id"] in names or names & a["rules"] or a["target_id"] == name)
+        # The definitions count for AC IDs only: a shared schema that names a requirement or a rule would link most operations.
+        via = names | named_ids(list(reached(spec, [full]).values()))
+        by_ac = sorted(a["id"] for a in acs if a["id"] in via or names & a["rules"] or a["target_id"] == name)
         if by_ac or name in words:
             linked[name] = {"link": "ac", "acs": by_ac}
         elif names & reqs or names & adrs:

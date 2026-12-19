@@ -142,6 +142,16 @@ class Interfaces(Selection):
         self.assertEqual(text["operations"][3], {"name": "ping", "path": "GET /ping", "summary": "Is it up?"})
         self.assertEqual([d.rsplit("/", 1)[1] for d in text["definitions"]], ["Day", "Line", "Other", "Plan"])
 
+    def test_an_ac_named_in_a_reached_definition_links_the_operation(self):
+        schemas = self.specs["architecture/new.json"]["components"]["schemas"]
+        schemas["Other"]["description"] = "Filled for REQ-001/AC-001."
+        self.specs["architecture/new.json"]["paths"]["/ping"]["get"]["x"] = {"$ref": "#/components/schemas/Pong"}
+        schemas["Pong"] = {"description": "REQ-001 and R-001 apply; REQ-001/AC-009 is no AC of the ticket."}
+        s = self.select()
+        self.assertEqual(self.links(s)["listAll"], ("ac", ["REQ-001/AC-001"]))  # through Other
+        self.assertNotIn("ping", self.links(s))  # a requirement, a rule or another AC in a definition links nothing
+        self.assertIn("#/components/schemas/Other", s["scope"]["interfaces"][0]["text"]["definitions"])
+
     def test_an_operation_the_ticket_names_counts_for_no_ac(self):
         self.assertEqual(self.links(self.select(BODY + "Use `ping` first."))["ping"], ("ac", []))
 
