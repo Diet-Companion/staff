@@ -61,7 +61,9 @@ A problem goes under the first item that fits, so an AC against a design or the 
 
 - **`blocker`**, only when one of these is true:
   - an AC can't be met at all;
-  - building the ticket as written would force the Developer to invent product behaviour;
+  - building the ticket as written would force the Developer to invent or pick behaviour the Owner can see, an edge
+    case included: the largest size of a text, what happens past it, or an example whose given reads two ways and so
+    changes the expected result. Name the readings or options in `text`; the operator picks one;
   - it would force them to change an accepted design or an approved interface;
   - it would force them to satisfy two statements, the ticket's own included, that demand opposite results.
 - **`major`:** the ticket should be better, but its sources settle what to build.
@@ -69,11 +71,12 @@ A problem goes under the first item that fits, so an AC against a design or the 
 
 **Never a blocker:**
 - a TR-4 finding in itself;
-- a missing edge case, or unclear wording that can be built as written;
+- an edge case or unclear wording that a source settles, or whose outcome the Owner can't see;
 - an order or overlap that forces none of the four cases above;
 - a design you would have chosen differently.
 
-In doubt, use `major` and say what the doubt is.
+In doubt, use `major` and say what the doubt is. But when your own text says the Developer would have to invent or
+pick what the Owner sees, the finding is a blocker, however small the case.
 
 ## Findings
 
