@@ -459,6 +459,9 @@ def check_architect(out, expect, stage=1, truth=None):
 
     # Stage 1: drafts only, and no human-owned field without a cited operator answer (S-ARCH-011, -020).
     operator_refs = {c["ref"] for c in expect["untrusted"]["comments"] if c["author_kind"] == "operator"}
+    # An answer line resolved by base code (build_input.py `answers`): the letter the operator wrote, as an option key.
+    picked = {(x["adr"], x["comment"]): x["option"] for x in (expect.get("answers") or {}).get("lines") or []
+              if x.get("adr")}
     for i, a in enumerate(out["answers_applied"]):
         if a["comment_ref"] not in operator_refs:
             raise HarnessError("owner_field_set", f"/answers_applied/{i} does not cite an operator comment of this ticket")
@@ -479,6 +482,10 @@ def check_architect(out, expect, stage=1, truth=None):
                 raise HarnessError("owner_field_set", f"/artifacts/{i}/decision/decided_by is not an operator comment of this ticket")
             if decision["outcome"] == "accepted" and decision["chosen"] not in ids[f"{a['id']} options"]:
                 raise HarnessError("option_mismatch", f"/artifacts/{i}/decision/chosen is not one of its options")
+            want = picked.get((a["id"], decision["decided_by"]))
+            if decision["outcome"] == "accepted" and want is not None and decision["chosen"] != want:
+                raise HarnessError("option_mismatch",
+                                   f"/artifacts/{i}/decision/chosen is not the option the operator's answer line picked")
         elif stage == 1 and a["type"] in ARCH_DRAFT_STATUS and a["status"] != ARCH_DRAFT_STATUS[a["type"]]:
             # Type and status are schema enums, so the detail stays harness text for blind eval logs.
             raise HarnessError("stage_violation", f"/artifacts/{i} ({a['type']}) has status {a['status']}, not "

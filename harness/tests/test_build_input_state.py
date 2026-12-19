@@ -135,3 +135,23 @@ class StateInputTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArchitectAnswersTest(unittest.TestCase):
+    """The Architect gets each bare answer line after the state resolved to the option key it picked."""
+
+    def test_answers_are_resolved_for_the_architect_only(self):
+        state = {"questions": [{"id": "Q-171", "blocks": ["ADR-052"], "blocking": True, "status": "open",
+                                "adr": "ADR-052", "options": {"a": "c", "b": "a", "c": "b", "d": "d"}}]}
+        obj = bot(3, "### Architect: state")
+        comments = [obj, human(4, "Q-171: a"), human(5, "/architect")]
+        event = load("event-comment.json")
+        data = build(event, comments, OPERATORS, ["orders"], BOT, "200-1", "k.md", True, "architect", True, state, obj)
+        self.assertEqual(data["answers"]["lines"], [{"question": "Q-171", "label": "a", "option": "c", "adr": "ADR-052",
+                                                     "comment": f"{TICKET} comment 4"}])
+        self.assertIn("not an option key", data["answers"]["note"])
+        data = build(event, comments, OPERATORS, ["orders"], BOT, "200-1", "k.md", True, "analyst", True, state, obj)
+        self.assertNotIn("answers", data)
+        no_lines = [obj, human(4, "Q-171: option c, please")]
+        data = build(event, no_lines, OPERATORS, ["orders"], BOT, "200-1", "k.md", True, "architect", True, state, obj)
+        self.assertNotIn("answers", data)

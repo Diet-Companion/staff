@@ -40,7 +40,13 @@
           "key": {"$ref": "#/$defs/key"},
           "blocks": {"type": "array", "items": {"$ref": "#/$defs/element_id"}},
           "blocking": {"type": ["boolean", "null"]},
-          "status": {"enum": ["open", "answered"]}
+          "status": {"enum": ["open", "answered"]},
+          "adr": {"description": "The ADR an Architect ADR question decides (S-ARCH-018).", "type": "string", "pattern": "^ADR-[0-9]{3,}$"},
+          "options": {
+            "description": "The labels the question comment showed, each with the option key it stands for. The comment relabels the options so that a is the recommended one (S-BA-014), so a label is not an option key.",
+            "type": "object", "maxProperties": 4, "propertyNames": {"pattern": "^[a-d]$"},
+            "additionalProperties": {"type": "string", "pattern": "^[a-d]$"}
+          }
         }
       }
     },

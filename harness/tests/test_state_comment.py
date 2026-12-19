@@ -302,3 +302,29 @@ class ArchitectStateTest(unittest.TestCase):
         out = sc.render(state, type("A", (), {"stage": 1, "run_id": "300-1", "model": "m", "staff_sha": SHA,
                                               "run_url": ""})())
         self.assertIn("design\\_candidate (open): DC-001, decision: Spend \\<meter\\>", out)   # Markdown-escaped
+
+
+class AnswerOptionsTest(unittest.TestCase):
+    """A question comment relabels the options so that `a` is the recommended one (S-BA-014). The state keeps which
+    option key each label stands for, so a later run reading only the state and later comments can resolve `Q-n: a`."""
+
+    def adr_question(self):
+        return dict(question("Q-171", blocks=("ADR-052",)), adr="ADR-052", recommended="c",
+                    options=[{"id": k, "text": f"option {k}"} for k in "abcd"])
+
+    def test_the_state_keeps_each_label_with_its_option_key_and_the_adr(self):
+        state, _ = built({"questions": [self.adr_question(), question("Q-172")]}, [])
+        qs = {q["id"]: q for q in state["questions"]}
+        self.assertEqual(qs["Q-171"]["options"], {"a": "c", "b": "a", "c": "b", "d": "d"})
+        self.assertEqual(qs["Q-171"]["adr"], "ADR-052")
+        self.assertNotIn("options", qs["Q-172"])  # no options to show, no map
+        self.assertEqual(list(sc.validator().iter_errors(state)), [])
+
+    def test_answer_lines_resolve_to_the_option_key_they_picked(self):
+        state, _ = built({"questions": [self.adr_question()]}, [])
+        comments = [human(5, "Q-171: a\nQ-999: b\nQ-171: used_memory_ids on every reply"),
+                    human(6, "Q-171: c", login="stranger"),
+                    bot(7, "Q-171: d")]
+        self.assertEqual(sc.resolve_answers(comments, state, TICKET, OPS), [
+            {"question": "Q-171", "label": "a", "option": "c", "adr": "ADR-052", "comment": f"{TICKET} comment 5"}])
+        self.assertEqual(sc.resolve_answers(comments, None, TICKET, OPS), [])

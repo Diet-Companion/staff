@@ -62,6 +62,12 @@ def option_code(q, o):
     return "recommended" if o["id"] == q["recommended"] else "alternative"
 
 
+def adr_option(q, o):
+    """Which of its ADR's options a relabelled answer letter stands for: `a` is always the recommended option, and the
+    ADR's table uses the ADR's own keys."""
+    return f"{q['adr']} option {o['id']}" if q.get("adr") else None
+
+
 def questions_block(questions, data, args, **lists):
     return items_block(AGENT, data["trigger"]["area"], question_entries(questions, question_kind, option_code), args,
                        **lists)
@@ -113,7 +119,7 @@ def render_adr(a, questions):
     out += [f"Recommended: **{esc(a['recommended']['option'])}**: {esc(a['recommended']['reason'])}", ""]
     own = [q for q in questions if q.get("adr") == a["id"]]
     if own:
-        out += render_questions(own, ANSWER_HINT) + [""]
+        out += render_questions(own, ANSWER_HINT, adr_option) + [""]
     return out
 
 
@@ -206,7 +212,7 @@ def render_main(data, args, drafts=()):
         out += ["", "Each draft follows in its own comment. " + VERDICT_HINT.format(id=drafts[0][0]), ""]
     loose = [q for q in data["questions"] if not q.get("adr")]
     if loose:
-        out += render_questions(loose, ANSWER_HINT) + [""]
+        out += render_questions(loose, ANSWER_HINT, adr_option) + [""]
     if data["conflicts"]:
         out += ["#### Conflicts with accepted constraints", ""]
         out += [f"- {esc(c['constraint_id'])} vs {esc(c['adr'])} option {esc(c['option_key'])}: "

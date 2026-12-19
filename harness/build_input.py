@@ -15,6 +15,8 @@ and the comments after it, not the whole thread: the state block goes under `unt
 later comments are kept. Without a valid state the whole thread is read, as before, and `run.thread`
 says which (`state` or `whole`), so the digest can count the fallback. --facts-out writes what
 state_comment.py build needs: the ticket's facts over every comment, and the prior state.
+For the Architect with a valid state, `answers` holds each bare answer line after the state comment resolved to the
+option key it picked (state_comment.resolve_answers), with a note on the relabelled letters.
 """
 import argparse
 import json
@@ -54,6 +56,13 @@ DEFAULT_MAX_BYTES = 100_000
 # area), so a third batch passed 100 KB (diet-companion#21, run 48264964104: 120,445 bytes).
 MAX_BYTES_BY_AGENT = {"architect": 300_000, "analyst": 250_000}
 
+
+# Base code's reading of the bare answer lines (state_comment.resolve_answers), outside `untrusted`: the labels come
+# from the agent's own question blocks, not from tracker text.
+ANSWERS_NOTE = ("Base code read each bare answer line after the state comment. A question comment shows its options "
+                "relabelled a to d with the recommended option as a, so the letter an operator writes is not an "
+                "option key. `option` is the key of the option they picked; for an ADR question (`adr`) it is that "
+                "ADR's option key, and decision.chosen must be it.")
 
 def fetch_comments(repo, number):
     cmd = ["gh", "api", "--paginate", "--jq", ".[]", f"repos/{repo}/issues/{number}/comments"]
@@ -156,6 +165,11 @@ def build(event, comments, operators, areas, bot_login, run_id, product_core, pr
     }
     if state_comment_obj is not None:
         untrusted["state"] = {"ref": f"{ref} comment {state_comment_obj['id']}", "block": state}
+    extra = {}
+    if agent == "architect" and state_comment_obj is not None:
+        lines = state_comment.resolve_answers(comments, state, ref, operators)
+        if lines:
+            extra["answers"] = {"note": ANSWERS_NOTE, "lines": lines}
     return {
         "kind": spec["kind"],
         "version": 1,
@@ -170,6 +184,7 @@ def build(event, comments, operators, areas, bot_login, run_id, product_core, pr
         "comment_kinds": {"operator": OPERATOR_KIND, spec["app_kind"]: spec["app_desc"]},
         "dropped_comments": dropped,
         "untrusted": untrusted,
+        **extra,
     }
 
 
