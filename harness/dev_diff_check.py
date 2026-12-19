@@ -33,6 +33,8 @@ Interpretations and deferrals:
   - A `refactor` or `upkeep` PR that removes or changes an assertion line is blocked. The
     replay-verified exception (S-DEV-030) isn't built, so it is never downgraded to a flag.
   - Paths no code-map area claims are the scope lint's (S-DEV-005) and are skipped here.
+  - SQL added or changed with no database test in the change is flagged per file (`database_test_missing`,
+    S-DEV-014, decision of 2026-12-19); database_tests.py holds the rule, which the work sandbox shares.
 
 CLI:
   dev_diff_check.py --repo DIR --base SHA --head SHA --code-map F --operators F --comments F
@@ -54,6 +56,7 @@ from collections import Counter
 from code_map import classify, load_code_map, matches
 from common import HarnessError, load_json, run_main, write_json
 from contract import load_operators
+import database_tests
 from render_comment import esc
 from validate_output import CITE_RE, DEPENDENCY_KEYS
 
@@ -477,6 +480,18 @@ def check_generated(res, changes, classes, entries):
                 res.block("generated_hand_edit", path, f"a generated file changes but no input of {ids} does")
 
 
+def check_database_test(res, changes, entries):
+    """SQL added or changed with no database test in the change (S-DEV-014): one flag per file with SQL."""
+    result = database_tests.gap(changes, entries)
+    if not result["missing"]:
+        return
+    added = {path: lines for path, lines, _ in changes}
+    for file in result["sql_files"]:
+        sql = database_tests.sql_lines(added.get(file, []), entries)
+        res.flag("database_test_missing", file, f"{file}#sql:{short_hash(chr(10).join(sql))}",
+                 "SQL is added or changed with no database test in the change (S-DEV-014)")
+
+
 def check_declaration(res, pr):
     """A not_unit_observable declaration is a flagged diff; its element is fixes.target (S-DEV-010)."""
     nuo = pr.get("not_unit_observable")
@@ -539,6 +554,7 @@ def run_check(repo, base, head, code_map, operators, comments, pr=None, kind=Non
     mb = merge_base(repo, base, head)
     changes = changed_files(repo, mb, head)
     res = Findings()
+    database_changes = []
     all_paths = [p for ch in changes for p in (ch["old"], ch["new"]) if p]
     classes, _ = path_view(all_paths, entries)
     for ch in changes:
@@ -551,6 +567,7 @@ def run_check(repo, base, head, code_map, operators, comments, pr=None, kind=Non
         old_lines, new_lines = text_lines(old_bytes), text_lines(new_bytes)
         binary = old_lines is None or new_lines is None
         hunks = None if binary else file_hunks(repo, mb, head, ch)
+        database_changes.append((file, [line for _, added in hunks or [] for line in added], ch["new"] is None))
         check_paths(res, ch, classes, hunks, new_bytes)
         check_guards(res, file, hunks, pats)
         if any("dependency_files" in classes[p] for p in paths):
@@ -559,6 +576,7 @@ def run_check(repo, base, head, code_map, operators, comments, pr=None, kind=Non
             check_tests(res, file, old_lines, new_lines, hunks, pats, kind)
     check_generated(res, changes, classes, entries)
     check_declaration(res, pr)
+    check_database_test(res, database_changes, entries)
 
     signed = signoffs(comments, operators)
     flags = sorted(res.flags.values(), key=lambda f: (f["file"] or "", f["check"], f["element"]))

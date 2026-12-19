@@ -16,6 +16,8 @@ areas:
       - client/src/**/*.test.tsx
       - backend/src/**/*.test.ts
       - label-reader/src/**/*.test.ts
+    database_tests:
+      - backend/src/**/*.int.test.ts
     generated:
       - package-lock.json
       - client/src/generated/**
@@ -49,6 +51,7 @@ areas:
         permission_deny: ['\breply\.code\(\s*40[13]\s*\)']
         lint_suppression: ['eslint-disable', '@ts-ignore', '@ts-expect-error', '@ts-nocheck']
         testability: ['data-testid=', '\brunId\b']
+        database_code: ['\b(SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b']
     test_list:
       - stack: typescript
         command: npx vitest list --json
