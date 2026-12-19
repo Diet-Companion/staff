@@ -328,6 +328,63 @@ class GuardAndPathTest(DiffCheckCase):
                          {"passed": True, "blocked": [], "flags": [], "needs_label": []})
 
 
+class DatabaseTestTest(DiffCheckCase):
+    """SQL added or changed with no database test in the change (S-DEV-014, decision of 2026-12-19)."""
+    STORE = "backend/src/meals/postgres-meal-store.ts"
+    SQL = "export const list = (c) => c.query('SELECT id, kcal FROM meals ORDER BY id');\n"
+    INT_TEST = "backend/src/meals/meal-store.int.test.ts"
+
+    def test_sql_without_a_database_test_is_flagged_per_file(self):
+        result = self.check({self.STORE: self.SQL})
+        [f] = self.flags(result, "database_test_missing")
+        self.assertEqual(f["file"], self.STORE)
+        self.assertFalse(result["passed"])
+
+    def test_a_database_test_in_the_change_clears_it(self):
+        self.assertEqual(self.flags(self.check({self.STORE: self.SQL, self.INT_TEST: "it('lists', () => {});\n"}),
+                                    "database_test_missing"), [])
+
+    def test_a_changed_database_test_counts_and_a_deleted_one_does_not(self):
+        self.base = self.commit({self.INT_TEST: "it('a', () => {});\n"})
+        self.assertEqual(self.flags(self.check({self.STORE: self.SQL, self.INT_TEST: "it('b', () => {});\n"}),
+                                    "database_test_missing"), [])
+        self.git("reset", "-q", "--hard", self.base)
+        self.assertEqual(len(self.flags(self.check({self.STORE: self.SQL, self.INT_TEST: None}),
+                                        "database_test_missing")), 1)
+
+    def test_sql_in_tests_or_removed_sql_or_lowercase_words_raise_nothing(self):
+        for files in ({TEST_FILE: BASE[TEST_FILE] + "// SELECT id FROM meals\n"},
+                      {"backend/src/meals/meals.ts": "// update the totals, then delete from the list\n"}):
+            with self.subTest(files=list(files)):
+                self.git("reset", "-q", "--hard", self.base)
+                self.assertEqual(self.flags(self.check(files), "database_test_missing"), [])
+        self.git("reset", "-q", "--hard", self.base)
+        self.base = self.commit({self.STORE: self.SQL})
+        self.assertEqual(self.flags(self.check({self.STORE: "export const list = () => [];\n"}),
+                                    "database_test_missing"), [])
+
+    def test_a_code_map_without_the_keys_checks_nothing(self):
+        import copy
+        bare = copy.deepcopy(CODE_MAP)
+        for entry in bare["areas"].values():
+            entry.pop("database_tests", None)
+        head = self.commit({self.STORE: self.SQL})
+        result = run_check(self.repo, self.base, head, bare, OPERATORS, [])
+        self.assertEqual(self.flags(result, "database_test_missing"), [])
+
+    def signed(self, head, fid):
+        comments = [{"user": {"login": "test-operator", "type": "User"}, "body": f"/signoff {fid}"}]
+        return run_check(self.repo, self.base, head, CODE_MAP, OPERATORS, comments)
+
+    def test_a_signoff_clears_it_until_the_sql_changes(self):
+        head = self.commit({self.STORE: self.SQL})
+        [f] = self.flags(run_check(self.repo, self.base, head, CODE_MAP, OPERATORS, []), "database_test_missing")
+        ok = self.signed(head, f["id"])
+        self.assertTrue(ok["passed"])
+        head2 = self.commit({self.STORE: self.SQL.replace("kcal", "kcal, name")})
+        self.assertFalse(self.signed(head2, f["id"])["passed"])
+
+
 class DependencyTest(DiffCheckCase):
     def pkg(self, **deps):
         return json.dumps(dict(BACKEND_PKG, dependencies=deps), indent=2) + "\n"

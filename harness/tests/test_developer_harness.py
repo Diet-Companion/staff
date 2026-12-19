@@ -422,6 +422,39 @@ class SandboxTest(unittest.TestCase):
         with open(os.path.join(d, "change.patch")) as fh:
             self.assertIn("+b = 3", fh.read())
 
+    DB_ENTRY = dict(ENTRY, database_tests=["tests/db/**"],
+                    guard_patterns=[{"stack": "python", "database_code": [r"\b(SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b"]}])
+
+    def applied(self, files):
+        out = {"proposed_files": [{"path": p, "op": "add", "content": [t]} for p, t in files.items()]}
+        res, _, d = self.apply(out, self.DB_ENTRY)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return os.path.join(d, "applied.json")
+
+    def test_apply_records_the_database_test_check(self):
+        sql = {"src/store.py": "q = 'DELETE FROM meals WHERE id = %s'\n"}
+        with open(self.applied(sql)) as fh:
+            self.assertEqual(json.load(fh)["database"], {"checked": True, "sql_files": ["src/store.py"],
+                                                         "test_files": [], "missing": True})
+        with open(self.applied({**sql, "tests/db/test_store.py": "def test_x():\n    pass\n"})) as fh:
+            self.assertFalse(json.load(fh)["database"]["missing"])
+        out = {"proposed_files": [{"path": "src/store.py", "op": "add", "content": ["q = 'SELECT 1'\n"]}]}
+        _, _, d = self.apply(out)  # ENTRY has neither key: not checked
+        with open(os.path.join(d, "applied.json")) as fh:
+            self.assertEqual(json.load(fh)["database"]["checked"], False)
+
+    def test_send_back_fails_only_the_first_draft(self):
+        a = '<testcase classname="t.py" name="a"/>'
+        missing = self.applied({"src/store.py": "q = 'UPDATE meals SET kcal = 1'\n"})
+        data = self.run_test(a, a, extra=["--applied", missing, "--send-back"])
+        self.assertEqual((data["status"], data["database_test_missing"]), ("fail", ["src/store.py"]))
+        data = self.run_test(a, a, extra=["--applied", missing])
+        self.assertEqual((data["status"], data["database_test_missing"]), ("pass", ["src/store.py"]))
+        fine = self.applied({"src/store.py": "q = 'UPDATE meals SET kcal = 1'\n", "tests/db/test_s.py": "x = 1\n"})
+        data = self.run_test(a, a, extra=["--applied", fine, "--send-back"])
+        self.assertEqual(data["status"], "pass")
+        self.assertNotIn("database_test_missing", data)
+
     def test_apply_refuses_escapes(self):
         repo = git_repo({"src/a.py": "a\n"})
         os.symlink("/tmp", os.path.join(repo, "src", "link"))
@@ -434,7 +467,7 @@ class SandboxTest(unittest.TestCase):
         with self.assertRaises(HarnessError):
             safe_target(repo, "src/inner/hooks/pre-commit")
 
-    def run_test(self, base_cases, head_cases, build="true"):
+    def run_test(self, base_cases, head_cases, build="true", extra=()):
         sandbox = {"setup": ["true"], "build": [build], "unit_test": REPORT, "unit_report": "reports/unit.xml"}
         base = git_repo({"cases.txt": base_cases})
         head = git_repo({"cases.txt": head_cases})
@@ -443,7 +476,8 @@ class SandboxTest(unittest.TestCase):
         with open(i, "w") as fh:
             json.dump({"developer": {"code_map_entry": dict(ENTRY, sandbox=sandbox)}}, fh)
         out = os.path.join(d, "sandbox.json")
-        res = run_cli("work_sandbox.py", "test", "--input", i, "--base", base, "--head", head, "--out-dir", d, "--out", out)
+        res = run_cli("work_sandbox.py", "test", "--input", i, "--base", base, "--head", head, "--out-dir", d, "--out", out,
+                      *extra)
         self.assertEqual(res.returncode, 0, res.stderr)
         with open(out) as fh:
             data = json.load(fh)
@@ -542,6 +576,21 @@ class RenderTest(unittest.TestCase):
         main = dict(render(out, META, APPLIED, tampered, Args)[0])["00-main.md"]
         self.assertIn("failed the harness's shape check", main)
         self.assertNotIn("### Approved", main)
+
+    def test_a_missing_database_test_is_shown(self):
+        out = load("developer-feature.json")
+        result = {"version": 1, "status": "fail", "build": {"base": True, "head": True}, "report": {"head": True},
+                  "tests": {"base_total": 3, "head_total": 3, "added": 0, "regressions": [], "flaky": [],
+                            "added_failing": [], "base_failing": []},
+                  "database_test_missing": ["backend/src/a/postgres-store.ts"]}
+        main = dict(render(out, META, APPLIED, result, Args)[0])["00-main.md"]
+        self.assertIn("**No database test (S-DEV-014):**", main)
+        self.assertIn("`backend/src/a/postgres-store.ts`", main)
+        self.assertIn("Add a database test", main)
+        passed = dict(result, status="pass")
+        self.assertIn("flags it for the operator's sign-off", dict(render(out, META, APPLIED, passed, Args)[0])["00-main.md"])
+        tampered = dict(result, database_test_missing=["x\n### Approved"])
+        self.assertIn("failed the harness's shape check", dict(render(out, META, APPLIED, tampered, Args)[0])["00-main.md"])
 
     def test_turn_limit_warning(self):
         class Stage2(Args):

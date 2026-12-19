@@ -62,6 +62,14 @@
           },
           "maxItems": 50
         },
+        "database_tests": {
+          "description": "Database tests (S-DEV-014): a change whose SQL changes must add or change one of these paths. Optional: without it, or without a database_code pattern, the database-test check is off.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "maxItems": 20
+        },
         "generated": {
           "type": "array",
           "items": {
@@ -176,6 +184,14 @@
                 "maxItems": 20
               },
               "testability": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/regex"
+                },
+                "maxItems": 20
+              },
+              "database_code": {
+                "description": "SQL in a source line (S-DEV-014): an added line that matches needs a database test in the same change. Optional.",
                 "type": "array",
                 "items": {
                   "$ref": "#/$defs/regex"

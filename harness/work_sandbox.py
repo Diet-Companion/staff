@@ -10,7 +10,9 @@ workflow steps so the patch is saved before any proposed code runs:
   test   Runs the code map's `sandbox` commands on the base checkout and on the changed
          one: setup, build, then the unit tests with a JUnit report. A change passes when
          its build passes, no test that passes on the base fails on it (a failure is
-         re-run once; passing then makes it flaky), and every test it adds passes.
+         re-run once; passing then makes it flaky), and every test it adds passes. With
+         --send-back (the first draft of a build), SQL added or changed with no database test
+         (database_tests.py, recorded by `apply`) fails it too, so the fix-up round adds the test.
 
 QA mode (S-QA-017): when the meta file is a test-gen `qa` section, the commands come from the layer's
 `sandbox` block in `.staff/tests.yml` instead, and `test --validated` names the draft's expected failures:
@@ -29,6 +31,7 @@ import xml.etree.ElementTree as ET
 
 from code_map import classify, matches
 from common import load_json, run_main, write_json
+import database_tests
 from workspace import apply_files
 
 MAX_LINES = 1000          # S-DEV-010: raised from the 500 starting value by the human, 2026-11-26
@@ -154,9 +157,10 @@ def cmd_apply(args):
     with open(os.path.join(args.out_dir, "change.patch"), "w", encoding="utf-8") as fh:
         fh.write(patch)
     files, lines = measure(args.repo, entry)
+    database = database_tests.gap(database_tests.staged_changes(git, args.repo), [entry])
     write_json(os.path.join(args.out_dir, "applied.json"), {
         "version": 1, "files": files, "lines_changed": lines, "max_lines": MAX_LINES,
-        "over_cap": lines > MAX_LINES, "generators": ran,
+        "over_cap": lines > MAX_LINES, "generators": ran, "database": database,
     })
     print(f"applied: {len(files)} files, {lines} changed lines (cap {MAX_LINES}), {len(ran)} generators run")
 
@@ -219,6 +223,14 @@ def run_side(repo, sandbox, log):
     return True, results, None
 
 
+def database_missing(applied_path):
+    """The files whose SQL changed with no database test, from apply's applied.json; [] when none or not checked."""
+    if not applied_path:
+        return []
+    database = load_json(applied_path, "artifact_missing").get("database") or {}
+    return list(database.get("sql_files") or []) if database.get("missing") else []
+
+
 def cmd_test(args):
     sandbox, reason = sandbox_of(meta_of(args.input))
     os.makedirs(args.out_dir, exist_ok=True)
@@ -248,6 +260,9 @@ def cmd_test(args):
         status = "fail"  # the build passed but no test report was written
     else:
         status = "fail" if regressions or added_failing else "pass"
+    missing = database_missing(getattr(args, "applied", None))
+    if missing and getattr(args, "send_back", False):
+        status = "fail"  # the first draft of a build goes back once to add the database test (S-DEV-014)
     messages = junit_messages(os.path.join(args.head, sandbox["report"]),
                               set(regressions + added_failing + expected_failing))
     write_json(args.out, {
@@ -260,6 +275,7 @@ def cmd_test(args):
                   "regressions": regressions[:50], "flaky": flaky[:50], "added_failing": added_failing[:50],
                   "base_failing": sorted(t for t, ok in base.items() if not ok)[:50],
                   "expected_failing": expected_failing[:50]},
+        **({"database_test_missing": missing} if missing else {}),
     })
     print(f"sandbox: {status}; build base={base_build} head={head_build}; tests {len(head_res)} "
           f"({len(added)} added, {len(added_failing)} added failing, {len(regressions)} regressions, {len(flaky)} flaky)")
@@ -304,6 +320,7 @@ def check_result(data, sandbox=None):
             and all(ids(t.get(k)) for k in ("regressions", "flaky", "added_failing", "base_failing"))
             and ids(t.get("expected_failing", []))
             and check_failure(data.get("failure"), commands(sandbox))
+            and ids(data.get("database_test_missing", [])) and len(data.get("database_test_missing", [])) <= 20
             and check_messages(data.get("messages", {}), set(t["regressions"]) | set(t["added_failing"])
                                | set(t.get("expected_failing", []))))
 
@@ -331,6 +348,9 @@ def main():
     t.add_argument("--head", required=True, help="the base with the change applied")
     t.add_argument("--out-dir", required=True, help="logs")
     t.add_argument("--out", required=True)
+    t.add_argument("--applied", help="apply's applied.json, for the database-test check (S-DEV-014)")
+    t.add_argument("--send-back", action="store_true",
+                   help="the first draft of a build: SQL with no database test fails it, so a fix-up round adds one")
     args = ap.parse_args()
     {"apply": cmd_apply, "test": cmd_test}[args.cmd](args)
 

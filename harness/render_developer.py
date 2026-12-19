@@ -123,6 +123,13 @@ def render_sandbox(result, sandbox_cmds):
         if t[key]:
             out += ["", f"{label}:", ""] + [f"- `{esc(x)}`" + (f": {esc(messages[x])}" if x in messages else "")
                                             for x in t[key]]
+    missing = result.get("database_test_missing") or []
+    if missing:
+        files = ", ".join(f"`{esc(x)}`" for x in missing)
+        then = ("Add a database test that covers that SQL, as `AGENTS.md` shows. CI runs it on the PR."
+                if result["status"] == "fail" else "The PR's code diff check flags it for the operator's sign-off.")
+        out += ["", f"**No database test (S-DEV-014):** SQL is added or changed in {files}, and the change adds or "
+                    f"changes no database test. {then}"]
     f = result.get("failure")
     if f:
         step = {"setup": "Setup", "build": "The build", "report": "The test run"}[f["step"]]
