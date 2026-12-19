@@ -403,6 +403,9 @@ class Comment(Reviewed):
         line = next(l for l in text.splitlines() if "comment this line" in l).split("`")[1]
         self.assertEqual([(v[0], v[1]) for v in verdict_lines(line)], [(block["findings"][0]["id"], "rejected")])
         self.assertEqual(text.count("comment this line"), 1)
+        answer = next(l for l in text.splitlines() if "comment your decision" in l).split("`")[1]
+        self.assertEqual([(v[0], v[1]) for v in verdict_lines(answer)], [(block["findings"][0]["id"], "answered")])
+        self.assertEqual(text.count("comment your decision"), 1)
 
     def test_an_incomplete_review_says_so(self):
         text, _ = self.render(read=["R-001"])

@@ -16,8 +16,9 @@ Any other build is checked:
      area's last switch to or from list mode has lapsed (`approval_lapsed`);
   2. the review: the latest ticket review that counts holds no open blocker;
   3. what an operator may say on the ticket, in an unedited comment:
-     - `verdict <finding_id>: rejected` releases that blocker, also in a later review while the sources it cites read the
-       same (S-BA-069). The latest verdict on a blocker stands, so a later `confirmed` closes it again;
+     - `verdict <finding_id>: rejected` (the reviewer is wrong) or `verdict <finding_id>: answered` (the operator decided,
+       in the same comment, what the Developer then reads) releases that blocker, also in a later review while the sources
+       it cites read the same (S-BA-069). The latest verdict on a blocker stands, so a later `confirmed` closes it again;
      - `go ahead`, alone on its line, releases condition 2 as it stood then. It stops counting when the ticket or a
        source in scope changes after it, and a blocker first posted after it still holds.
 
@@ -58,6 +59,7 @@ from verdict_record import VERDICT_LINE
 
 LABEL = "dev:implement"
 GO_AHEAD = "go ahead"
+RELEASED = ("rejected", "answered")   # verdict words that release a blocker
 STAGES = ".staff/stages.yml"
 REASONS = ("taken", "not_ready", "not_listed", "not_approved", "list_edited", "edited_after_approval", "approval_lapsed",
            "not_in_order", "no_review", "open_blocker", "ticket_changed", "check_error")
@@ -110,7 +112,7 @@ def review_holds(version, scope, known, comments, reviewer_ids, operator_ids, ch
     known = by_source(known)
     current = next((b for _, b in reversed(blocks) if counts(b, version, scope)), None)
     blockers = [f for f in (current or {"findings": []})["findings"]
-                if f["severity"] == "blocker" and judged(blocks, lines, known, current, f) != "rejected"]
+                if f["severity"] == "blocker" and judged(blocks, lines, known, current, f) not in RELEASED]
     reasons = ["no_review"] if current is None else ["open_blocker"] if blockers else []
     line = max((at for at, text in lines if text.lower() == GO_AHEAD), default=None)
     if not reasons or line is None or (changed_at and changed_at >= line):
