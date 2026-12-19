@@ -172,6 +172,12 @@ class Verdicts(Gate):
         self.holds(on=[found, says(self.reject)])
         self.holds(on=[found, says("Not so.\n" + self.reject + "\nIt is fine.")])
 
+    def test_an_answered_blocker(self):
+        answer = self.reject.replace("rejected", "answered")
+        self.holds(on=[self.review(self.blocker), says("The limit is 500 characters.\n" + answer)])
+        self.holds("open_blocker", on=[self.review(self.blocker), says(answer, user=8)])
+        self.holds("open_blocker", on=[self.review(self.blocker), says(answer), says(self.reject.replace("rejected", "confirmed"), at=T4)])
+
     def test_who_and_how(self):
         found = self.review(self.blocker)
         for name, comment in {"not an operator": says(self.reject, user=8), "edited": says(self.reject, updated_at=T4),

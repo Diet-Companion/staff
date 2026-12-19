@@ -48,7 +48,8 @@ def render_findings(findings):
             if part["rewording"]:
                 out += ["Suggested ticket text:", "", quote(part["rewording"]), ""]
         if f["severity"] == "blocker":          # the ID is made of IDs and hex digits only, so it is safe as code
-            out += [f"If this blocker is wrong, comment this line: `verdict {f['finding_id']}: rejected`", ""]
+            out += [f"If this blocker is wrong, comment this line: `verdict {f['finding_id']}: rejected`", "",
+                    f"If it waits for your decision, comment your decision with this line: `verdict {f['finding_id']}: answered`", ""]
         else:
             out += [f"ID: `{f['finding_id']}`", ""]
     return out
