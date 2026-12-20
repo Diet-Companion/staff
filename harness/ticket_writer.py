@@ -3,10 +3,11 @@
 `input` reads the feature's ticket and the product as they stand now. The feature is what that ticket's ACs line links:
 single ACs, or whole requirements (`REQ-n`), read as dev_bundle.py reads a build ticket. The run ends before the model,
 with `skip=true` and one fixed word as its reason, when:
-  waiting           the readiness check (S-DEV-007) names a blocker. --comment-out gets them, for one comment;
+  waiting           the readiness check (S-DEV-007) names a blocker;
   nothing_to_build  every linked AC is declared by a merged or open PR, or is in a ticket that is being built;
   nothing_to_fix    the latest list still stands: it covers every AC left, and no ticket of it has an open blocker, a too-big
                     report or text somebody edited. To split afresh, the operator rejects that list first.
+--comment-out gets one comment in fixed words with IDs (skip_comment), so a skip is never silent on the feature.
 
 Otherwise two files come out. `--out` is what the ticket writer reads:
   measures   ticket_measures.py's IDs and numbers: the ACs to put in tickets, which belong together, and the limits;
@@ -89,7 +90,7 @@ def build(issue, product_dir, *, repo, operators, areas, run_id, trigger, produc
     taken = {a for s in current["taken"] for a in s["acs"]}                # an AC its PR leaves out counts again once that merged
     measured = measures(chosen, declared(pulls, engineering_ids, operator_ids) | taken)
     if not measured["acs"]:
-        return {"skip": "nothing_to_build", "blockers": [], "input": None, "meta": None}
+        return {"skip": "nothing_to_build", "blockers": [], "built": measured["built"], "input": None, "meta": None}
     left = {a["id"] for a in measured["acs"]}
     if current["open"] and sorted(left) == sorted(a for t in current["open"] for a in t["acs"]) and not any(map(ticket_state.to_fix, current["open"])):
         return {"skip": "nothing_to_fix", "blockers": [], "input": None, "meta": None}
@@ -133,6 +134,19 @@ def build(issue, product_dir, *, repo, operators, areas, run_id, trigger, produc
     return {"skip": None, "blockers": [], "input": full, "meta": meta}
 
 
+def skip_comment(result):
+    """The comment for a run that ends before the model: fixed words and IDs only."""
+    if result["skip"] == "waiting":
+        return waiting_comment(result["blockers"])
+    if result["skip"] == "nothing_to_build":
+        built = result.get("built") or []
+        return "\n".join(["Nothing to split into tickets: every AC this feature links is already built, declared by a merged or "
+                          "open PR, or in a ticket being built.", "", *(f"- {esc(a)}" for a in built), *([""] if built else []),
+                          "To build more, link ACs that aren't built yet, which may need new ones from the Analyst."]) + "\n"
+    return ("Nothing to change: the latest ticket list still stands. It covers every AC left, and none of its tickets has an "
+            "open blocker, a too-big report or edited text. To split afresh, reject that list first.\n")
+
+
 def waiting_comment(blockers):
     """Harness text with IDs from the ticket, in one comment."""
     return "\n".join(["This feature is waiting (S-DEV-007), so it wasn't split into tickets:", "",
@@ -164,9 +178,9 @@ def write_input(args):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
             fh.write(f"skip={str(bool(result['skip'])).lower()}\nwhy={result['skip'] or ''}\n")
     if result["skip"]:
-        if result["blockers"] and args.comment_out:
+        if args.comment_out:
             with open(args.comment_out, "w", encoding="utf-8") as fh:
-                fh.write(waiting_comment(result["blockers"]))
+                fh.write(skip_comment(result))
         print(f"nothing to split: {result['skip']}, {len(result['blockers'])} blockers")
         return
     write_json(args.meta_out, result["meta"])
@@ -192,7 +206,7 @@ def main():
     p.add_argument("--trigger", required=True, choices=["dispatch"])
     p.add_argument("--out", required=True)
     p.add_argument("--meta-out", required=True)
-    p.add_argument("--comment-out", help="write the waiting comment here, when the feature isn't ready")
+    p.add_argument("--comment-out", help="write the comment for a run that ends before the model here")
     p.add_argument("--max-bytes", type=int, default=MAX_INPUT_BYTES)
     p.add_argument("--pulls-file", help="read the PRs from this JSON list instead of gh api; a replay of a built feature passes an empty one")
     p.set_defaults(run=write_input)
