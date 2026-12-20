@@ -700,7 +700,11 @@ class RenderTest(unittest.TestCase):
         meta["readiness"]["acs"] = ["REQ-012/AC-001", "REQ-012/AC-002"]
         closes = re.compile(r"^Closes #41\b", re.M)
         out["pr"]["implements_acs"] = [{"ac": "REQ-012/AC-001", "part": "full"}, {"ac": "REQ-012/AC-002", "part": "full"}]
-        self.assertEqual(len(closes.findall(render_pr_body(out, meta, APPLIED, None, Stage2))), 1)
+        body = render_pr_body(out, meta, APPLIED, None, Stage2)
+        self.assertEqual(len(closes.findall(body)), 1)
+        # The closing line leaves the body opening with the decision summary, as the PR contract check needs.
+        from dev_contract_check import SUMMARY_RE
+        self.assertRegex(body, SUMMARY_RE)
         # A partial AC, a ticket AC not built, or an AC left out on a question: the ticket stays open.
         out["pr"]["implements_acs"][1]["part"] = "partial"
         self.assertIsNone(closes.search(render_pr_body(out, meta, APPLIED, None, Stage2)))
