@@ -278,8 +278,6 @@ def closes_ticket(data, meta):
 def render_pr_body(data, meta, applied, sandbox, args):
     out = [f"Developer change for #{args.issue} (stage 2, S-GEN-052). Ticket kind: {esc(meta['ticket_kind'])}"
            f" ({esc(meta['work'])}) · Area: {esc(meta['area'] or 'none')}", ""]
-    if closes_ticket(data, meta):
-        out += [f"Closes #{args.issue}: every AC of the ticket is built in full.", ""]
     out += ["#### Decide first", "", quote(data["decision_summary"]), ""] + turn_limit_note(data) + commands_note(meta)
     out += render_pr(data["pr"]) + render_files(applied, data["proposed_files"])
     out += render_sandbox(sandbox, (meta.get("code_map_entry") or {}).get("sandbox"))
@@ -289,6 +287,9 @@ def render_pr_body(data, meta, applied, sandbox, args):
         out += ["", *(f"- {esc(ac)}: {', '.join(esc(q) for q in qs)}" for ac, qs in stopped), ""]
     if data["assumptions"]:
         out += ["#### Assumptions", ""] + [f"- **{esc(a['id'])}**: {esc(a['text'])}" for a in data["assumptions"]] + [""]
+    if closes_ticket(data, meta):
+        # After the summary: the PR contract check needs the body to open with it (dev_contract_check SUMMARY_RE).
+        out += [f"Closes #{args.issue}: every AC of the ticket is built in full.", ""]
     out += [f"Sources: {ids(data['source_refs'])}", "", footer(args), "", pr_block_marker(pr_block(data, meta))]
     return "\n".join(out) + "\n"
 
