@@ -40,6 +40,11 @@ class Input(Selection):
     def test_nothing_left_to_build(self):
         result = self.build(pulls=[pull(BOTH)])
         self.assertEqual((result["skip"], result["input"]), ("nothing_to_build", None))
+        # The skip is said on the feature, with the ACs that count as built.
+        text = W.skip_comment(result)
+        self.assertIn("Nothing to split into tickets", text)
+        self.assertIn("- REQ-001/AC-001", text)
+        self.assertIn("- REQ-001/AC-002", text)
 
     def current(self, acs=("REQ-001/AC-001", "REQ-001/AC-002"), blockers=(), taken=(), items=(), **kw):
         ticket = {"ticket": 12, "title": "T", "acs": list(acs), "after": [], "version": "v" * 64, "edited_text": "", "too_big": [], "turned_down": False,
@@ -48,7 +53,9 @@ class Input(Selection):
                 "taken": [{"ticket": n, "acs": a, "after": [], "version": "v", "fields": {"title": "Being built"}} for n, a in taken]}
 
     def test_a_list_that_still_stands_needs_no_run(self):
-        self.assertEqual(self.build(current=self.current())["skip"], "nothing_to_fix")
+        stands = self.build(current=self.current())
+        self.assertEqual(stands["skip"], "nothing_to_fix")
+        self.assertIn("the latest ticket list still stands", W.skip_comment(stands))
         for current in (self.current(blockers=["x"]), self.current(too_big=[{}]), self.current(edited_text="x"), self.current(acs=["REQ-001/AC-001"]),
                         self.current(acs=[])):
             self.assertIsNone(self.build(current=current)["skip"])
@@ -67,6 +74,7 @@ class Input(Selection):
         result = self.build()
         self.assertEqual((result["skip"], result["input"]), ("waiting", None))
         self.assertIn("REQ-001 is draft, not ready", W.waiting_comment(result["blockers"]))
+        self.assertEqual(W.skip_comment(result), W.waiting_comment(result["blockers"]))
 
     def test_only_an_operators_ticket(self):
         for user in ({"login": "other", "type": "User"}, {"login": "boss", "type": "Bot"}):
