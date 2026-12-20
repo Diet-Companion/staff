@@ -692,6 +692,32 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(pr_block(out, meta)["left_out_acs"], ["REQ-012/AC-002"])
         self.assertIn("- REQ-012/AC-002: Q-001", render_pr_body(out, meta, APPLIED, None, Stage2))
 
+    def test_a_build_with_every_ac_full_closes_its_ticket_on_merge(self):
+        class Stage2(Args):
+            stage, issue = 2, 41
+        out = load("developer-feature.json")
+        meta = copy.deepcopy(META)
+        meta["readiness"]["acs"] = ["REQ-012/AC-001", "REQ-012/AC-002"]
+        closes = re.compile(r"^Closes #41\b", re.M)
+        out["pr"]["implements_acs"] = [{"ac": "REQ-012/AC-001", "part": "full"}, {"ac": "REQ-012/AC-002", "part": "full"}]
+        self.assertEqual(len(closes.findall(render_pr_body(out, meta, APPLIED, None, Stage2))), 1)
+        # A partial AC, a ticket AC not built, or an AC left out on a question: the ticket stays open.
+        out["pr"]["implements_acs"][1]["part"] = "partial"
+        self.assertIsNone(closes.search(render_pr_body(out, meta, APPLIED, None, Stage2)))
+        out["pr"]["implements_acs"] = [{"ac": "REQ-012/AC-001", "part": "full"}]
+        self.assertIsNone(closes.search(render_pr_body(out, meta, APPLIED, None, Stage2)))
+        out["questions"] = [dict(id="Q-001", kind="invents_behaviour", text="Which?", blocks=["REQ-012/AC-002"])]
+        self.assertIsNone(closes.search(render_pr_body(out, meta, APPLIED, None, Stage2)))
+        # Only a build: a fix or upkeep run never closes its ticket this way.
+        out["questions"] = []
+        out["pr"]["implements_acs"] = [{"ac": "REQ-012/AC-001", "part": "full"}, {"ac": "REQ-012/AC-002", "part": "full"}]
+        fix = dict(meta, ticket_kind="fix", work="fix")
+        self.assertIsNone(closes.search(render_pr_body(out, fix, APPLIED, None, Stage2)))
+        # Model text cannot close another issue: its #refs are broken before they reach the body.
+        out["decision_summary"] = "Closes #7. Fixes #8"
+        body = render_pr_body(out, meta, APPLIED, None, Stage2)
+        self.assertEqual(re.findall(r"(?:Closes|Fixes) #(\d+)", body), ["41"])
+
     def test_commands_that_could_not_run_are_named(self):
         class Stage2(Args):
             stage, issue = 2, 41

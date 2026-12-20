@@ -264,10 +264,23 @@ def pr_title(pr, issue):
     return title if len(title) <= MAX_TITLE else title[:MAX_TITLE - 1] + "…"
 
 
+def closes_ticket(data, meta):
+    """Whether merging the PR finishes the ticket: a build that declares every AC of the ticket full and left none out.
+    Only then the body gets a `Closes #n` line, written here from the run's own ticket number, never from model text
+    (model text has its #refs broken, S-SEC-002), so GitHub closes the ticket on merge and nothing else."""
+    if not is_build(meta) or not data.get("pr"):
+        return False
+    acs = meta["readiness"]["acs"]
+    full = {a["ac"] for a in data["pr"]["implements_acs"] if a["part"] == "full"}
+    return bool(acs) and set(acs) <= full and not left_out(data, meta)
+
+
 def render_pr_body(data, meta, applied, sandbox, args):
     out = [f"Developer change for #{args.issue} (stage 2, S-GEN-052). Ticket kind: {esc(meta['ticket_kind'])}"
-           f" ({esc(meta['work'])}) · Area: {esc(meta['area'] or 'none')}", "",
-           "#### Decide first", "", quote(data["decision_summary"]), ""] + turn_limit_note(data) + commands_note(meta)
+           f" ({esc(meta['work'])}) · Area: {esc(meta['area'] or 'none')}", ""]
+    if closes_ticket(data, meta):
+        out += [f"Closes #{args.issue}: every AC of the ticket is built in full.", ""]
+    out += ["#### Decide first", "", quote(data["decision_summary"]), ""] + turn_limit_note(data) + commands_note(meta)
     out += render_pr(data["pr"]) + render_files(applied, data["proposed_files"])
     out += render_sandbox(sandbox, (meta.get("code_map_entry") or {}).get("sandbox"))
     stopped = left_out(data, meta) if is_build(meta) else []
