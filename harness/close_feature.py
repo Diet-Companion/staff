@@ -10,13 +10,16 @@ Otherwise it changes nothing and says why in one fixed word (REASONS). The comme
 only, no tracker text. Reading or writing that fails is a warning, never a failed run: the operator can still close the
 feature by hand.
 
-GH_TOKEN must be set for `gh`: a token that may read issues and pulls and close issues (the planning app's, in the
-workflow). The result file: {"feature", "close", "reason", "tickets"}.
+Two modes, so reading and writing use different tokens (S-SEC-002):
+  decide  GH_TOKEN may read issues and pulls (the workflow's own read-only token). Writes --out:
+          {"feature", "close", "reason", "tickets", "comment"}.
+  close   GH_TOKEN may comment on and close issues (the planning app's). Reads --decision, the decide output, and acts only
+          when it says close. It reads nothing else.
 """
 import argparse
 import json
 
-from common import HarnessError, run_main, write_json
+from common import HarnessError, load_json, run_main, write_json
 from contract import load_identities, load_operator_ids
 from post_tickets import gh, pages
 from ticket_plan import approved, feature_of, operator_lines
@@ -74,21 +77,30 @@ def close(api, repo, decision):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("mode", choices=["decide", "close"])
     p.add_argument("--repo", required=True)
-    p.add_argument("--issue", type=int, required=True, help="the ticket that closed")
-    p.add_argument("--operators", required=True, help="staff governance/operators.yml")
-    p.add_argument("--identities", required=True, help="staff governance/identities.yml")
-    p.add_argument("--out", required=True)
+    p.add_argument("--issue", type=int, help="decide: the ticket that closed")
+    p.add_argument("--operators", help="decide: staff governance/operators.yml")
+    p.add_argument("--identities", help="decide: staff governance/identities.yml")
+    p.add_argument("--out", help="decide: the decision file")
+    p.add_argument("--decision", help="close: the decision file from decide")
     args = p.parse_args()
+    if args.mode == "close":
+        decision = load_json(args.decision, "artifact_missing")
+        if decision.get("close") and isinstance(decision.get("feature"), int) and decision.get("comment"):
+            try:
+                close(gh, args.repo, decision)
+            except HarnessError as e:
+                print(f"::warning::the feature could not be closed: {e.reason}")
+                return
+        print(f"feature close: {'closed #' + str(decision['feature']) if decision.get('close') else 'nothing to do'}")
+        return
     try:
         app_ids = load_identities(args.identities).get("staff-planning", set())
         decision = decide(gh, args.repo, args.issue, app_ids, load_operator_ids(args.operators))
-        if decision["close"]:
-            close(gh, args.repo, decision)
     except (HarnessError, KeyError, TypeError, ValueError, AttributeError, OSError) as e:
         print(f"::warning::the feature could not be checked: {e.reason if isinstance(e, HarnessError) else type(e).__name__}")
         decision = {"feature": None, "close": False, "reason": "check_error", "tickets": [], "comment": None}
-    decision.pop("comment", None)
     print(f"feature close: {decision['reason']}" + (f" (#{decision['feature']})" if decision["feature"] else ""))
     write_json(args.out, decision)
 

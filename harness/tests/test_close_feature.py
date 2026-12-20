@@ -1,7 +1,10 @@
 """close_feature.py: a feature's ticket closes once every ticket of its approved list is closed as completed."""
+import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import close_feature as C
@@ -87,6 +90,21 @@ class CloseFeature(unittest.TestCase):
             self.hub.done(n)
         self.assertEqual(self.decide(extra["number"])["reason"], "not_in_list")
 
+
+    def test_the_close_mode_acts_only_on_a_decision_to_close(self):
+        self.approve()
+        for n in self.tickets:
+            self.hub.done(n)
+        decision = self.decide(self.tickets[1])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "decision.json")
+            for close, state in ((False, "open"), (True, "closed")):
+                with open(path, "w") as fh:
+                    json.dump({**decision, "close": close}, fh)
+                argv = ["close_feature.py", "close", "--repo", REPO, "--decision", path]
+                with mock.patch.object(C, "gh", self.hub), mock.patch.object(sys, "argv", argv):
+                    C.main()
+                self.assertEqual(self.hub.issues[5]["state"], state)
 
 if __name__ == "__main__":
     unittest.main()
