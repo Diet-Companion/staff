@@ -157,6 +157,33 @@ class CitationScanTest(unittest.TestCase):
         r = run_cli("citation_scan.py", *args[:4], "--head", "not-a-sha", *args[6:])
         self.assertEqual(r.returncode, 2)
 
+    def test_all_reads_every_citation_at_one_commit(self):
+        # The stale citation the base already has fails the full scan; a non-test file isn't read.
+        head = self.commit({"backend/src/live.test.ts": test_file("REQ-001/AC-001", "A-043"),
+                            "backend/src/meals.ts": "// cites: REQ-009/AC-001\n"})
+        result = run_scan(self.repo, None, head, MAP_SCHEMA, TEST_MAP_SCHEMA, whole=True)
+        self.assertFalse(result["passed"])
+        self.assertEqual([(f["check"], f["path"], f["id"]) for f in result["failures"]],
+                         [("retired", "backend/src/meals.test.ts", "REQ-001/AC-002")])
+        self.assertEqual([n["id"] for n in result["notes"]], ["A-043"])
+        self.assertEqual((result["scope"], result["files"], result["citations"]), ("all", 2, 3))
+        # The truth comes from the same commit: once that citation names a live AC, the scan passes.
+        head = self.commit({"backend/src/meals.test.ts": test_file("REQ-001/AC-001")})
+        result = run_scan(self.repo, None, head, MAP_SCHEMA, TEST_MAP_SCHEMA, whole=True)
+        self.assertTrue(result["passed"], result["failures"])
+        self.assertIn("passed (3 citations in 2 test files)", summary(result))
+
+    def test_cli_all(self):
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out, True)
+        args = ["--repo", self.repo, "--head", self.base, "--out", os.path.join(out, "r.json")]
+        r = run_cli("citation_scan.py", *args, "--all")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Citation scan: 1 failure(s): retired", r.stdout)
+        # --all and --base together, or neither, is a harness error.
+        self.assertEqual(run_cli("citation_scan.py", *args, "--all", "--base", self.base).returncode, 2)
+        self.assertEqual(run_cli("citation_scan.py", *args).returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
