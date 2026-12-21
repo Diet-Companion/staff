@@ -44,7 +44,7 @@
       "items": {
         "$ref": "#/$defs/proposed_file"
       },
-      "maxItems": 25,
+      "maxItems": 1000,
       "description": "Residual hand edits only, with full content (read-only form of S-DEV-021 files[]). Tool output comes from the harness running tool_runs[]."
     },
     "tool_runs": {
@@ -59,7 +59,7 @@
       "items": {
         "$ref": "#/$defs/residual_edit"
       },
-      "maxItems": 25
+      "maxItems": 1000
     },
     "dependencies": {
       "type": "array",
