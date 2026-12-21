@@ -18,6 +18,10 @@ Requirements, rules, architecture and both maps are read from the base commit, s
 the ID its own test cites. Only added lines count: a citation the PR doesn't touch is the nightly trace
 check's (stale citations), not this one's.
 
+With --all the scan is that nightly check's citation part (S-BA-021): it reads every line of every test file
+at one commit, with the truth and both maps from that same commit, so a citation an AC's retirement left
+behind fails it.
+
 Interpretations and deferrals:
   - A citation is the `cites:` token as dev_contract_check.tokens() reads it (in a name, tag or comment).
     Whether it sits within 3 lines of a test declaration is not checked here.
@@ -27,6 +31,7 @@ Interpretations and deferrals:
 
 CLI:
   citation_scan.py --repo DIR --base SHA --head SHA --out result.json [--summary summary.md]
+  citation_scan.py --repo DIR --all --head SHA --out result.json [--summary summary.md]
 Exit 0 when passed, 1 when a citation fails, 2 on a harness error (fail closed).
 """
 
@@ -88,6 +93,19 @@ def added_citations(repo, mb, head, changes, code_map, test_globs):
         cited = tokens(added)
         if cited:
             out[ch["new"]] = sorted(cited)
+    return out
+
+
+def all_citations(repo, rev, code_map, test_globs):
+    """{path: sorted IDs cited anywhere in that test file at rev} (--all)."""
+    out = {}
+    listing = git(repo, "ls-tree", "-r", "-z", "--name-only", rev).decode("utf-8", "replace")
+    for path in sorted(p for p in listing.split("\0") if p):
+        if not is_test(path, code_map, test_globs):
+            continue
+        cited = tokens(git(repo, "cat-file", "blob", f"{rev}:{path}").decode("utf-8", "replace"))
+        if cited:
+            out[path] = sorted(cited)
     return out
 
 
@@ -167,11 +185,17 @@ def resolve(cid, truth, names_of=lambda spec: set()):
     return ("retired", f"{m['qas']} is retired") if qas.get("status") in RETIRED else None
 
 
-def run_scan(repo, base, head, code_map_schema, test_map_schema):
-    mb = merge_base(repo, base, head)
+def run_scan(repo, base, head, code_map_schema, test_map_schema, whole=False):
+    """The added citations of base..head; with whole, every citation in the test files at head, checked against head."""
+    if whole:
+        base = head
     code_map = load_base_code_map(repo, base, code_map_schema)
     test_globs = load_base_test_globs(repo, base, test_map_schema)
-    cited = added_citations(repo, mb, head, changed_files(repo, mb, head), code_map, test_globs)
+    if whole:
+        cited = all_citations(repo, head, code_map, test_globs)
+    else:
+        mb = merge_base(repo, base, head)
+        cited = added_citations(repo, mb, head, changed_files(repo, mb, head), code_map, test_globs)
     truth = load_truth(repo, base)
     specs = {}
 
@@ -188,12 +212,13 @@ def run_scan(repo, base, head, code_map_schema, test_map_schema):
                 (notes if bad[0] == "form" else failures).append(
                     {"check": bad[0], "path": path, "id": cid, "text": f"{cid} {bad[1]}"})
     return {"passed": not failures, "failures": failures, "notes": notes, "files": len(cited),
-            "citations": sum(len(v) for v in cited.values())}
+            "citations": sum(len(v) for v in cited.values()), "scope": "all" if whole else "added"}
 
 
 def description(result):
     if result["passed"]:
-        return f"Citation scan: passed ({result['citations']} added citations in {result['files']} test files)"
+        which = "citations" if result.get("scope") == "all" else "added citations"
+        return f"Citation scan: passed ({result['citations']} {which} in {result['files']} test files)"
     checks = sorted({f["check"] for f in result["failures"]})
     return f"Citation scan: {len(result['failures'])} failure(s): {', '.join(checks)}"
 
@@ -214,14 +239,18 @@ def summary(result):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True, help="product git checkout with history to the merge base")
-    ap.add_argument("--base", required=True, help="PR base SHA")
-    ap.add_argument("--head", required=True, help="PR head SHA")
+    ap.add_argument("--base", help="PR base SHA; not with --all")
+    ap.add_argument("--head", required=True, help="PR head SHA; with --all, the commit whose test files are read")
+    ap.add_argument("--all", action="store_true", help="every citation in the test files at --head (the nightly check)")
     ap.add_argument("--code-map-schema", default=os.path.join(SCHEMAS, "code-map.schema.json"))
     ap.add_argument("--test-map-schema", default=TEST_MAP_SCHEMA)
     ap.add_argument("--out", required=True, help="result JSON")
     ap.add_argument("--summary", help="Markdown summary file")
     args = ap.parse_args()
-    result = run_scan(os.path.abspath(args.repo), args.base, args.head, args.code_map_schema, args.test_map_schema)
+    if bool(args.base) == args.all:
+        raise HarnessError("input_invalid", "give --base, or --all without --base")
+    result = run_scan(os.path.abspath(args.repo), args.base, args.head, args.code_map_schema, args.test_map_schema,
+                      whole=args.all)
     write_json(args.out, result)
     if args.summary:
         with open(args.summary, "w", encoding="utf-8") as fh:
