@@ -175,7 +175,7 @@ class DeveloperSchemaTest(unittest.TestCase):
         cases = {
             "missing decision_summary": (f, lambda o: o.pop("decision_summary"), ""),
             "decision_summary over 2,000": (f, lambda o: o.update(decision_summary="x" * 2001), "/decision_summary"),
-            "more than 25 files": (f, lambda o: o.update(proposed_files=[file0(o)] * 26), "/proposed_files"),
+            "more than 1,000 files": (f, lambda o: o.update(proposed_files=[file0(o)] * 1001), "/proposed_files"),
             "more than 50 chunks": (f, lambda o: file0(o).update(content=["x"] * 51), "/proposed_files/0/content"),
             "NUL in content": (f, lambda o: file0(o).update(content=["a\x00b"]), "/proposed_files/0/content/0"),
             "absolute path": (f, lambda o: file0(o).update(path="/etc/passwd"), "/proposed_files/0/path"),
@@ -220,6 +220,16 @@ class DeveloperSchemaTest(unittest.TestCase):
         for name, (base, mutate, at) in cases.items():
             with self.subTest(name):
                 self.case(base, mutate, at)
+
+    def test_file_count_follows_the_line_cap(self):
+        # The 1,000-line cap (S-DEV-010) is the size limit, not a file count: 30 one-line files pass the schema
+        # (operator decision, 2026-12-21).
+        o = load(os.path.join(FIX, "developer-feature.json"))
+        o["proposed_files"] = [dict(o["proposed_files"][0], path=f"src/f{i}.py") for i in range(30)]
+        self.assertEqual(self.errors("developer", o), [])
+        for name in SCHEMAS:
+            with self.subTest(name):
+                self.assertEqual(load(SCHEMAS[name])["properties"]["proposed_files"]["maxItems"], 1000)
 
     def test_upkeep_rejects(self):
         u = "upkeep-change.json"
