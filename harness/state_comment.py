@@ -66,6 +66,13 @@ STATE_BLOCK = re.compile(r"<!-- staff-state:v1\n(\{.*?\})\n-->", re.S)
 ITEMS_BLOCK = re.compile(r"<!-- staff-items:v1\n(\{.*?\})\n-->", re.S)
 ANSWER_LINE = re.compile(r"^(Q-[0-9]{1,6})(?: |: )([a-d])$")  # S-BA-014, as experience_harvest.ANSWER_LINE
 ASSUMPTION_FIELD = re.compile(r"^assumptions\[(A-[0-9]{3,})\]")
+NOT_IN_PATH = re.compile(r"[^A-Za-z0-9_.\[\]-]")   # the state schema's field pattern
+
+
+def field_path(value):
+    """An answer's field as the state stores it. The agents' schemas allow any short text, the state only a path:
+    a character a path can't hold becomes _ (a compatible sign-off once read 'versions[2.9.0] compatible')."""
+    return NOT_IN_PATH.sub("_", value if isinstance(value, str) else "")[:200] or "unknown"
 CANDIDATE_ID = re.compile(r"DC-([0-9]{3,})")
 PLACEHOLDER = re.compile(r"new-[0-9]{1,2}")
 RUN_ID = re.compile(r"[0-9]{1,20}-[0-9]{1,4}")
@@ -291,7 +298,7 @@ def build(validated, ticket_facts, prior, agent, ticket, run_id, staff_sha, on_m
     run_ids = {r["id"] for r in run_elements(validated, agent)}
     decisions, unresolved = list(prior.get("decisions_applied") or []), []
     for a in validated.get("answers_applied") or []:
-        entry = {"question": a.get("question"), "target": a.get("target"), "field": a.get("field"),
+        entry = {"question": a.get("question"), "target": a.get("target"), "field": field_path(a.get("field")),
                  "comment": a.get("comment_ref")}
         # The answer resolves in the cited comment, and the element it set is one of this run's
         # (S-BA-060, S-ARCH-058).

@@ -297,6 +297,19 @@ class ArchitectStateTest(unittest.TestCase):
                                        comments=comments)
         self.assertEqual((state["decisions_applied"], unresolved), ([], ["Q-001"]))
 
+    def test_a_field_that_is_not_a_path_is_stored_as_one(self):
+        # The Architect's schema allows any short text as the field; the state accepts only a path (run 50841707393).
+        comments = [bot(1, items("100-1", ["Q-001"])), human(2, "Q-001: a")]
+        applied = [{"question": "Q-001", "target": "IF-001", "field": "versions[2.9.0] compatible sign-off @ operator",
+                    "comment_ref": f"{TICKET} comment 2"}]
+        state, unresolved = arch_built({"artifacts": [{"type": "interface", "id": "IF-001"}], "answers_applied": applied},
+                                       comments=comments)
+        self.assertEqual(unresolved, [])
+        self.assertEqual(state["decisions_applied"][0]["field"], "versions[2.9.0]_compatible_sign-off___operator")
+        self.assertEqual(list(sc.validator().iter_errors(state)), [])
+        self.assertEqual(sc.field_path("assumptions[A-004].status"), "assumptions[A-004].status")
+        self.assertEqual(sc.field_path(None), "unknown")
+
     def test_render_shows_each_candidate(self):
         state, _ = arch_built({"design_candidates": [candidate("new-1", title="Spend <meter>")], "artifacts": []})
         out = sc.render(state, type("A", (), {"stage": 1, "run_id": "300-1", "model": "m", "staff_sha": SHA,
