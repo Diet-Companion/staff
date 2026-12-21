@@ -423,6 +423,31 @@ def normalise_architect(out, truth, stage=1):
     return counts
 
 
+SHAPE_ID = re.compile(r"[A-Z]{2,6}-\d{1,5}")
+SHAPE_VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}")
+SHAPE_WORD = re.compile(r"[a-z_]{1,20}")
+
+
+def _shape_id(value):
+    return value if isinstance(value, str) and SHAPE_ID.fullmatch(value) else "<other>"
+
+
+def _shape_version(value):
+    return value if isinstance(value, str) and SHAPE_VERSION.fullmatch(value) else "<other>"
+
+
+def interface_shape(arts):
+    """What an output drafted, IDs, versions and statuses only, for a refusal message: the model's text never reaches
+    a log (S-SEC-003). Anything that isn't an ID, a version or a status word reads as <other>."""
+    drafted = [f"{_shape_id(a.get('id'))}@{_shape_version(v.get('version'))}:"
+               f"{v.get('status') if isinstance(v.get('status'), str) and SHAPE_WORD.fullmatch(v.get('status')) else '<other>'}"
+               for a in arts if a.get("type") == "interface" for v in a.get("versions") or [] if isinstance(v, dict)]
+    types = Counter(a.get("type") if isinstance(a.get("type"), str) and SHAPE_WORD.fullmatch(a.get("type")) else "<other>"
+                    for a in arts)
+    return (f"interface versions drafted: {', '.join(drafted) or 'none'}; "
+            f"artifacts by type: {', '.join(f'{t} {n}' for t, n in sorted(types.items())) or 'none'}")
+
+
 def check_architect(out, expect, stage=1, truth=None):
     """Architect checks JSON Schema can't express (S-ARCH-037). Raises on the first failing check.
 
@@ -532,7 +557,8 @@ def check_architect(out, expect, stage=1, truth=None):
     versions = {(a["id"], v["version"]) for a in arts if a["type"] == "interface" for v in a["versions"] if v["status"] != "replaced"}
     for i, s in enumerate(out["spec_versions"]):
         if (s["if_id"], s["version"]) not in versions:
-            raise HarnessError("unknown_reference", f"/spec_versions/{i} is not a drafted interface version")
+            raise HarnessError("unknown_reference", f"/spec_versions/{i} ({_shape_id(s['if_id'])}@{_shape_version(s['version'])}) "
+                               f"is not a drafted interface version; {interface_shape(arts)}")
         try:
             doc = yaml.safe_load(s["document"])
         except Exception:
