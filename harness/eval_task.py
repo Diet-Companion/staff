@@ -13,7 +13,9 @@ the scorer matches outputs to. An Analyst task (evals/schemas/analyst-task.schem
 is the same shape: a `ba:intake` ticket, an overlay of new rule files under knowledge/rules/ only (often empty),
 and the spec. A QA task for test-gen-api (evals/schemas/qa-task.schema.json, `--agent qa`) is a `qa:tests`
 ticket, a `seed_patch` (a unified diff seeding one bug in product source; the agent sees it applied, layer
-`seed`), the hidden `reference_test` (the symptom check) and the spec. `--agent developer` is the default.
+`seed`), the hidden `reference_test` (the symptom check) and the spec. A ticket review task
+(evals/schemas/reviewer-ticket-task.schema.json, `--agent reviewer-ticket`) has the overlay of an Architect bundle and a build
+ticket as fields; ticket_review_task.py writes its text, so `event` isn't used. `--agent developer` is the default.
 
 Subcommands:
 
@@ -45,9 +47,11 @@ from common import HarnessError, load_json, run_main, write_json
 
 HELDOUT_DIR = "tests/api/heldout"
 LAYERS = ("overlay", "reference", "heldout")
-AGENT_LAYERS = {"developer": LAYERS, "architect": ("overlay",), "analyst": ("overlay",), "qa": ("seed",)}
+AGENT_LAYERS = {"developer": LAYERS, "architect": ("overlay",), "analyst": ("overlay",), "qa": ("seed",),
+                "reviewer-ticket": ("overlay",)}
 AGENT_SCHEMAS = {"developer": "developer-task.schema.json", "architect": "architect-task.schema.json",
-                 "analyst": "analyst-task.schema.json", "qa": "qa-task.schema.json"}
+                 "analyst": "analyst-task.schema.json", "qa": "qa-task.schema.json",
+                 "reviewer-ticket": "reviewer-ticket-task.schema.json"}
 PATCH_PATH_RE = re.compile(r"^(?:---|\+\+\+) (?:[ab]/)?(\S+)", re.M)
 # What an Architect bundle may write: the artifacts the Architect reads as truth (S-ARCH-049).
 ARCH_OVERLAY = ("requirements/", "architecture/", "knowledge/rules/")
@@ -73,6 +77,8 @@ def load_task(path, schema_path):
         return check_analyst_task(task)
     if task["agent"] == "qa":
         return check_qa_task(task)
+    if task["agent"] == "reviewer-ticket":
+        return check_reviewer_ticket_task(task)
     # A golden task names its split (visible or hidden, S-GEN-037), as an Architect golden bundle does.
     if (task["set"] == "golden") != ("split" in task):
         raise HarnessError("input_invalid", "a golden task, and only a golden task, has a split")
@@ -139,6 +145,21 @@ def check_analyst_task(task):
     for f in task["overlay"]:
         if not f["path"].startswith(ANALYST_OVERLAY) or not f["path"].endswith(".md"):
             raise HarnessError("input_invalid", "an overlay path is outside knowledge/rules/")
+    return task
+
+
+def check_reviewer_ticket_task(task):
+    """Kind and path rules of a ticket review task (S-GEN-045, S-GEN-067): a seeded task plants one defect; a clean one
+    declares it plants none and holds a near-problem. A golden task names its split (S-GEN-037); no other task has one."""
+    spec, kind = task["spec"], task["kind"]
+    if (task["set"] == "golden") != ("split" in task):
+        raise HarnessError("input_invalid", "a golden task, and only a golden task, has a split")
+    fits = {"seeded": spec["defect"] is not None and not spec["sound"],
+            "clean": spec["defect"] is None and spec["sound"] and bool(spec["near_problems"])}
+    if not fits[kind]:
+        raise HarnessError("input_invalid", f"the spec does not fit a {kind} task")
+    if any(not f["path"].startswith(ARCH_OVERLAY) for f in task["overlay"]):
+        raise HarnessError("input_invalid", "an overlay path is outside requirements/, architecture/, knowledge/rules/")
     return task
 
 

@@ -76,6 +76,11 @@ AGENT_THRESHOLDS = {
         "declaration_recall": (">=", 0.70),
         "invented_fact_rate": ("<=", 0.05),
     },
+    # S-GEN-045, the default reviewer row, which reviewer/ticket uses (S-BA-067).
+    "reviewer-ticket": {
+        "precision": (">=", 0.70),
+        "recall": (">=", 0.60),
+    },
     # S-QA-049 values. The kill rate is measured by harness/mutation.py (strong-set rule, decision 2026-12-15); a run
     # where no result counted a mutant reports it null (AGENT_NOT_MEASURED), so such a run can't pass.
     "test-gen-api": {
@@ -84,12 +89,15 @@ AGENT_THRESHOLDS = {
     },
 }
 AGENT_KINDS = {"architect": ("seeded", "clean"), "developer": ("feature", "fix", "near_problem"), "analyst": ("gaps", "conflict"),
-               "test-gen-api": ("api-op",)}
+               "test-gen-api": ("api-op",), "reviewer-ticket": ("seeded", "clean")}
 # Gated metrics that can go unmeasured: null in the aggregate, with the reason beside them, when no result counted
 # anything for them (the pooled denominator is 0).
 AGENT_NOT_MEASURED = {"test-gen-api": {"kill_rate": "no counted mutants (mutation not run, or no mutant the strong set kills)"}}
 # Metrics scored and reported but not gated: no threshold yet (operator decision, 2026-11-27).
-AGENT_REPORTED = {"architect": ("unrecorded_figure_rate",)}
+# For the ticket review, how often the start gate would have decided right: planted blockers raised as blockers, blockers that
+# are the planted one, and sound tickets held by a blocker (S-BA-067: counted in every report, with no threshold).
+AGENT_REPORTED = {"architect": ("unrecorded_figure_rate",),
+                  "reviewer-ticket": ("blocker_recall", "blocker_precision", "sound_ticket_blocked")}
 # No spec version produced: none was breaking. No AC drafted: none was unsupported (S-BA-040; AC coverage carries
 # the miss).
 ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate", "unsupported_ac_rate"}

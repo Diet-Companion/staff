@@ -97,6 +97,18 @@ AGENT_INPUTS = {
                           "prepare_agent.py", "validate_output.py", "run_record.py"),
         "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "QA_BOT_LOGIN"),
     },
+    # reviewer/ticket's agent job, matching the product's staff-ticket-review-run.yml read stage (S-GEN-085): the shared
+    # reviewer with the ticket checklist, its output schema, the plugin manifest and the scripts the job runs. The scorer
+    # (ticket_review_eval.py) runs in the score job and is not an input.
+    "reviewer-ticket": {
+        "agent_file": "plugins/staff-review/agents/reviewer.md",
+        "extra_skills": ("staff-review:review-ticket",),
+        "paths": ("plugins/staff-review/schemas/ticket-review-output.schema.json", "plugins/staff-review/.claude-plugin",
+                  "harness/requirements.txt"),
+        "entry_scripts": ("eval_task.py", "ticket_review_task.py", "ticket_review.py", "redact_check.py", "prepare_agent.py",
+                          "run_record.py"),
+        "env": ("CLAUDE_CODE_VERSION", "MAX_RUN_USD", "MAX_TURNS", "MAX_SECONDS"),
+    },
 }
 FORMAT = "eval-plan fingerprint v1"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
