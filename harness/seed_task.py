@@ -13,7 +13,7 @@
             secrets: seed_check.py for the Developer and QA, arch_eval.py check for the Architect,
             analyst_eval.py check for the Analyst.
 
-`--agent developer` (the default), `--agent architect`, `--agent analyst` or `--agent qa`; each has a golden set (`--set
+`--agent developer` (the default), `--agent architect`, `--agent analyst`, `--agent qa` or `--agent reviewer-ticket`; each has a golden set (`--set
 golden`, whose slot sets the split). Nothing here prints task content.
 """
 import argparse
@@ -29,11 +29,12 @@ from validate_output import check_run, check_schema, extract, metrics
 
 ID_ALPHABET = string.ascii_lowercase + string.digits
 AGENT_KINDS = {"developer": ("feature", "fix", "trap"), "architect": ("seeded", "clean"),
-               "analyst": ("gaps", "conflict"), "qa": ("api-op",)}
+               "analyst": ("gaps", "conflict"), "qa": ("api-op",), "reviewer-ticket": ("seeded", "clean")}
 PREVIOUS_KEYS = {"developer": ("ticket", "overlay", "reference", "heldout", "trap", "seed", "summary"),
                  "architect": ("ticket", "overlay", "spec", "summary"),
                  "analyst": ("ticket", "overlay", "spec", "summary"),
-                 "qa": ("ticket", "seed_patch", "reference_test", "spec", "summary")}
+                 "qa": ("ticket", "seed_patch", "reference_test", "spec", "summary"),
+                 "reviewer-ticket": ("ticket", "siblings", "decisions", "overlay", "spec", "summary")}
 # The Architect promotion set's plants per slot (S-ARCH-049, D8): 8 seeded bundles, 2 clean. A slot's number
 # is never stored in its bundle; only the request carries it.
 ARCH_SLOT_PLAN = {
@@ -114,9 +115,46 @@ QA_PROMOTION_OPERATIONS = ("listDishes", "getDish", "getDayPlan", "removePlanEnt
                            "changeLogEntry", "removeLogEntry", "getTargetRanges", "changeShoppingEntry",
                            "markShoppingEntry")
 QA_PROMOTION_PLAN = {"api-op": [{"operation": op} for op in QA_PROMOTION_OPERATIONS]}
+
+
+def _defect(item, classification, blocker=True, list_=False, **extra):
+    return {"item": item, "classification": classification, "blocker": blocker, "list": list_, **extra}
+
+
+def _split(plans, visible):
+    return [{**p, "split": "visible" if n < visible else "hidden"} for n, p in enumerate(plans)]
+
+
+# The ticket review's sets (S-GEN-045, S-BA-067): half seeded with one defect each, half clean. A seeded slot's plan is its
+# checklist item and code, whether it is a blocker, and whether the ticket has a list; `unnamed` is an ADR constraint whose
+# ADR neither cites the requirement nor is named in the ticket. A clean slot's plan is its near-problems, how many of them
+# are work that isn't built yet, and whether it has a list, so that a list says nothing about the kind.
+# Golden: 15 and 15; seeded slots 1 to 10 and clean slots 1 to 11 visible, the rest hidden (S-GEN-037: 21 and 9). Each side
+# alone holds all five items. Promotion: 10 and 10, with the codes the golden set leaves out.
+REVIEWER_TICKET_GOLDEN_PLAN = {
+    "seeded": _split([
+        _defect("TR-1", "constraint", unnamed=False), _defect("TR-1", "interface"), _defect("TR-1", "impossible", list_=True),
+        _defect("TR-2", "ac", list_=True), _defect("TR-2", "rule"), _defect("TR-2", "sources_conflict"),
+        _defect("TR-3", "conflict", list_=True), _defect("TR-4", "solution_named", False, True),
+        _defect("TR-5", "missing"), _defect("TR-5", "ambiguous", list_=True),
+        _defect("TR-1", "constraint", unnamed=True), _defect("TR-2", "operator_decision"),
+        _defect("TR-3", "order", False, True), _defect("TR-4", "solution_named", False), _defect("TR-5", "missing", list_=True)], 10),
+    "clean": _split([{"near_problems": n, "unbuilt": u, "list": bool(l)} for n, u, l in zip(
+        [1, 2, 3, 1, 2, 3, 2, 1, 2, 3, 2, 1, 2, 3, 2], [1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0],
+        [0, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0])], 11),
+}
+REVIEWER_TICKET_PROMOTION_PLAN = {
+    "seeded": [_defect("TR-1", "constraint", unnamed=True), _defect("TR-1", "component"), _defect("TR-1", "interface", list_=True),
+               _defect("TR-2", "design"), _defect("TR-2", "ac"), _defect("TR-2", "sources_conflict", list_=True),
+               _defect("TR-3", "overlap", False, True), _defect("TR-4", "solution_named", False),
+               _defect("TR-5", "untestable", False, True), _defect("TR-5", "missing")],
+    "clean": [{"near_problems": n, "unbuilt": u, "list": bool(l)} for n, u, l in zip(
+        [2, 1, 3, 2, 1, 2, 3, 1, 2, 2], [1, 0, 1, 0, 1, 0, 0, 1, 1, 0], [1, 0, 0, 1, 0, 1, 0, 1, 0, 1])],
+}
 SLOT_PLANS = {"architect": ARCH_SLOT_PLANS, "developer": {"golden": DEV_GOLDEN_PLAN},
               "analyst": {"promotion": ANALYST_SLOT_PLAN, "golden": ANALYST_GOLDEN_PLAN},
-              "qa": {"golden": QA_GOLDEN_PLAN, "promotion": QA_PROMOTION_PLAN}}
+              "qa": {"golden": QA_GOLDEN_PLAN, "promotion": QA_PROMOTION_PLAN},
+              "reviewer-ticket": {"golden": REVIEWER_TICKET_GOLDEN_PLAN, "promotion": REVIEWER_TICKET_PROMOTION_PLAN}}
 
 
 def check_kind(agent, kind):
@@ -130,7 +168,8 @@ def slot_entry(kind, slot, set_="promotion", agent="architect"):
         raise HarnessError("input_invalid", f"the {agent} {set_} set has no slot plan")
     plans = plans[kind]
     if not str(slot).isdigit() or not 1 <= int(slot) <= len(plans):
-        who = {"architect": "an Architect", "analyst": "an Analyst", "qa": "a QA"}.get(agent, "a Developer")
+        who = {"architect": "an Architect", "analyst": "an Analyst", "qa": "a QA",
+               "reviewer-ticket": "a ticket review"}.get(agent, "a Developer")
         raise HarnessError("input_invalid", f"{who} {set_} {kind} slot is 1 to {len(plans)}")
     return plans[int(slot) - 1]
 
@@ -153,7 +192,7 @@ def cmd_request(args):
         existing.append({"kind": t.get("kind"), "title": (t.get("ticket") or {}).get("title"),
                          "summary": t.get("summary")})
     req = {"kind": args.kind, "slot": args.slot, "set": args.set, "existing": existing}
-    if args.agent in ("architect", "analyst", "qa"):
+    if args.agent in ("architect", "analyst", "qa", "reviewer-ticket"):
         req["plan"] = slot_plan(args.kind, args.slot, args.set, args.agent)
     elif args.set == "golden":
         plan = slot_plan(args.kind, args.slot, args.set, args.agent)
@@ -204,6 +243,17 @@ def qa_task(out, args):
     return task
 
 
+def reviewer_ticket_task(out, args):
+    task = {"version": 1, "id": opaque_id(), "agent": "reviewer-ticket", "set": args.set, "kind": out["kind"],
+            "base_sha": args.base_sha,
+            "seeding": {"run_id": args.run_id, "staff_sha": args.staff_sha, "model": args.model,
+                        "holdout_seed": args.set == "promotion"},
+            **{k: out[k] for k in ("summary", "ticket", "siblings", "decisions", "overlay", "spec")}}
+    if args.set == "golden":
+        task["split"] = args.split   # golden tasks are never holdout seeds (S-GEN-038)
+    return task
+
+
 def cmd_assemble(args):
     check_kind(args.agent, args.kind)
     if args.set == "golden":
@@ -225,6 +275,8 @@ def cmd_assemble(args):
             task = analyst_task(out, args)
         elif args.agent == "qa":
             task = qa_task(out, args)
+        elif args.agent == "reviewer-ticket":
+            task = reviewer_ticket_task(out, args)
         else:
             task = {"version": 1, "id": opaque_id(), "agent": "developer", "set": args.set, "kind": out["kind"],
                     "base_sha": args.base_sha,

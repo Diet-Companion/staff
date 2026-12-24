@@ -245,3 +245,20 @@ levels, worst first (two levels since the operator's decision of 2026-12-08).
   reveals the judge and makes a final call; a blind call never changes after the reveal. The gate is measured
   on the blind calls once 30 PRs have them; after-review agreement is reported beside it.
 - **Runner:** `judge.yml` in staff-evals-private. Labels live there under `calibration/<rubric>/`.
+
+## Ticket review sets (S-GEN-045, S-BA-067)
+
+They measure `reviewer/ticket`, which decides whether the Developer may start: does it find a real problem, and does it
+leave a sound ticket alone? Golden: 30 tasks, 21 visible and 9 hidden. Promotion: 20. Half of each is `seeded` with one
+defect of the checklist (S-BA-066); the other half is `clean`, with near-problems that a source settles.
+
+- **Task:** `schemas/reviewer-ticket-task.schema.json`. The ticket is stored as the ticket writer's fields, with the rest
+  of its list, the operator decisions it cites and an overlay. `ticket_review_task.py` writes the text with the writer's own
+  code, and `ticket_review.py input` builds the input, as for a live ticket.
+- **Seeding:** `plugins/staff-meta/agents/seeder-reviewer-ticket.md`, on the slots of `REVIEWER_TICKET_GOLDEN_PLAN` and
+  `REVIEWER_TICKET_PROMOTION_PLAN` in `seed_task.py`. `ticket_review_eval.py check` refuses an unfit task.
+- **Match:** a finding is on the defect when it has the defect's checklist item, cites the IDs the defect rests on, and
+  names what tells it from another problem of the same AC. Every other finding is a false positive, a minor one too.
+- **Pass marks:** precision at least 70%, recall at least 60%, and a valid output in every run.
+- **Reported, with no mark:** planted blockers raised as blockers, blockers that are the planted one, and sound tickets held
+  by a blocker. These say how often the start gate would have decided right.

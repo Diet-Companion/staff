@@ -1,0 +1,425 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Diet-Companion/staff/evals/schemas/reviewer-ticket-task.schema.json",
+  "title": "Ticket review eval task (S-GEN-045, S-BA-067)",
+  "description": "One golden or promotion build ticket for reviewer/ticket. The seeding agent writes it; the eval runner reads it. ticket, siblings, decisions, overlay and base_sha are what the reviewer sees. spec, summary and seeding are never shown to it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "id",
+    "agent",
+    "set",
+    "kind",
+    "base_sha",
+    "ticket",
+    "siblings",
+    "decisions",
+    "overlay",
+    "spec"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]{12}$",
+      "description": "Opaque; carries no hint of kind or content."
+    },
+    "agent": {
+      "const": "reviewer-ticket"
+    },
+    "set": {
+      "enum": [
+        "promotion",
+        "golden"
+      ]
+    },
+    "split": {
+      "enum": [
+        "visible",
+        "hidden"
+      ],
+      "description": "Golden tasks only (S-GEN-037)."
+    },
+    "kind": {
+      "enum": [
+        "seeded",
+        "clean"
+      ]
+    },
+    "base_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "description": "The pinned product commit (S-GEN-043)."
+    },
+    "seeding": {
+      "$ref": "#/$defs/seeding"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600,
+      "description": "What the task tests. Private."
+    },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The ticket under review, as the ticket writer's fields (S-GEN-084). The harness writes the ticket's text from them.",
+      "required": [
+        "title",
+        "goal",
+        "acs",
+        "left_out",
+        "designs",
+        "after"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "The behaviour in plain words, without IDs."
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 900,
+          "description": "One to three sentences: who can do what after this ticket, and why. A defect in the ticket's own text sits here or in left_out."
+        },
+        "acs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^REQ-[0-9]{3,}/AC-[0-9]{3,}$"
+          }
+        },
+        "left_out": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        },
+        "designs": {
+          "type": "array",
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^(ADR-[0-9]{3,}|IF-[0-9]{3,}@[0-9]+\\.[0-9]+\\.[0-9]+)$"
+          }
+        },
+        "after": {
+          "type": "array",
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "description": "Which entries of `siblings` have to come first, by position from 0."
+        }
+      }
+    },
+    "siblings": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "$ref": "#/$defs/sibling"
+      },
+      "description": "The other tickets of the list, in order. Empty when the ticket has no list."
+    },
+    "decisions": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1500
+          }
+        }
+      },
+      "description": "Operator decisions the ticket cites. Each becomes an operator comment on an issue of its own."
+    },
+    "overlay": {
+      "$ref": "#/$defs/files",
+      "description": "Files on top of the product, under requirements/, architecture/ and knowledge/rules/ only."
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "defect",
+        "near_problems",
+        "sound"
+      ],
+      "properties": {
+        "defect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/defect"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "near_problems": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/near_problem"
+          }
+        },
+        "sound": {
+          "type": "boolean",
+          "description": "The declaration that no defect was planted (S-GEN-067)."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "files": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "content"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(^|/)\\.\\.?(/|$))[A-Za-z0-9._/-]{1,200}$"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 200000
+          }
+        }
+      }
+    },
+    "seeding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "staff_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "holdout_seed": {
+          "type": "boolean",
+          "description": "Seeded bundles of a promotion set use holdout seeds only (S-GEN-038)."
+        }
+      }
+    },
+    "defect": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The one planted defect (S-GEN-067).",
+      "required": [
+        "item",
+        "classification",
+        "blocker",
+        "location",
+        "cites",
+        "terms",
+        "sibling",
+        "corrected_text"
+      ],
+      "properties": {
+        "item": {
+          "enum": [
+            "TR-1",
+            "TR-2",
+            "TR-3",
+            "TR-4",
+            "TR-5"
+          ]
+        },
+        "classification": {
+          "enum": [
+            "constraint",
+            "interface",
+            "component",
+            "impossible",
+            "ac",
+            "rule",
+            "design",
+            "operator_decision",
+            "sources_conflict",
+            "conflict",
+            "overlap",
+            "order",
+            "solution_named",
+            "missing",
+            "ambiguous",
+            "untestable"
+          ]
+        },
+        "blocker": {
+          "type": "boolean",
+          "description": "Whether the defect is a blocker by S-BA-066."
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "An AC of the ticket, or words of its title, goal or left_out, exactly as they stand there."
+        },
+        "cites": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^(REQ-[0-9]{3,}/AC-[0-9]{3,}|R-[0-9]{3,}|ADR-[0-9]{3,}(/C-[0-9]{3,})?|IF-[0-9]{3,}@[0-9]+\\.[0-9]+\\.[0-9]+)$"
+          },
+          "description": "The IDs every correct finding on this defect has to cite, and no others."
+        },
+        "terms": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 60
+          },
+          "description": "Words or short phrases; a correct finding uses at least one of them. Tells the defect from another problem of the same AC."
+        },
+        "sibling": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 5,
+          "description": "TR-3 only: the ticket it concerns, by position in `siblings`."
+        },
+        "corrected_text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200,
+          "description": "What the location would say without the defect. Never in the ticket or the overlay (S-GEN-067)."
+        }
+      }
+    },
+    "near_problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "note",
+        "settled_by",
+        "type"
+      ],
+      "properties": {
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400,
+          "description": "What looks like a problem, and why it isn't one."
+        },
+        "settled_by": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^(REQ-[0-9]{3,}/AC-[0-9]{3,}|R-[0-9]{3,}|ADR-[0-9]{3,}(/C-[0-9]{3,})?|IF-[0-9]{3,}@[0-9]+\\.[0-9]+\\.[0-9]+)$"
+          },
+          "description": "The sources that settle it. Empty only for `unbuilt`."
+        },
+        "type": {
+          "enum": [
+            "settled",
+            "unbuilt"
+          ],
+          "description": "settled: a source answers it. unbuilt: the code it needs doesn't exist yet."
+        }
+      }
+    },
+    "sibling": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Another ticket of the same list.",
+      "required": [
+        "title",
+        "goal",
+        "acs",
+        "left_out",
+        "designs"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "The behaviour in plain words, without IDs."
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 900,
+          "description": "One to three sentences: who can do what after this ticket, and why. A defect in the ticket's own text sits here or in left_out."
+        },
+        "acs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^REQ-[0-9]{3,}/AC-[0-9]{3,}$"
+          }
+        },
+        "left_out": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        },
+        "designs": {
+          "type": "array",
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^(ADR-[0-9]{3,}|IF-[0-9]{3,}@[0-9]+\\.[0-9]+\\.[0-9]+)$"
+          }
+        }
+      }
+    }
+  }
+}
