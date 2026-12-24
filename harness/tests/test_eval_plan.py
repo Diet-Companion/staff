@@ -216,6 +216,20 @@ def record(model="m", staff_sha=SHA_A, reason=None, base="0" * 40, status=None):
             "validation": {"ok": not reason, "reason": reason}}
 
 
+class RecordName(unittest.TestCase):
+    def test_a_ticket_review_is_reused_under_the_live_agents_name(self):
+        env = {k: "1" for k in AGENT_INPUTS["reviewer-ticket"]["env"]}
+        fp = fingerprint(STAFF, "reviewer-ticket", "m", env)
+        cell = {"id": "a1b2c3d4e5f6", "base_sha": "0" * 40, "run": 1}
+        for name, reused in (("reviewer", 1), ("reviewer-ticket", 0), ("architect", 0)):
+            d = tempfile.mkdtemp()
+            os.makedirs(os.path.join(d, "agent-a1b2c3d4e5f6-1"))
+            with open(os.path.join(d, "agent-a1b2c3d4e5f6-1", "run-record.json"), "w") as fh:
+                json.dump(dict(record(), agent=name), fh)
+            plan = plan_reuse({"include": [cell]}, d, "reviewer-ticket", fp, "m", {SHA_A: STAFF}, env)
+            self.assertEqual(plan["counts"]["reuse"], reused, name)
+
+
 class ReuseTest(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
