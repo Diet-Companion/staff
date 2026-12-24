@@ -101,6 +101,7 @@ AGENT_INPUTS = {
     # reviewer with the ticket checklist, its output schema, the plugin manifest and the scripts the job runs. The scorer
     # (ticket_review_eval.py) runs in the score job and is not an input.
     "reviewer-ticket": {
+        "record_agent": "reviewer",     # the name its run records carry: the live agent's, as run_record.py finds its files by it
         "agent_file": "plugins/staff-review/agents/reviewer.md",
         "extra_skills": ("staff-review:review-ticket",),
         "paths": ("plugins/staff-review/schemas/ticket-review-output.schema.json", "plugins/staff-review/.claude-plugin",
@@ -241,7 +242,7 @@ def plan_reuse(matrix, agents_dir, agent, current_fp, model, staff_at, earlier_e
             cause = "infra"
         elif record.get("model") != model:
             cause = "other_model"
-        elif record.get("agent") != agent or record.get("product_sha") != cell.get("base_sha"):
+        elif record.get("agent") != inputs_of(agent).get("record_agent", agent) or record.get("product_sha") != cell.get("base_sha"):
             cause = "other_cell"
         else:
             sha = record.get("staff_sha")

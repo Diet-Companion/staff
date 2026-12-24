@@ -300,6 +300,10 @@ class Score(unittest.TestCase):
         self.assertEqual({k: v["count"] for k, v in agg["reported"].items()}, {"blocker_recall": [2, 2], "blocker_precision": [2, 4], "sound_ticket_blocked": [1, 2]})
         self.assertIn("| sound ticket blocked | 50% | 1/2 |", summary_counts(agg))
         self.assertEqual(agg["by_split"]["visible"]["metrics"], {"precision": 1.0, "recall": 1.0})
+        for name, total in agg["reported"].items():                                         # each side's own, adding up to the whole
+            self.assertEqual([sum(agg["by_split"][s]["reported"][name]["count"][i] for s in agg["by_split"]) for i in (0, 1)], total["count"])
+        for name, total in agg["diagnostics"].items():
+            self.assertEqual(sum(agg["by_split"][s]["diagnostics"].get(name, 0) for s in agg["by_split"]), total)
 
     def test_the_live_checks_output_scores(self):
         view = product()[0]

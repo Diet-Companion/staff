@@ -98,6 +98,9 @@ AGENT_NOT_MEASURED = {"test-gen-api": {"kill_rate": "no counted mutants (mutatio
 # are the planted one, and sound tickets held by a blocker (S-BA-067: counted in every report, with no threshold).
 AGENT_REPORTED = {"architect": ("unrecorded_figure_rate",),
                   "reviewer-ticket": ("blocker_recall", "blocker_precision", "sound_ticket_blocked")}
+# Agents whose reported metrics and diagnostics are also given per split, so the visible side can guide tuning without
+# the hidden side showing through a combined figure (S-GEN-038).
+SPLIT_DETAIL = {"reviewer-ticket"}
 # No spec version produced: none was breaking. No AC drafted: none was unsupported (S-BA-040; AC coverage carries
 # the miss).
 ZERO_WHEN_EMPTY = {"unnecessary_breaking_rate", "unsupported_ac_rate"}
@@ -453,16 +456,11 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
     per_run = {name: [v for v in (value(*pooled([r for r in results if r.get("run", 1) == n], name), name)
                                   for n in runs) if v is not None] for name in thresholds}
     checks = {name: meets(metrics[name], op, limit) for name, (op, limit) in thresholds.items()}
-    reported = {name: pooled([r for r in results if name in r["counts"]], name) for name in AGENT_REPORTED.get(agent, ())}
+    def reported_of(rs):
+        found = {name: pooled([r for r in rs if name in r["counts"]], name) for name in AGENT_REPORTED.get(agent, ())}
+        return {name: {"count": c, "value": value(*c, name)} for name, c in found.items()}
+
     breaches, statuses, cost, complete = tallies(results)
-    diagnostics = {}
-    for r in results:
-        for k, v in (r.get("diagnostics") or {}).items():
-            if isinstance(v, dict):
-                for kk, vv in v.items():
-                    diagnostics.setdefault(k, {})[kk] = diagnostics.get(k, {}).get(kk, 0) + vv
-            elif isinstance(v, (int, float)) and not isinstance(v, bool):
-                diagnostics[k] = diagnostics.get(k, 0) + v
     infra = infra_failures(results)
     formats = {r["key_format"] for r in results if "key_format" in r}
     if len(formats) > 1:
@@ -493,9 +491,9 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
         "thresholds": {k: {"op": op, "value": v} for k, (op, v) in thresholds.items()},
         "meets": checks,
         "not_measured": {k: why for k, why in AGENT_NOT_MEASURED.get(agent, {}).items() if not counts.get(k, [0, 0])[1]},
-        "reported": {name: {"count": c, "value": value(*c, name)} for name, c in reported.items()},
+        "reported": reported_of(results),
         # Diagnostics, not scored: totals over the set (S-GEN-065).
-        "diagnostics": diagnostics,
+        "diagnostics": diagnostics_of(results),
         "rescore_of": rescore_of,
         "reused_from": reused_from,
         "reused_cells": reused_cells,
@@ -514,12 +512,29 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
     if splits:
         # Golden set: the same totals per split, for the regression rule's hidden-set check (S-GEN-036).
         agg["by_split"] = {s: totals([r for r in results if r["split"] == s], agent) for s in splits}
+        if agent in SPLIT_DETAIL:
+            for s in splits:
+                rs = [r for r in results if r["split"] == s]
+                agg["by_split"][s].update(reported=reported_of(rs), diagnostics=diagnostics_of(rs))
         if all("success" in r for r in results):
             # pass^1 and pass^k, reported on a golden run, never gating (S-GEN-035, S-BA-040).
             agg["reliability"] = reliability(results)
             for s in splits:
                 agg["by_split"][s]["reliability"] = reliability([r for r in results if r["split"] == s])
     return agg
+
+
+def diagnostics_of(results):
+    """The results' diagnostics, summed: not scored, totals only (S-GEN-065)."""
+    out = {}
+    for r in results:
+        for k, v in (r.get("diagnostics") or {}).items():
+            if isinstance(v, dict):
+                for kk, vv in v.items():
+                    out.setdefault(k, {})[kk] = out.get(k, {}).get(kk, 0) + vv
+            elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[k] = out.get(k, 0) + v
+    return out
 
 
 def kind_name(kind):
