@@ -112,15 +112,34 @@ def given(cited, meta):
 
 
 def overlay_problems(task, view):
-    """Paths of overlay requirements the ready gate's schema item refuses, or of any record without front matter."""
+    """[{path, problems}] of overlay requirements the ready gate's schema item refuses, and of any record without front matter.
+    The problems name fields and IDs, so the seeding agent can fix them on a retry."""
     paths = [f["path"] for f in task["overlay"]]
     bad = [p for p in paths if p.endswith(".md") and not selection.front(os.path.join(view, p))]
     if bad:
-        return bad
+        return [{"path": p, "problems": ["no YAML front matter"]} for p in bad]
     tree = load_tree(view)
     gate = Gate(repo="eval/eval", pr=0, base=tree, head=tree, head_dir=view, schema=load_json(REQ_SCHEMA, "agent_invalid"),
                 operators=set(), reviewer_login="", comments=[], commits=[], lookup_comment=lambda cid: None)
-    return [p for p in paths if p in tree["reqs"] and any(x.startswith(("schema:", "ID:")) for x in gate.item1(p, tree["reqs"][p]))]
+    out = []
+    for p in (p for p in paths if p in tree["reqs"]):
+        problems = [x for x in gate.item1(p, tree["reqs"][p]) if x.startswith(("schema:", "ID:"))]
+        out += [{"path": p, "problems": problems[:10]}] if problems else []
+    return out
+
+
+def telltale(value, base=""):
+    """A word that gives a plant away, or None. One that the product's own file already has as often doesn't."""
+    words, known = ([w.lower() for w in TELLTALE.findall(text)] for text in (value, base))
+    return next((w for w in words if words.count(w) > known.count(w)), None)
+
+
+def base_text(product_dir, path):
+    full = os.path.join(product_dir, path)
+    if not os.path.isfile(full):
+        return ""
+    with open(full, encoding="utf-8") as fh:
+        return fh.read()
 
 
 def check_task(task, product_dir, work, plan=None):
@@ -130,9 +149,9 @@ def check_task(task, product_dir, work, plan=None):
     try:
         records = selection.load_records(view)
         problems = overlay_problems(task, view)
-    except HarnessError:
-        return task, [{"code": "overlay_invalid"}]
-    failures = [{"code": "overlay_invalid", "path": p} for p in problems]
+    except HarnessError as err:                                  # a record that can't be parsed, or an ID in two files
+        return task, [{"code": "overlay_invalid", "problems": [err.detail]}]
+    failures = [{"code": "overlay_invalid", **p} for p in problems]
 
     names, own = repo_names(view), task["ticket"]
     for n, fields, _, _, body in bodies(task, "eval/eval"):
@@ -153,7 +172,7 @@ def check_task(task, product_dir, work, plan=None):
     try:
         data, meta = review_input(task, view)
     except HarnessError as err:
-        return task, [{"code": "input_invalid", "reason": err.reason}]
+        return task, [{"code": "input_invalid", "reason": err.reason, "problems": [err.detail]}]
     if plan is not None:
         got = plan_of(task, meta)
         want = {k: plan[k] for k in PLAN_KEYS if k in plan}
@@ -174,10 +193,11 @@ def check_task(task, product_dir, work, plan=None):
     seen = [("ticket", text), *((f"sibling {n}", prose(s)) for n, s in enumerate(task["siblings"])),
             *((f"decision {n}", x["body"]) for n, x in enumerate(task["decisions"])), *((f["path"], f["content"]) for f in task["overlay"])]
     fixed = squash(d["corrected_text"]) if d else ""
+    overlaid = {f["path"] for f in task["overlay"]}
     for where, value in seen:
-        word = TELLTALE.search(value)
+        word = telltale(value, base_text(product_dir, where) if where in overlaid else "")
         if word:
-            failures.append({"code": "spec_leak", "path": where, "word": word.group(1).lower()})
+            failures.append({"code": "spec_leak", "path": where, "word": word})
         if len(fixed) >= MIN_LEAK_CHARS and fixed in squash(value):
             failures.append({"code": "spec_leak", "path": where})
     return task, failures
