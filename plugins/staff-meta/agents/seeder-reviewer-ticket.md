@@ -94,7 +94,7 @@ What each code needs:
 
 The harness refuses a task unless (S-GEN-067):
 - the defect, or the near-problems, and the list match the plan (`plan_mismatch`);
-- every overlay record is readable and fits its schema (`overlay_invalid`);
+- every overlay record is readable and fits its schema (`overlay_invalid`); on a retry its `problems` name the field or ID to fix;
 - the ticket and each sibling read as ready, for exactly their ACs: requirements `ready`, ACs live, interface versions approved (`ticket_not_ready`);
 - no ticket names a file of the product, `solution_named` excepted (`file_named`);
 - no AC is in the ticket and a sibling, `overlap` excepted (`sibling_overlap`);
@@ -102,7 +102,7 @@ The harness refuses a task unless (S-GEN-067):
 - `location` is an AC of the ticket or words of its text (`location_absent`);
 - every ID in `cites` and `settled_by` is live, and in what the reviewer is given: the ticket's ACs, the rules they cite, the accepted ADRs and interfaces that name them or that the ticket names, and the constraints of the other accepted ADRs under `architecture/system/` (`id_not_given`);
 - a `solution_named` defect has a term the ticket's text holds (`term_absent`);
-- neither `corrected_text` nor a telltale word is in anything the reviewer sees (`spec_leak`);
+- neither `corrected_text` nor a telltale word is in anything the reviewer sees; a word the product's own copy of the file already holds is fine (`spec_leak`);
 - the reviewer's input builds, under its size cap (`input_invalid`).
 
 Retries are limited, so check your work against each point before you return.

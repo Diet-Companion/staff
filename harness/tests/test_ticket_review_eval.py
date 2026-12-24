@@ -148,6 +148,21 @@ class Check(unittest.TestCase):
         self.assertEqual(codes(task(overlay=[{"path": "requirements/plans/REQ-009.md", "content": "---\nid: REQ-009\nstatus: ready\n---\n"}])),
                          ["overlay_invalid"])
 
+    def test_a_bad_overlay_says_what_is_wrong(self):
+        def problems(path, content):
+            return E.check_task(task(overlay=[{"path": path, "content": content}]), product()[0], tempfile.mkdtemp())[1][0]["problems"]
+        adr = "architecture/plans/adr/ADR-009.md"
+        self.assertEqual(problems(adr, "no front matter"), ["no YAML front matter"])
+        self.assertEqual(problems(adr, "---\nid: ADR-001\n---\n"), ["ADR-001 is in two files"])
+        self.assertEqual(problems(adr, "---\nid: ADR-009\n x: [\n---\n"), ["ADR-009.md can't be parsed"])
+        self.assertTrue(problems("requirements/plans/REQ-009.md", "---\nid: REQ-009\n---\n")[0].startswith("schema: "))
+
+    def test_a_word_the_product_already_uses_gives_nothing_away(self):
+        self.assertIsNone(E.telltale("The seeded catalog", "A seeded list"))
+        self.assertEqual((E.telltale("Seeded and seeded", "A seeded list"), E.telltale("planted", "seeded"), E.telltale("TBD")), ("seeded", "planted", "tbd"))
+        self.assertIn("Prose", E.base_text(product()[0], "knowledge/rules/plans/R-001.md"))
+        self.assertEqual(E.base_text(product()[0], "knowledge/rules/plans/R-404.md"), "")
+
     def test_an_input_that_cannot_be_built(self):
         with mock.patch.object(E, "DEFAULT_MAX_BYTES", 10), mock.patch.object(E.review_input, "__kwdefaults__", {"repo": "eval/eval", "max_bytes": 10}):
             self.assertEqual(codes(task()), ["input_invalid"])
