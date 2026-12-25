@@ -115,6 +115,13 @@ class Check(unittest.TestCase):
         self.assertEqual(codes(task(ticket=named, planted=plant)), [])
         self.assertEqual(codes(task(ticket=named, planted={**plant, "terms": ["other.ts"]})), ["term_absent"])
 
+    def test_a_gaps_terms_are_not_the_acs_own_words(self):
+        gap = defect("TR-5", "missing", cites=["REQ-001/AC-001"], terms=["longest name"])
+        self.assertEqual(codes(task(planted=gap)), [])
+        t = task(planted=gap)
+        t["spec"]["defect"]["terms"].append("AC-001")          # in the AC's record as the reviewer reads it
+        self.assertEqual(codes(t), ["term_in_source"])
+
     def test_the_list(self):
         shared = {**SIBLING, "acs": ["REQ-001/AC-002"]}
         self.assertEqual(codes(task(siblings=[SIBLING])), [])
@@ -296,6 +303,35 @@ class Score(unittest.TestCase):
                          [[1, 1], [1, 1], [0, 1], [0, 1]])
         over = self.score(t, finding("TR-3", "blocker", (), f"#{SIBLINGS}", "order"))
         self.assertEqual((over["diagnostics"]["defect_overrated"], over["counts"]["blocker_recall"]), (1, [0, 0]))
+
+    def test_a_conflict_with_a_ticket_found_by_its_sentence(self):
+        goal = "The Owner plans a day and sees it. The Owner never sees a week."
+        planted = defect("TR-3", "conflict", location="never sees a week", cites=[], sibling=0)
+        def said(location, item="TR-3", classification="conflict", planted=planted):
+            f = finding(item, cited=(), text="Another ticket demands the opposite", classification=classification)
+            f["parts"][0]["location"] = location
+            r = self.score(task(siblings=[SIBLING], ticket={"goal": goal}, planted=planted), f)
+            return r["counts"]["recall"][0], r["diagnostics"].get("hit_widely")
+        for place in ("The Owner never sees a week.", 'goal: "The Owner never sees…"', goal):
+            with self.subTest(place):
+                self.assertEqual(said(place), (1, 1))
+        self.assertEqual(said("The Owner never sees a week.", "TR-2", "ac"), (1, 1))
+        for name, args in {"another sentence": ("The Owner plans a day and sees it.",), "an AC": ("REQ-001/AC-001",), "too short": ("goal: week",),
+                           "not a conflict": ("The Owner never sees a week.", "TR-3", "order"),
+                           "an order": ("The Owner never sees a week.", "TR-3", "order", {**planted, "classification": "order", "blocker": False}),
+                           "planted at an AC": ("REQ-001/AC-001", "TR-3", "conflict", {**planted, "location": "REQ-001/AC-001"})}.items():
+            with self.subTest(name):
+                self.assertEqual(said(*args)[0], 0)
+
+    def test_a_gap_cites_any_ac_of_the_ticket(self):
+        def said(cited, text="too long", planted=("REQ-001/AC-001",), classification="missing"):
+            t = task(planted=defect("TR-5", classification, cites=list(planted), terms=["too long"]))
+            r = self.score(t, finding("TR-5", cited=cited, text=text, classification="missing"))
+            return r["counts"]["recall"][0], r["diagnostics"]["hit_widely"]
+        self.assertEqual((said(("REQ-001/AC-001",)), said(("REQ-001/AC-002",))), ((1, 0), (1, 1)))
+        self.assertEqual([said(*a)[0] for a in ((("REQ-001/AC-002",), "who may save"), (("REQ-002/AC-001",),), ((),),
+                                                (("REQ-001/AC-002",), "too long", ("REQ-001/AC-001", "R-001")),
+                                                (("REQ-001/AC-002",), "too long", ("REQ-001/AC-001",), "ambiguous"))], [0] * 5)
 
     def test_a_sound_ticket(self):
         self.assertEqual(self.score(task("clean"))["success"], True)
