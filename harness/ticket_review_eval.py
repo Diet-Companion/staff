@@ -23,7 +23,9 @@ points that look wrong and that a source settles, or work whose code doesn't exi
 Matching (S-GEN-041). A finding is on the defect when it has the defect's checklist item, cites all of its `cites` (an
 interface by its ID, whatever the version) and, when the defect has terms or a ticket, names one of them in its location
 or text. Its severity and classification don't decide the match; they are counted on their own. More IDs than the defect's
-are fine. Any other finding is a false positive, on a clean ticket every one. Several findings on the defect detect it once.
+are fine. A conflict (CONFLICTS) can fit TR-1, TR-2 and TR-3 at once, so a finding that calls it another conflict is on it too,
+when the defect has two IDs, a term or a ticket to tell it from other conflicts of the same AC; `hit_other_item` counts
+the runs that found it only that way. Any other finding is a false positive, on a clean ticket every one. Several findings on the defect detect it once.
 
 A review the harness refused scores 0 and breaches the schema limit; one that left an item unread is scored, and counted as
 `incomplete`: live, it holds the start until another review.
@@ -59,6 +61,8 @@ SHAPES = {
     "order": ((), False), "solution_named": ((), True), "missing": (("REQ-",), True), "ambiguous": (("REQ-",), True),
     "untestable": (("REQ-",), True),
 }
+# Two things that can't both hold: every code of TR-1 and TR-2, and a ticket of the list that demands the opposite.
+CONFLICTS = {"constraint", "interface", "component", "impossible", "ac", "rule", "design", "operator_decision", "sources_conflict", "conflict"}
 OUTPUT_REASONS = {"envelope_invalid", "no_output", "output_not_json", "schema_invalid", "unknown_reference", "redaction_hit"}
 
 
@@ -222,8 +226,16 @@ def names_it(finding, defect, siblings):
     return not defect["terms"] or any(squash(t) in said for t in defect["terms"])
 
 
+def item_fits(finding, defect):
+    """Whether the finding is filed under the defect's item or, for a conflict told apart by more than one ID, under another conflict code."""
+    if finding["checklist_id"] == defect["item"]:
+        return True
+    told_apart = len({base_id(c) for c in defect["cites"]}) > 1 or defect["terms"] or defect["sibling"] is not None
+    return bool(told_apart) and {finding["classification"], defect["classification"]} <= CONFLICTS
+
+
 def on_defect(finding, defect, siblings):
-    return finding["checklist_id"] == defect["item"] and cites_all(finding, defect) and names_it(finding, defect, siblings)
+    return item_fits(finding, defect) and cites_all(finding, defect) and names_it(finding, defect, siblings)
 
 
 def score(task, record, validated, run=1):
@@ -266,6 +278,7 @@ def score(task, record, validated, run=1):
         missed = [] if hits else findings
         diag["ids_match_other_item"] = int(any(d["cites"] and cites_all(f, d) and f["checklist_id"] != d["item"] for f in missed))
         diag["item_matches_other_ids"] = int(any(f["checklist_id"] == d["item"] for f in missed))
+        diag["hit_other_item"] = int(bool(hits) and all(f["checklist_id"] != d["item"] for f in hits))
         diag["hit_other_classification"] = int(bool(hits) and all(f["classification"] != d["classification"] for f in hits))
         diag["defect_overrated"] = int(not d["blocker"] and bool(hit_blockers))
     # The start gate decides right: the defect found, as a blocker when it is one; no blocker on a sound ticket (S-GEN-085).
