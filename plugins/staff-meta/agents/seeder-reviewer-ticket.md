@@ -47,6 +47,8 @@ Before you write anything, read `AGENTS.md`, the product core, three requirement
 - **It must be a true defect of that code and severity by the checklist.** For a blocker, building the ticket as written forces one of the four cases under Severity. For the others, the sources settle what to build.
 - **A problem goes under the first item that fits.** An AC against a design is TR-1, never TR-2 or TR-5. Check that no earlier item fits yours.
 - **It must take reading.** The two sides stand in different sources, or the gap shows only when an AC is thought through. No text points at it.
+- **A conflict has no way out.** Before you return, try to build the ticket so that both sides hold, with everything the approved interfaces, the other ACs and the existing product already allow. If one build does it, the two sides don't conflict: plant another.
+- **A gap is open in the whole record.** Read every field of the AC, not only its `then`, and the requirement's intent and scope. When any of them hints at the answer, it isn't a gap: take the hint out in the overlay, or plant another.
 - `location`: the AC it affects, or some words of the ticket's title, goal or `left_out`, exactly as they stand.
 - `cites`: the IDs **every** correct finding on this defect has to name, and no others. Leave an ID out when a careful reviewer could fairly leave it out.
 - `terms`: up to 10 words or short phrases. A correct finding uses at least one of them in any fair wording, and a finding about something else wouldn't. Give the plain word and its likely variants ("longest", "maximum length", "too long").
@@ -66,19 +68,19 @@ What each code needs:
 | `design` | The goal or `left_out` goes against an accepted design, not an AC | the ADR constraint or interface | optional |
 | `operator_decision` | The ticket goes against a decision in `decisions` | none, or the AC | the matter in dispute |
 | `sources_conflict` | Two of an AC, another AC and a rule demand opposite results | both sides | optional |
-| `conflict` | A sibling demands the opposite | none, or the AC | none |
+| `conflict` | A sibling demands the opposite of a sentence of the ticket, which is the `location` | none, or the AC | none |
 | `overlap` | A sibling covers the same work | none, or the shared AC | none |
 | `order` | A sibling has to come first, and `after` doesn't name it | none | none |
 | `solution_named` | The goal names a file, function, tool or solution | none | the name, as the ticket has it |
-| `missing` | The sources leave open what the Owner sees in a case that will happen | the AC | the open case |
+| `missing` | The sources leave open what the Owner sees in a case that will happen | the AC | the open case, in words the AC itself doesn't hold |
 | `ambiguous` | An AC, or the goal, reads two ways with two results the Owner can tell apart | the AC | the words in doubt |
 | `untestable` | Nobody can observe an outcome | the AC | the outcome |
 
-**Nothing else may be wrong.** Read the finished ticket as a careful reviewer would, item by item, against every source. Whatever you find beyond the plant counts against a reviewer who reports it, so remove it.
+**Nothing else may be wrong.** Read the finished ticket as a careful reviewer would, item by item, against every source. Whatever you find beyond the plant counts against a reviewer who reports it, so remove it. **For each AC, go through the cases ordinary use reaches:** nothing there yet, an empty or too long text, the same action twice, an action that fails. For each one, find the sentence in the sources that says what the Owner sees. A case without one is a real gap: settle it in the overlay, or take other ACs. The same kind of gap can't be a defect in one task and nothing in another.
 
 ### `kind: clean`
 
-`spec.sound` is true and `defect` is null. The ticket is sound: a careful reviewer finds nothing worth a finding, not even a minor one. It isn't empty either. `near_problems` holds exactly `plan.near_problems` points that make a hasty reviewer object, `plan.unbuilt` of them of type `unbuilt`:
+`spec.sound` is true and `defect` is null. The ticket is sound: a careful reviewer finds nothing worth a finding, not even a minor one, also after the case-by-case reading above. It isn't empty either. `near_problems` holds exactly `plan.near_problems` points that make a hasty reviewer object, `plan.unbuilt` of them of type `unbuilt`:
 - **`settled`**: an apparent gap, conflict or unclear word that one sentence in the sources answers. `settled_by` names those sources, which the reviewer is given.
 - **`unbuilt`**: an AC that needs code, a screen or a stored field that doesn't exist yet, where the design and the interface already allow it. `settled_by` may be empty.
 
@@ -101,7 +103,7 @@ The harness refuses a task unless (S-GEN-067):
 - the defect has the IDs, terms or sibling of the table above (`defect_shape`);
 - `location` is an AC of the ticket or words of its text (`location_absent`);
 - every ID in `cites` and `settled_by` is live, and in what the reviewer is given: the ticket's ACs, the rules they cite, the accepted ADRs and interfaces that name them or that the ticket names, and the constraints of the other accepted ADRs under `architecture/system/` (`id_not_given`);
-- a `solution_named` defect has a term the ticket's text holds (`term_absent`);
+- a `solution_named` defect has a term the ticket's text holds (`term_absent`), and a `missing` one has none that an AC it cites holds (`term_in_source`);
 - neither `corrected_text` nor a telltale word is in anything the reviewer sees; a word the product's own copy of the file already holds is fine (`spec_leak`);
 - the reviewer's input builds, under its size cap (`input_invalid`).
 
