@@ -96,6 +96,16 @@ because of it, or be a TR-3 or TR-4 problem. Leave out, rather than file as `min
 - a problem of an AC, a design or a rule that this build doesn't touch;
 - a note that something was checked and is fine.
 
+**Report an open point (TR-5) only when both are true.** Otherwise leave it out:
+- the Owner reaches the case in ordinary use of what this ticket builds, such as entering a text that is too long, or an AC's
+  own example reads two ways;
+- no source says what the Owner should see then. Look in the ACs, rules, designs and interfaces, and in the requirement's own
+  intent and scope under `context`: what they include or rule out settles a point too.
+
+**A `left_out` line narrows the ticket.** It says who doesn't do the work here, and it doesn't cancel a design. Report one only when:
+- it and an AC, a rule, a design or an operator decision can't both hold for what this ticket builds. Try to satisfy both first; or
+- an AC of this ticket needs the behaviour it leaves out, and no ticket of the list covers it.
+
 No finding at all is a normal result for a sound ticket.
 
 - **`text`:** what is wrong and why. For a conflict, say what each side demands. Leave the choice between them to the operator.
