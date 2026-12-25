@@ -16,6 +16,7 @@ points that look wrong and that a source settles, or work whose code doesn't exi
             location_absent      the location is an AC of the ticket, or words of its text;
             id_not_given         every cited ID is live and in what the reviewer is given;
             term_absent          a `solution_named` defect's terms include one the ticket's text holds;
+            term_in_source       no term of a `missing` defect is in an AC it cites, or any finding on that AC would match;
             spec_leak            the corrected text, or a telltale word, is in what the reviewer sees;
             input_invalid        the input builds as in a live review, under its size cap.
   score   The result of one run, from its run record and validated review.
@@ -25,7 +26,11 @@ interface by its ID, whatever the version) and, when the defect has terms or a t
 or text. Its severity and classification don't decide the match; they are counted on their own. More IDs than the defect's
 are fine. A conflict (CONFLICTS) can fit TR-1, TR-2 and TR-3 at once, so a finding that calls it another conflict is on it too,
 when the defect has two IDs, a term or a ticket to tell it from other conflicts of the same AC; `hit_other_item` counts
-the runs that found it only that way. Any other finding is a false positive, on a clean ticket every one. Several findings on the defect detect it once.
+the runs that found it only that way. Two more ways count, and `hit_widely` counts the runs that found it only by one of these three:
+- a `conflict` with another ticket, by a finding of a conflict code whose location is the same sentence of the ticket, without
+  naming the other ticket;
+- a gap (`missing`), by a finding that cites any AC of the ticket, because a gap often lies between ACs. A term is still needed.
+Any other finding is a false positive, on a clean ticket every one. Several findings on the defect detect it once.
 
 A review the harness refused scores 0 and breaches the schema limit; one that left an item unread is scored, and counted as
 `incomplete`: live, it holds the start until another review.
@@ -52,6 +57,8 @@ from ticket_review_task import FEATURE, SIBLINGS, TICKET, bodies, issue_files
 
 AGENT = "reviewer-ticket"
 PLAN_KEYS = ("item", "classification", "blocker", "unnamed", "near_problems", "unbuilt", "list")
+EDGE = " \"'“”‘’…."             # what a quoted sentence may start or end with
+MIN_PLACE_CHARS = 12           # a shorter location doesn't tell one sentence of a ticket from another
 ADR_CONSTRAINT = re.compile(r"ADR-\d+/C-\d+")
 # What a defect of each class is matched by: the ID prefixes it must cite, and whether it needs terms.
 SHAPES = {
@@ -146,6 +153,13 @@ def base_text(product_dir, path):
         return fh.read()
 
 
+def strings(value):
+    """Every text in a record."""
+    if isinstance(value, (dict, list)):
+        return [s for v in (value.values() if isinstance(value, dict) else value) for s in strings(v)]
+    return [str(value)]
+
+
 def check_task(task, product_dir, work, plan=None):
     """(the task, failures). Failures carry fixed codes, and the task's own IDs and paths."""
     view, spec, d = os.path.join(work, "view"), task["spec"], task["spec"]["defect"]
@@ -193,6 +207,9 @@ def check_task(task, product_dir, work, plan=None):
             failures.append({"code": "location_absent"})
         if d["classification"] == "solution_named" and not any(squash(t) in squash(text) for t in d["terms"]):
             failures.append({"code": "term_absent"})
+        if d["classification"] == "missing":
+            held = squash(" ".join(strings([a["text"] for a in data["sources"]["scope"]["acs"] if a["id"] in d["cites"]])))
+            failures += [{"code": "term_in_source", "term": t} for t in d["terms"] if squash(t) in held]
 
     seen = [("ticket", text), *((f"sibling {n}", prose(s)) for n, s in enumerate(task["siblings"])),
             *((f"decision {n}", x["body"]) for n, x in enumerate(task["decisions"])), *((f["path"], f["content"]) for f in task["overlay"])]
@@ -217,6 +234,28 @@ def cites_all(finding, defect):
     return {base_id(c) for c in defect["cites"]} <= {base_id(c) for c in finding["cited_ids"]}
 
 
+def cites_enough(finding, defect, acs):
+    """All the defect's IDs or, for a gap, any AC of the ticket in place of the defect's own."""
+    if defect["classification"] != "missing":
+        return cites_all(finding, defect)
+    cited = {base_id(c) for c in finding["cited_ids"]}
+    return bool(cited & {*acs, *defect["cites"]}) and {base_id(c) for c in defect["cites"] if not c.startswith("REQ-")} <= cited
+
+
+def sentences(ticket):
+    return [squash(s).strip(EDGE) for s in [ticket["title"], *re.split(r"(?<=[.!?])\s+", ticket["goal"]), *ticket["left_out"]]]
+
+
+def same_sentence(finding, defect, ticket):
+    """Whether a location of the finding is the sentence of the ticket that holds the defect. An AC's ID is no sentence."""
+    if defect["location"] in ticket["acs"]:
+        return False
+    at = squash(defect["location"]).strip(EDGE)
+    planted = [s for s in sentences(ticket) if (at in s or s in at)]
+    places = [re.sub(r"^(title|goal|left[ _]out)\s*:\s*", "", squash(p["location"])).strip(EDGE) for p in finding["parts"]]
+    return any(len(p) >= MIN_PLACE_CHARS and (p in s or s in p) for p in places for s in planted)
+
+
 def names_it(finding, defect, siblings):
     """Whether the finding names the defect: one of its terms, or the ticket of the list it concerns."""
     said = squash(" ".join(f"{p['location']} {p['text']}" for p in finding["parts"]))
@@ -234,8 +273,16 @@ def item_fits(finding, defect):
     return bool(told_apart) and {finding["classification"], defect["classification"]} <= CONFLICTS
 
 
-def on_defect(finding, defect, siblings):
-    return item_fits(finding, defect) and cites_all(finding, defect) and names_it(finding, defect, siblings)
+def on_defect(finding, task):
+    d = task["spec"]["defect"]
+    named = names_it(finding, d, task["siblings"]) or (
+        d["classification"] == "conflict" and finding["classification"] in CONFLICTS and same_sentence(finding, d, task["ticket"]))
+    return item_fits(finding, d) and cites_enough(finding, d, task["ticket"]["acs"]) and named
+
+
+def on_defect_strictly(finding, task):
+    d = task["spec"]["defect"]
+    return finding["checklist_id"] == d["item"] and cites_all(finding, d) and names_it(finding, d, task["siblings"])
 
 
 def score(task, record, validated, run=1):
@@ -262,7 +309,7 @@ def score(task, record, validated, run=1):
 
     result["status"] = "completed"
     findings, counts, diag = validated["findings"], result["counts"], result["diagnostics"]
-    hits = [f for f in findings if seeded and on_defect(f, d, task["siblings"])]
+    hits = [f for f in findings if seeded and on_defect(f, task)]
     blockers = [f for f in findings if f["severity"] == "blocker"]
     hit_blockers = [f for f in hits if f["severity"] == "blocker"]
     counts["precision"] = [len(hits), len(findings)]
@@ -279,6 +326,7 @@ def score(task, record, validated, run=1):
         diag["ids_match_other_item"] = int(any(d["cites"] and cites_all(f, d) and f["checklist_id"] != d["item"] for f in missed))
         diag["item_matches_other_ids"] = int(any(f["checklist_id"] == d["item"] for f in missed))
         diag["hit_other_item"] = int(bool(hits) and all(f["checklist_id"] != d["item"] for f in hits))
+        diag["hit_widely"] = int(bool(hits) and not any(on_defect_strictly(f, task) for f in hits))
         diag["hit_other_classification"] = int(bool(hits) and all(f["classification"] != d["classification"] for f in hits))
         diag["defect_overrated"] = int(not d["blocker"] and bool(hit_blockers))
     # The start gate decides right: the defect found, as a blocker when it is one; no blocker on a sound ticket (S-GEN-085).

@@ -259,7 +259,9 @@ defect of the checklist (S-BA-066); the other half is `clean`, with near-problem
   `REVIEWER_TICKET_PROMOTION_PLAN` in `seed_task.py`. `ticket_review_eval.py check` refuses an unfit task.
 - **Match:** a finding is on the defect when it has the defect's checklist item, cites the IDs the defect rests on, and
   names what tells it from another problem of the same AC. A planted conflict may be filed under any conflict code of TR-1
-  to TR-3, because one conflict often fits several; `hit_other_item` counts the runs that did. Every other finding is a false positive, a minor one too.
+  to TR-3, because one conflict often fits several; `hit_other_item` counts the runs that did. A conflict with
+  another ticket also matches by the same sentence of the ticket, and a gap by any AC of the ticket; `hit_widely` counts
+  the runs found only by one of these wider ways. Every other finding is a false positive, a minor one too.
 - **Pass marks:** precision at least 70%, recall at least 60%, and a valid output in every run.
 - **Reported, with no mark:** planted blockers raised as blockers, blockers that are the planted one, and sound tickets held
   by a blocker. These say how often the start gate would have decided right.
