@@ -252,10 +252,33 @@ class Score(unittest.TestCase):
         self.assertEqual((r["counts"]["recall"], r["counts"]["blocker_recall"], r["success"]), ([1, 1], [0, 1], False))
 
     def test_a_miss_and_its_near_misses(self):
-        r = self.score(task(), finding("TR-2"), finding(cited=("REQ-001/AC-001",)))
+        r = self.score(task(), finding("TR-5", classification="missing"), finding(cited=("REQ-001/AC-001",)))
         self.assertEqual((r["counts"]["recall"], r["counts"]["precision"], r["success"]), ([0, 1], [0, 2], False))
         self.assertEqual((r["diagnostics"]["ids_match_other_item"], r["diagnostics"]["item_matches_other_ids"]), (1, 1))
         self.assertEqual(self.counts(task())["precision"], [0, 0])
+
+    def test_a_conflict_under_another_conflict_item(self):
+        r = self.score(task(), finding("TR-2", classification="sources_conflict"))
+        self.assertEqual((r["counts"]["precision"], r["counts"]["blocker_recall"], r["success"], r["diagnostics"]["hit_other_item"]), ([1, 1], [1, 1], True, 1))
+        both = self.score(task(), finding("TR-2", classification="design"), finding())
+        self.assertEqual((both["counts"]["precision"], both["diagnostics"]["hit_other_item"]), ([2, 2], 0))
+        listed = task(siblings=[SIBLING], planted=defect("TR-3", "conflict", cites=["REQ-001/AC-001"], sibling=0))
+        said = lambda text: self.counts(listed, finding("TR-2", cited=("REQ-001/AC-001",), text=text, classification="ac"))["recall"]
+        self.assertEqual((said(f"#{SIBLINGS} demands the opposite"), said("It demands the opposite")), ([1, 1], [0, 1]))
+
+    def test_another_item_is_not_enough(self):
+        one_id = defect("TR-2", "ac", cites=["REQ-001/AC-001"])
+        gap = defect("TR-5", "missing", cites=["REQ-001/AC-001"], terms=["too long"])
+        order = defect("TR-3", "order", blocker=False, cites=[], sibling=0)
+        for name, planted, found in (
+                ("other IDs", defect(), finding("TR-2", cited=("REQ-001/AC-001", "R-001"), classification="rule")),
+                ("a gap", defect(), finding("TR-5", classification="missing")),
+                ("the same work, not a conflict", defect(), finding("TR-3", classification="overlap")),
+                ("nothing but the AC tells it apart", one_id, finding(cited=("REQ-001/AC-001",))),
+                ("a planted gap", gap, finding(text="too long", classification="constraint")),
+                ("a planted order", order, finding("TR-2", text=f"#{SIBLINGS}", classification="ac"))):
+            with self.subTest(name):
+                self.assertEqual(self.counts(task(siblings=[SIBLING], planted=planted), found)["recall"], [0, 1])
 
     def test_an_interface_matches_in_any_version(self):
         t = task(planted=defect(classification="interface", cites=["REQ-001/AC-001", "IF-001@1.9.0"]))
@@ -294,7 +317,7 @@ class Score(unittest.TestCase):
     def test_totals(self):
         def one(kind, n, split, *findings):
             return self.score(task(kind, id=f"{n:012d}", set="golden", split=split), *findings)
-        agg = aggregate_counts([one("seeded", 1, "visible", finding()), one("seeded", 2, "hidden", finding(), finding("TR-5")),
+        agg = aggregate_counts([one("seeded", 1, "visible", finding()), one("seeded", 2, "hidden", finding(), finding("TR-5", classification="missing")),
                                 one("clean", 3, "visible"), one("clean", 4, "hidden", finding())], "s", "reviewer-ticket", "a" * 40, "m")
         self.assertEqual((agg["metrics"], agg["passed"]), ({"precision": 0.5, "recall": 1.0}, False))
         self.assertEqual({k: v["count"] for k, v in agg["reported"].items()}, {"blocker_recall": [2, 2], "blocker_precision": [2, 4], "sound_ticket_blocked": [1, 2]})
