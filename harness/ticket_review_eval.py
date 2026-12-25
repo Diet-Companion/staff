@@ -16,7 +16,7 @@ points that look wrong and that a source settles, or work whose code doesn't exi
             location_absent      the location is an AC of the ticket, or words of its text;
             id_not_given         every cited ID is live and in what the reviewer is given;
             term_absent          a `solution_named` defect's terms include one the ticket's text holds;
-            term_in_source       no term of a `missing` defect is in an AC it cites, or any finding on that AC would match;
+            term_in_source       no term of a TR-5 defect is in an AC it cites or in the ticket's sentence it sits in, or any finding there would match;
             spec_leak            the corrected text, or a telltale word, is in what the reviewer sees;
             input_invalid        the input builds as in a live review, under its size cap.
   score   The result of one run, from its run record and validated review.
@@ -207,8 +207,8 @@ def check_task(task, product_dir, work, plan=None):
             failures.append({"code": "location_absent"})
         if d["classification"] == "solution_named" and not any(squash(t) in squash(text) for t in d["terms"]):
             failures.append({"code": "term_absent"})
-        if d["classification"] == "missing":
-            held = squash(" ".join(strings([a["text"] for a in data["sources"]["scope"]["acs"] if a["id"] in d["cites"]])))
+        if d["item"] == "TR-5":
+            held = squash(" ".join(strings([a["text"] for a in data["sources"]["scope"]["acs"] if a["id"] in d["cites"]] + planted_sentences(d, own))))
             failures += [{"code": "term_in_source", "term": t} for t in d["terms"] if squash(t) in held]
 
     seen = [("ticket", text), *((f"sibling {n}", prose(s)) for n, s in enumerate(task["siblings"])),
@@ -246,14 +246,16 @@ def sentences(ticket):
     return [squash(s).strip(EDGE) for s in [ticket["title"], *re.split(r"(?<=[.!?])\s+", ticket["goal"]), *ticket["left_out"]]]
 
 
-def same_sentence(finding, defect, ticket):
-    """Whether a location of the finding is the sentence of the ticket that holds the defect. An AC's ID is no sentence."""
-    if defect["location"] in ticket["acs"]:
-        return False
+def planted_sentences(defect, ticket):
+    """The sentences of the ticket that hold the defect. An AC's ID is no sentence."""
     at = squash(defect["location"]).strip(EDGE)
-    planted = [s for s in sentences(ticket) if (at in s or s in at)]
+    return [] if defect["location"] in ticket["acs"] else [s for s in sentences(ticket) if at in s or s in at]
+
+
+def same_sentence(finding, defect, ticket):
+    """Whether a location of the finding is a sentence of the ticket that holds the defect."""
     places = [re.sub(r"^(title|goal|left[ _]out)\s*:\s*", "", squash(p["location"])).strip(EDGE) for p in finding["parts"]]
-    return any(len(p) >= MIN_PLACE_CHARS and (p in s or s in p) for p in places for s in planted)
+    return any(len(p) >= MIN_PLACE_CHARS and (p in s or s in p) for p in places for s in planted_sentences(defect, ticket))
 
 
 def names_it(finding, defect, siblings):

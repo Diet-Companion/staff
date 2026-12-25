@@ -115,12 +115,17 @@ class Check(unittest.TestCase):
         self.assertEqual(codes(task(ticket=named, planted=plant)), [])
         self.assertEqual(codes(task(ticket=named, planted={**plant, "terms": ["other.ts"]})), ["term_absent"])
 
-    def test_a_gaps_terms_are_not_the_acs_own_words(self):
-        gap = defect("TR-5", "missing", cites=["REQ-001/AC-001"], terms=["longest name"])
-        self.assertEqual(codes(task(planted=gap)), [])
-        t = task(planted=gap)
-        t["spec"]["defect"]["terms"].append("AC-001")          # in the AC's record as the reviewer reads it
-        self.assertEqual(codes(t), ["term_in_source"])
+    def test_a_tr5_defects_terms_are_not_the_acs_own_words(self):
+        for classification in ("missing", "ambiguous", "untestable"):
+            with self.subTest(classification):
+                gap = defect("TR-5", classification, cites=["REQ-001/AC-001"], terms=["longest name"])
+                self.assertEqual(codes(task(planted=gap)), [])
+                gap["terms"] = ["longest name", "AC-001"]      # in the AC's record as the reviewer reads it
+                self.assertEqual(codes(task(planted=gap)), ["term_in_source"])
+        self.assertEqual(codes(task(planted=defect(terms=["AC-001"]))), [])
+        goal = defect("TR-5", "ambiguous", cites=["REQ-001/AC-001"], location="plans a day", terms=["sees it"])
+        self.assertEqual(codes(task(planted=goal)), ["term_in_source"])      # the ticket's own sentence
+        self.assertEqual(codes(task(planted={**goal, "terms": ["for tomorrow"]})), [])
 
     def test_the_list(self):
         shared = {**SIBLING, "acs": ["REQ-001/AC-002"]}
