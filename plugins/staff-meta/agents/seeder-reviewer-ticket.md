@@ -48,10 +48,11 @@ Before you write anything, read `AGENTS.md`, the product core, three requirement
 - **A problem goes under the first item that fits.** An AC against a design is TR-1, never TR-2 or TR-5. Check that no earlier item fits yours.
 - **It must take reading.** The two sides stand in different sources, or the gap shows only when an AC is thought through. No text points at it.
 - **A conflict has no way out.** Before you return, try to build the ticket so that both sides hold, with everything the approved interfaces, the other ACs and the existing product already allow. If one build does it, the two sides don't conflict: plant another.
-- **A gap is open in the whole record.** Read every field of the AC, not only its `then`, and the requirement's intent and scope. When any of them hints at the answer, it isn't a gap: take the hint out in the overlay, or plant another.
+- **A TR-5 defect is open everywhere.** Read every field of the AC, not only its `then`, and the requirement's intent and scope. When any of them settles the point or hints at the answer, plant another, or take the hint out in the overlay. Then read the code and tests of what the ticket touches: when they already do one of the options, plant another.
+- **Nobody can fairly deny it.** Write down for yourself the best case that a careful reviewer has against the defect: a source settles it or, for TR-5 only, one reading is the natural one, the case never happens, or it changes nothing the Owner sees. If that case is reasonable, plant another.
 - `location`: the AC it affects, or some words of the ticket's title, goal or `left_out`, exactly as they stand.
 - `cites`: the IDs **every** correct finding on this defect has to name, and no others. Leave an ID out when a careful reviewer could fairly leave it out.
-- `terms`: up to 10 words or short phrases. A correct finding uses at least one of them in any fair wording, and a finding about something else wouldn't. Give the plain word and its likely variants ("longest", "maximum length", "too long").
+- `terms`: up to 10 words or short phrases. A correct finding uses at least one of them in any fair wording, and a finding about something else wouldn't, also one about another problem of the same AC: write two such findings for yourself and check. For TR-5, give terms for each possible outcome, and none that is in the AC's own record or in the ticket's sentence the defect sits in. Give the plain word and its likely variants ("longest", "maximum length", "too long").
 - `sibling`: for TR-3, the position in `siblings` of the ticket it concerns. `null` for every other item.
 - `corrected_text`: what the location would say without the defect. It must not be in anything the reviewer sees.
 
@@ -73,10 +74,10 @@ What each code needs:
 | `order` | A sibling has to come first, and `after` doesn't name it | none | none |
 | `solution_named` | The goal names a file, function, tool or solution | none | the name, as the ticket has it |
 | `missing` | The sources leave open what the Owner sees in a case that will happen | the AC | the open case, in words the AC itself doesn't hold |
-| `ambiguous` | An AC, or the goal, reads two ways with two results the Owner can tell apart | the AC | the words in doubt |
-| `untestable` | Nobody can observe an outcome | the AC | the outcome |
+| `ambiguous` | An AC, or the goal, reads two ways with two results the Owner can tell apart | the AC | what tells the two readings apart, in words the AC itself doesn't hold |
+| `untestable` | Nobody can observe an outcome | the AC | why it can't be observed, in words the AC itself doesn't hold |
 
-**Nothing else may be wrong.** Read the finished ticket as a careful reviewer would, item by item, against every source. Whatever you find beyond the plant counts against a reviewer who reports it, so remove it. **For each AC, go through the cases ordinary use reaches:** nothing there yet, an empty or too long text, the same action twice, an action that fails. For each one, find the sentence in the sources that says what the Owner sees. A case without one is a real gap: settle it in the overlay, or take other ACs. The same kind of gap can't be a defect in one task and nothing in another.
+**Nothing else may be wrong.** Read the finished ticket as a careful reviewer would, item by item, against every source. Whatever you find beyond the plant counts against a reviewer who reports it, so remove it. **For each AC, go through the cases ordinary use reaches:** nothing there yet, an empty or too long text, the same action twice, an action that fails. For each one, find the sentence in the sources that says what the Owner sees. A case without one is a real gap: settle it in the overlay, or take other ACs. Do this again for the planted AC, after planting. The same kind of gap can't be a defect in one task and nothing in another.
 
 ### `kind: clean`
 
@@ -103,7 +104,7 @@ The harness refuses a task unless (S-GEN-067):
 - the defect has the IDs, terms or sibling of the table above (`defect_shape`);
 - `location` is an AC of the ticket or words of its text (`location_absent`);
 - every ID in `cites` and `settled_by` is live, and in what the reviewer is given: the ticket's ACs, the rules they cite, the accepted ADRs and interfaces that name them or that the ticket names, and the constraints of the other accepted ADRs under `architecture/system/` (`id_not_given`);
-- a `solution_named` defect has a term the ticket's text holds (`term_absent`), and a `missing` one has none that an AC it cites holds (`term_in_source`);
+- a `solution_named` defect has a term the ticket's text holds (`term_absent`), and a TR-5 one has none that an AC it cites, or its own sentence of the ticket, holds (`term_in_source`);
 - neither `corrected_text` nor a telltale word is in anything the reviewer sees; a word the product's own copy of the file already holds is fine (`spec_leak`);
 - the reviewer's input builds, under its size cap (`input_invalid`).
 
