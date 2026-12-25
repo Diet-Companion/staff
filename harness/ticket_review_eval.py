@@ -15,6 +15,7 @@ points that look wrong and that a source settles, or work whose code doesn't exi
             defect_shape         the defect has the IDs, terms or ticket its class is matched by;
             location_absent      the location is an AC of the ticket, or words of its text;
             id_not_given         every cited ID is live and in what the reviewer is given;
+            evidence_cut         nothing the defect or a near-problem rests on was cut from the input for its size;
             term_absent          a `solution_named` defect's terms include one the ticket's text holds;
             term_in_source       no term of a TR-5 defect is in an AC it cites or in the ticket's sentence it sits in, or any finding there would match;
             spec_leak            the corrected text, or a telltale word, is in what the reviewer sees;
@@ -122,6 +123,24 @@ def given(cited, meta):
     return not cited.startswith("REQ-") and any(i.split("@")[0] == base for i in meta["scope"])
 
 
+def cut_evidence(task, meta):
+    """What the size cap cut from the reviewer's input (selection.fit) and the defect or a near-problem rests on: a cited
+    constraint, an operation of a cited interface, the ticket list, or the interfaces or components the defect is about."""
+    d, cut = task["spec"]["defect"] or {}, meta["not_compared"]
+    cited = {i for p in task["spec"]["near_problems"] for i in p["settled_by"]} | set(d.get("cites", []))
+    bases = {base_id(i) for i in cited}
+
+    def needed(gone):
+        if gone == "plan_block":
+            return d.get("item") == "TR-3"
+        if gone.startswith("CMP-"):
+            return d.get("classification") == "component"
+        if "#" in gone:                                          # IF-n@x.y.z#operation
+            return d.get("classification") == "interface" or base_id(gone) in bases
+        return gone in cited
+    return [gone for gone in cut if needed(gone)]
+
+
 def overlay_problems(task, view):
     """[{path, problems}] of overlay requirements the ready gate's schema item refuses, and of any record without front matter.
     The problems name fields and IDs, so the seeding agent can fix them on a retry."""
@@ -197,8 +216,11 @@ def check_task(task, product_dir, work, plan=None):
         if any(got.get(k) != v for k, v in want.items()):
             failures.append({"code": "plan_mismatch", "want": want, "got": {k: got.get(k) for k in want}})
     cited = [i for p in spec["near_problems"] for i in p["settled_by"]] + (d["cites"] if d else [])
+    lost = cut_evidence(task, meta)
+    if lost:
+        failures.append({"code": "evidence_cut", "cut": lost[:10]})
     failures += [{"code": "id_not_given", "id": i} for i in dict.fromkeys(cited)
-                 if ticket_review.live_id(records, i) is None or not given(i, meta)]
+                 if i not in lost and (ticket_review.live_id(records, i) is None or not given(i, meta))]
     text = prose(own)
     if d:
         if not shape_ok(task):

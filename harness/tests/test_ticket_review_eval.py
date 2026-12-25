@@ -179,6 +179,30 @@ class Check(unittest.TestCase):
         with mock.patch.object(E, "DEFAULT_MAX_BYTES", 10), mock.patch.object(E.review_input, "__kwdefaults__", {"repo": "eval/eval", "max_bytes": 10}):
             self.assertEqual(codes(task()), ["input_invalid"])
 
+    def test_evidence_cut_for_size(self):
+        def cut(t, max_bytes):
+            with mock.patch.object(E.review_input, "__kwdefaults__", {"repo": "eval/eval", "max_bytes": max_bytes}):
+                found = E.check_task(copy.deepcopy(t), product()[0], tempfile.mkdtemp())[1]
+            return [(f["code"], f.get("cut")) for f in found]
+
+        def with_list(planted):
+            return task(siblings=[SIBLING], planted=planted)
+
+        # The caps cut, one after the other: the component and the list, a linked operation, the constraint of an ADR out of scope.
+        context, operation, constraint = 6000, 5200, 5050
+        order = with_list(defect("TR-3", "order", blocker=False, cites=[], sibling=0))
+        component = with_list(defect("TR-1", "component", cites=["REQ-001/AC-001"], terms=["the store"]))
+        interface = with_list(defect("TR-1", "interface", cites=["REQ-001/AC-001"], terms=["a week"]))
+        far = with_list(defect(cites=["REQ-001/AC-001", "ADR-003/C-001"]))
+        near = task("clean", siblings=[SIBLING], spec={"defect": None, "sound": True, "near_problems": [{**NEAR, "settled_by": ["IF-001@1.10.0"]}]})
+        gone = "IF-001@1.10.0#listAll"
+        for name, t, before, at, lost in (("list", order, 20000, context, "plan_block"), ("component", component, 20000, context, "CMP-001"),
+                                          ("interface", interface, context, operation, gone), ("near-problem", near, context, operation, gone),
+                                          ("constraint", far, operation, constraint, "ADR-003/C-001")):
+            with self.subTest(name):
+                self.assertEqual((cut(t, before), cut(t, at)), ([], [("evidence_cut", [lost])]))
+        self.assertEqual(cut(with_list(defect()), constraint), [])      # what was cut doesn't matter to this defect
+
     def test_the_command(self):
         d = tempfile.mkdtemp()
         path = lambda n: os.path.join(d, n)

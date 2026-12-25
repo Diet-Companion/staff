@@ -104,6 +104,7 @@ The harness refuses a task unless (S-GEN-067):
 - the defect has the IDs, terms or sibling of the table above (`defect_shape`);
 - `location` is an AC of the ticket or words of its text (`location_absent`);
 - every ID in `cites` and `settled_by` is live, and in what the reviewer is given: the ticket's ACs, the rules they cite, the accepted ADRs and interfaces that name them or that the ticket names, and the constraints of the other accepted ADRs under `architecture/system/` (`id_not_given`);
+- nothing the defect or a near-problem rests on was cut from the reviewer's input for its size: the ticket list first, for a TR-3 defect, then components, interface operations and constraints (`evidence_cut`); on a retry, take fewer ACs, or a requirement with smaller interfaces and designs;
 - a `solution_named` defect has a term the ticket's text holds (`term_absent`), and a TR-5 one has none that an AC it cites, or its own sentence of the ticket, holds (`term_in_source`);
 - neither `corrected_text` nor a telltale word is in anything the reviewer sees; a word the product's own copy of the file already holds is fine (`spec_leak`);
 - the reviewer's input builds, under its size cap (`input_invalid`).
