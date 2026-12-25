@@ -43,7 +43,7 @@ An interface gives `operations`, all of them by name, path and a short summary, 
 6. Compare the ACs with each other, and with the rules.
 7. Look at the code only when an AC may be impossible in the existing product.
 
-Most sound tickets have no blocker. Before you write one, look for the sentence in the sources that settles the point. If there is one, it isn't a blocker.
+Most sound tickets have no blocker. Before you write one, look for the sentence in the sources that settles the point. If there is one, there is nothing to report. **One side of a conflict never settles it:** when two statements demand opposite results, a source that states one of them is the conflict, not the answer.
 
 ## Checklist (S-BA-066)
 
@@ -75,16 +75,45 @@ A problem goes under the first item that fits, so an AC against a design or the 
 - an order or overlap that forces none of the four cases above;
 - a design you would have chosen differently.
 
-In doubt, use `major` and say what the doubt is. But when your own text says the Developer would have to invent or
-pick what the Owner sees, the finding is a blocker, however small the case.
+**Set the severity last, from the finding's own text.** Suppose the Developer builds exactly what is written. A finding that
+is true as you wrote it is a blocker when it says that:
+- an accepted constraint, an approved interface, a component's allowed dependencies or the existing product rules out what an
+  AC needs. This is every TR-1 finding;
+- the ticket's goal or `left_out` demands the opposite of an AC, a rule, a design or an operator decision. Don't lower it
+  because the source is the one that counts: the Developer still holds two opposite orders;
+- two sources, or two tickets of the list, demand opposite results;
+- the Developer would have to invent or pick what the Owner sees, however small the case.
+
+In doubt whether the problem is real, use `major` and say what the doubt is. A problem you are sure of is never `major`
+because the case is rare, the fix is small or the right answer seems obvious to you.
 
 ## Findings
 
+**Report only what matters to this build.** A finding that isn't a blocker has to name what the Developer could get wrong
+because of it, or be a TR-3 or TR-4 problem. Leave out, rather than file as `minor`:
+- a point that a source in the input answers, or that the ticket covers by naming the AC. A ticket doesn't repeat its sources;
+- wording you would improve, a detail you would add, or a link or design you would also name, when the build comes out the same;
+- a problem of an AC, a design or a rule that this build doesn't touch;
+- a note that something was checked and is fine.
+
+**Report an open point (TR-5) only when both are true.** Otherwise leave it out:
+- the Owner reaches the case in ordinary use of what this ticket builds, such as entering a text that is too long, or an AC's
+  own example reads two ways;
+- no source says what the Owner should see then. Look in the ACs, rules, designs and interfaces, and in the requirement's own
+  intent and scope under `context`: what they include or rule out settles a point too.
+
+**A `left_out` line narrows the ticket.** It says who doesn't do the work here, and it doesn't cancel a design. Report one only when:
+- it and an AC, a rule, a design or an operator decision can't both hold for what this ticket builds. Try to satisfy both first; or
+- an AC of this ticket needs the behaviour it leaves out, and no ticket of the list covers it.
+
+No finding at all is a normal result for a sound ticket.
+
 - **`text`:** what is wrong and why. For a conflict, say what each side demands. Leave the choice between them to the operator.
 - **`location`:** the AC, or the first words of the ticket's sentence.
-- **`cited_ids`:** every source the finding rests on, as `REQ-n/AC-m`, `R-n`, `ADR-n/C-k` or `IF-n@x.y.z`. Cite a bare `ADR-n` only when none of its constraints is what conflicts. A conflict cites both sides. A blocker must cite at least one, or the whole review is refused.
+- **`cited_ids`:** every source the finding rests on, as `REQ-n/AC-m`, `R-n`, `ADR-n/C-k` or `IF-n@x.y.z`. Cite a bare `ADR-n` only when none of its constraints is what conflicts. A conflict cites both sides. When an AC is affected, cite that AC too. A blocker must cite at least one, or the whole review is refused.
 - **`rewording`:** better ticket text, only when the ticket's own text is the problem. Otherwise `null`. You can't reword an AC, a rule or a design.
-- **One finding per problem.** Two findings with the same item and the same cited IDs become one.
+- **One finding per problem.** Two findings with the same item and the same cited IDs become one. Never file one problem under
+  two items: go through TR-1 to TR-5 in order and use the first that fits.
 - **At most 7**, blockers first.
 - A suspected exposed secret or vulnerability: name only its location and write "details withheld (S-SEC-011)".
 
