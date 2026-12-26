@@ -1,5 +1,6 @@
 """The ticket review's evals (S-GEN-045, S-BA-067): the slot plans, a task's rules and validity check, the ticket the live
 review reads, the matching and the totals."""
+import argparse
 import copy
 import json
 import os
@@ -19,7 +20,7 @@ from eval_aggregate import aggregate_counts, summary_counts
 from eval_plan import input_files
 from eval_task import load_task
 from prepare_agent import CONTRACTS, build_prompt, cli_schema
-from seed_task import SLOT_PLANS, slot_entry, slot_plan
+from seed_task import SLOT_PLANS, reviewer_ticket_task, slot_entry, slot_plan
 from test_eval import product_repo, write
 from test_review_selection import base_files
 from ticket_review_task import SIBLINGS, TICKET, issue_files
@@ -427,7 +428,7 @@ class Seeding(unittest.TestCase):
 
     def output(self, **over):
         t = task()
-        return {"schema_version": 1, "agent": "seeder-reviewer-ticket", "summary": "s",
+        return {"schema_version": 1, "agent": "seeder-reviewer-ticket", "summary": "s", "open_point": None,
                 **{k: t[k] for k in ("kind", "ticket", "siblings", "decisions", "overlay", "spec")}, **over}
 
     def test_request_and_assemble(self):
@@ -448,6 +449,23 @@ class Seeding(unittest.TestCase):
                        "--out", path("t.json"), "--result", path("res.json"))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(load_task(path("t.json"), TASK_SCHEMA)["split"], "hidden")
+
+    def test_an_open_point_comes_with_its_check(self):
+        args = argparse.Namespace(set="promotion", base_sha="a" * 40, run_id="1-1", staff_sha="b" * 40, model="m")
+        check = {"outcomes": [{"owner_sees": x, "closest": "REQ-001/AC-001", "why_open": "silent"} for x in ("a message", "nothing")]}
+        with open(SEEDER_SCHEMA, encoding="utf-8") as fh:
+            valid = Draft202012Validator(json.load(fh))
+        self.assertTrue(list(valid.iter_errors(self.output(open_point={"outcomes": check["outcomes"][:1]}))))      # one outcome is no choice
+        for classification in ("missing", "ambiguous"):
+            gap = defect("TR-5", classification, cites=["REQ-001/AC-001"], terms=["longest name"])
+            out = self.output(spec=task(planted=gap)["spec"])
+            with self.subTest(classification), self.assertRaises(HarnessError) as err:
+                reviewer_ticket_task(out, args)
+            self.assertEqual(err.exception.reason, "schema_invalid")
+            out["open_point"] = check
+            self.assertEqual(list(valid.iter_errors(out)), [])
+            self.assertNotIn("open_point", reviewer_ticket_task(out, args))
+        reviewer_ticket_task(self.output(), args)                                           # any other defect needs none
 
     def test_the_seeders_schema_and_prompt(self):
         with open(SEEDER_SCHEMA, encoding="utf-8") as fh:
