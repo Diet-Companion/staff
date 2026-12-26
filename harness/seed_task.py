@@ -244,6 +244,9 @@ def qa_task(out, args):
 
 
 def reviewer_ticket_task(out, args):
+    defect = out["spec"]["defect"]
+    if defect and defect["classification"] in ("missing", "ambiguous") and not out["open_point"]:
+        raise HarnessError("schema_invalid", "an open point needs its check in open_point")
     task = {"version": 1, "id": opaque_id(), "agent": "reviewer-ticket", "set": args.set, "kind": out["kind"],
             "base_sha": args.base_sha,
             "seeding": {"run_id": args.run_id, "staff_sha": args.staff_sha, "model": args.model,

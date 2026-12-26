@@ -14,7 +14,8 @@
     "siblings",
     "decisions",
     "overlay",
-    "spec"
+    "spec",
+    "open_point"
   ],
   "properties": {
     "schema_version": {
@@ -164,6 +165,57 @@
           "description": "The declaration that no defect was planted (S-GEN-067)."
         }
       }
+    },
+    "open_point": {
+      "description": "Only for a `missing` or `ambiguous` defect: the check that no source and no code settles it. Not stored.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "outcomes"
+          ],
+          "properties": {
+            "outcomes": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "owner_sees",
+                  "closest",
+                  "why_open"
+                ],
+                "properties": {
+                  "owner_sees": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300,
+                    "description": "One possible outcome, as the Owner sees it."
+                  },
+                  "closest": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 600,
+                    "description": "The sources, by ID, and the existing code that come closest to ruling it out, taken together."
+                  },
+                  "why_open": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 600,
+                    "description": "Why they don't rule it out."
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "$defs": {
