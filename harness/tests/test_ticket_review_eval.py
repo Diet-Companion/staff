@@ -380,6 +380,23 @@ class Score(unittest.TestCase):
                 self.assertEqual((r["counts"]["recall"], r["breaches"], r["success"]), ([0, 1], breaches, False))
         self.assertEqual(E.score(task("clean"), {}, None)["counts"]["sound_ticket_blocked"], [0, 0])
 
+    def test_token_totals(self):
+        def one(n, split, **tokens):
+            record = {"status": "crashed", "validation": {"ok": False, "reason": "claude_timeout"}, "cost_usd": 0.1, **tokens}
+            return E.score(task(id=f"{n:012d}", set="golden", split=split), record, None)
+        counts = {"tokens_in": 3410, "tokens_out": 200, "tokens_cache_read": 3000, "tokens_cache_write": 400}
+        def total(*results):
+            return aggregate_counts(list(results), "s", "reviewer-ticket", "a" * 40, "m")
+        agg = total(one(1, "visible", **counts), one(2, "hidden", **counts))
+        self.assertEqual(agg["tokens"], {"tokens_in": 6820, "tokens_out": 400, "tokens_cache_read": 6000, "tokens_cache_write": 800, "results": 2})
+        self.assertIn("Tokens: 6,820 in (6,000 read from cache, 800 written to it), 400 out.", summary_counts(agg))
+        self.assertNotIn("tokens", json.dumps(agg["by_split"]))                             # never per split
+        agg = total(one(1, "visible", **counts), one(2, "hidden"))                          # one record from an older harness
+        self.assertIn("200 out (1 of 2 results have counts).", summary_counts(agg))
+        agg = total(one(1, "visible"), one(2, "hidden"))
+        self.assertEqual((agg["tokens"]["tokens_in"], agg["tokens"]["results"]), (None, 0))
+        self.assertNotIn("Tokens:", summary_counts(agg))
+
     def test_totals(self):
         def one(kind, n, split, *findings):
             return self.score(task(kind, id=f"{n:012d}", set="golden", split=split), *findings)

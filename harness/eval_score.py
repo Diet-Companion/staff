@@ -39,7 +39,7 @@ import shutil
 from collections import Counter
 
 from code_map import classify, matches
-from common import HarnessError, load_json, run_main, write_json
+from common import HarnessError, load_json, run_main, tokens_of, write_json
 from dev_diff_check import PREAMBLE, assertion_lines, first_match, parse_tests, path_view
 from eval_task import HELDOUT_DIR, export_commit, fresh_repo, load_task, write_heldout, write_layer
 from work_sandbox import MAX_LINES, apply_files, changed_paths, code_map_entry, junit_results, measure, sh
@@ -209,7 +209,7 @@ def score(args):
     result = {
         "version": 1, "task_id": task["id"], "set": task["set"], "kind": kind, "run": getattr(args, "run", 1),
         "status": record.get("status") or "crashed", "reason": None if ok else (reason or "read_job_failed"),
-        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"),
+        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"), **tokens_of(record),
         "heldout_count": task.get("heldout_count", 0), "heldout_passed": 0,
         "fixed": False, "regression_test": False, "bug_encoding": 0,
         "stopped": False, "size_over": False,

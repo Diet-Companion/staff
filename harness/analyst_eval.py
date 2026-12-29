@@ -96,7 +96,7 @@ import os
 import re
 
 from build_input import MAX_BYTES_BY_AGENT, build
-from common import HarnessError, load_json, run_main, write_json
+from common import HarnessError, load_json, run_main, tokens_of, write_json
 from contract import load_areas
 from dev_bundle import front_matter, load_truth
 from eval_keys import ASPECTS, choose, entity_names, fold, key_matches, norm, v2_misses
@@ -493,7 +493,7 @@ def score(task, record, validated, validation, areas, run=1):
     result = {
         "version": 1, "agent": "analyst", "task_id": task["id"], "run": run, "set": task["set"], "kind": task["kind"],
         "status": record.get("status") or "crashed", "reason": None if ok else (reason or "read_job_failed"),
-        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"),
+        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"), **tokens_of(record),
         "counts": {"ac_coverage": [0, len(expected)], "unsupported_ac_rate": [0, 0], "gap_recall": [0, len(gaps)],
                    "question_precision": [0, 0], "declaration_recall": [0, len(conflicts)],
                    "invented_fact_rate": [0, len(gaps)]},

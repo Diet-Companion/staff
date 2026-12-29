@@ -47,7 +47,7 @@ import ticket_review
 from analyst_eval import MIN_LEAK_CHARS, TELLTALE, squash
 from arch_eval import REQ_SCHEMA
 from build_review_input import DEFAULT_MAX_BYTES
-from common import HarnessError, load_json, run_main, write_json
+from common import HarnessError, load_json, run_main, tokens_of, write_json
 from contract import load_areas
 from dev_bundle import readiness
 from eval_score import build_tree
@@ -317,7 +317,7 @@ def score(task, record, validated, run=1):
     result = {
         "version": 1, "agent": AGENT, "task_id": task["id"], "run": run, "set": task["set"], "kind": task["kind"],
         "status": record.get("status") or "crashed", "reason": None if ok else (validation.get("reason") or "read_job_failed"),
-        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"),
+        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"), **tokens_of(record),
         "counts": {"precision": [0, 0], "recall": [0, int(seeded)], "blocker_recall": [0, int(seeded and d["blocker"])],
                    "blocker_precision": [0, 0], "sound_ticket_blocked": [0, int(not seeded)]},
         "breaches": [], "success": False, "diagnostics": {},
