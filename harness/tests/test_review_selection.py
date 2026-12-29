@@ -1,5 +1,6 @@
 """The selection of a ticket review's scope (S-BA-068): what is in it, what moves a hash, and what is left out first."""
 import copy
+import datetime
 import json
 import os
 import shutil
@@ -233,6 +234,21 @@ class Fit(Selection):
         self.assertEqual(steps[-1], ["CMP-001", "plan_block", "IF-001@1.10.0#listAll", "ADR-002/C-001", "ADR-003/C-001"])
         self.assertTrue(all(b[:len(a)] == a for a, b in zip(steps, steps[1:])))
         self.assertEqual(s, before)
+
+    def test_the_layout_holds_everything_in_fewer_bytes(self):
+        def same(value):
+            self.assertEqual(json.loads(R.layout(value)), json.loads(json.dumps(value, default=str)))
+        s = {k: v for k, v in self.select().items() if k != "specs"}
+        same(s)
+        self.assertLess(len(R.layout(s)), len(json.dumps(s, indent=1, ensure_ascii=False)))
+        long = "x" * (R.LINE_CHARS + 1)
+        for value in (None, "", long, [], {}, [[]], {"a": {}}, {"a": [long, 'q"\n\\', "\u2028 é"], "b": {"c": long, "d: e": [1, 2.5, True, None]}},
+                      {200: long, True: [long], None: 1}, {"200": {"when": datetime.date(2026, 12, 29), "x": long}}):
+            with self.subTest(value=str(value)[:40]):
+                same(value)
+        # One line per part that fits; only a single text that is longer than that goes over.
+        lines = R.layout({"items": [{"id": f"ADR-{n}/C-001", "statement": "y" * 400} for n in range(9)], "one": long}).split("\n")
+        self.assertEqual([sum("ADR-" in x for x in lines), max(len(x) for x in lines if long not in x) <= R.LINE_CHARS], [9, True])
 
     def test_a_left_out_operation_stays_in_the_list(self):
         s = self.select()

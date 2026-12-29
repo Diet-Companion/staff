@@ -53,7 +53,7 @@ MAX_CITED_ISSUES = 5
 
 
 def text_of(data):
-    return json.dumps(data, indent=1, ensure_ascii=False, default=str) + "\n"
+    return selection.layout(data) + "\n"
 
 
 def size(data):
