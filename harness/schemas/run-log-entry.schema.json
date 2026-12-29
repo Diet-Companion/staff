@@ -78,6 +78,19 @@
         "output_refs": { "type": "array", "items": { "$ref": "#/$defs/url" }, "maxItems": 50 },
         "comment_urls": { "type": "array", "items": { "$ref": "#/$defs/url" }, "maxItems": 50 },
         "cost_usd": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
+        "tokens_in": {
+          "description": "S-GEN-029: all input tokens of the run, over every model it used, cache reads and writes included. The token fields come from the CLI's own totals, never from model output. Optional: records from older harness pins don't carry them. null when the CLI reported none.",
+          "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }]
+        },
+        "tokens_out": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }] },
+        "tokens_cache_read": {
+          "description": "The part of tokens_in read from the prompt cache.",
+          "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }]
+        },
+        "tokens_cache_write": {
+          "description": "The part of tokens_in written to the prompt cache.",
+          "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }]
+        },
         "num_turns": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 0 }] },
         "duration_s": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
         "created_at": { "$ref": "#/$defs/timestamp" },

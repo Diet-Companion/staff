@@ -40,7 +40,7 @@ import re
 
 import handoff
 import refusal_map
-from common import OUTPUT_REFUSALS, HarnessError, load_json, run_main, write_json
+from common import OUTPUT_REFUSALS, TOKEN_FIELDS, HarnessError, load_json, run_main, tokens_of, write_json
 
 # Run status per S-GEN-029.
 STATUS_BY_REASON = {
@@ -275,6 +275,7 @@ def build(args, now=None):
         "output_refs": [],
         "comment_urls": [],
         "cost_usd": result.get("cost_usd"),
+        **tokens_of(result),
         "num_turns": result.get("num_turns"),
         "duration_s": round(duration_ms / 1000, 1) if isinstance(duration_ms, (int, float)) else None,
         "created_at": iso(now),
@@ -341,7 +342,7 @@ def main():
         record = build(args)
         write_json(args.out, record)
         print(json.dumps({k: record.get(k) for k in ("run_id", "status", "outcome", "refusal_codes", "cost_usd", "num_turns",
-                                                     "ended_at")}))
+                                                     *TOKEN_FIELDS, "ended_at")}))
     elif args.cmd == "seal":
         seal(args.record, args.public_key, args.github_output)
     else:

@@ -8,7 +8,7 @@ from helpers import SCHEMA, fixture, load, run_cli
 
 from common import HarnessError
 from validate_output import (check_analyst_keys, check_harness, check_run, check_schema, extract, normalise_analyst,
-                             product_glossary, turn_limit)
+                             metrics, product_glossary, turn_limit)
 
 AREAS = ["orders", "billing"]
 
@@ -81,6 +81,24 @@ class ValidateTest(unittest.TestCase):
         self.assertReason("usage_limit", check_run, spent, 3.0)  # the account ran out: no agent output to judge
         self.assertReason("model_error", check_run, dict(spent, total_cost_usd=0.2), 3.0)  # model text: never read
         self.assertReason("envelope_invalid", check_run, {"type": "assistant"}, 3.0)
+
+    def test_token_counts(self):
+        def model(i, o, r, w):
+            return {"inputTokens": i, "outputTokens": o, "cacheReadInputTokens": r, "cacheCreationInputTokens": w, "costUSD": 0.1}
+        def tokens(**over):
+            m = metrics(envelope(**over))
+            return m["tokens_in"], m["tokens_out"], m["tokens_cache_read"], m["tokens_cache_write"]
+        # tokens_in is the whole input, cached or not, over every model the run used.
+        self.assertEqual(tokens(modelUsage={"a": model(10, 200, 3000, 400)}), (3410, 200, 3000, 400))
+        self.assertEqual(tokens(modelUsage={"a": model(10, 200, 3000, 400), "b": model(5, 1, 0, 0)}), (3415, 201, 3000, 400))
+        # Never a part of the total: none at all when a count is missing or isn't a whole number.
+        none = (None,) * 4
+        for usage in (None, {}, [], {"a": None}, {"a": {}}, {"a": model(1, 2, 3, None)}, {"a": model(1, 2, 3, -4)},
+                      {"a": model(1, 2.5, 3, 4)}, {"a": model(1, True, 3, 4)}, {"a": model(1, 2, 3, 4), "b": {"inputTokens": 1}}):
+            with self.subTest(usage=usage):
+                self.assertEqual(tokens(modelUsage=usage), none)
+        self.assertEqual(tokens(), none)
+        self.assertEqual(tokens(result='{"modelUsage": {"a": {"inputTokens": 1}}}'), none)   # model text: never read
 
     def test_prose_or_missing_output(self):
         self.assertReason("output_not_json", extract, envelope(result="I will post the questions now."))

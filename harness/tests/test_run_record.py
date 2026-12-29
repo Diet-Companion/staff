@@ -130,6 +130,23 @@ class RunRecordTest(unittest.TestCase):
         _, rec = self.write("--result", self.result_file(ok=False, reason="schema_invalid"), "--reason", "claude_failed")
         self.assertEqual(rec["refusal_codes"], [])
 
+    def test_token_counts_fit_the_ledger_schema(self):
+        import append_run_log
+        keys = ("tokens_in", "tokens_out", "tokens_cache_read", "tokens_cache_write")
+        for given, want in ((dict(zip(keys, (3410, 200, 3000, 400))), (3410, 200, 3000, 400)), ({}, (None,) * 4)):
+            with self.subTest(given=given):
+                result = os.path.join(tempfile.mkdtemp(), "result.json")
+                with open(result, "w") as fh:
+                    json.dump({"ok": True, "cost_usd": 0.4, "num_turns": 6, "duration_ms": 42000, **given}, fh)
+                _, rec = self.write("--input", fixture("comments.json"), "--result", result,
+                                    "--validated", fixture("output-drafts.json"))
+                self.assertEqual(tuple(rec[k] for k in keys), want)
+                entry = dict(rec, log_version=1, logged_at="2026-12-07T12:00:00Z")
+                self.assertIsNone(append_run_log.schema_error(entry))
+                self.assertIsNotNone(append_run_log.schema_error(dict(entry, tokens_in=-1)))
+                older = {k: v for k, v in entry.items() if k not in keys}      # a record from an older harness pin
+                self.assertIsNone(append_run_log.schema_error(older))
+
     def test_reviewer_findings_fit_the_ledger_schema(self):
         # A finding ID holds `|`, and an architecture location key holds `[` and `]`: neither fits a ledger role ID,
         # so the record keeps the checklist ID and a hash of the ID, and the record must pass the ledger schema.

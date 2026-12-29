@@ -21,7 +21,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from code_map import FLAGGED, classify, forbidden
-from common import HarnessError, current_version, load_json, run_main, write_json
+from common import TOKEN_FIELDS, HarnessError, current_version, load_json, run_main, write_json
 from contract import load_areas
 from dev_bundle import live_acs, load_truth
 from key_check import check_keys, glossary_terms
@@ -33,9 +33,23 @@ from workspace import fill
 SUBTYPE_REASONS = {"error_max_turns": "max_turns", "error_max_budget_usd": "budget_exceeded"}
 
 
+def token_counts(env):
+    """The run's token counts, from the CLI's own totals per model (`modelUsage`), which its cost is computed from. All
+    None unless every model's four counts are whole numbers: a part of the total would pass for all of it."""
+    keys = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+    models = env.get("modelUsage")
+    rows = [[m.get(k) for k in keys] if isinstance(m, dict) else [None] for m in models.values()] \
+        if isinstance(models, dict) else []
+    if not rows or not all(type(v) is int and v >= 0 for row in rows for v in row):
+        return dict.fromkeys(TOKEN_FIELDS)
+    uncached, out, read, write = (sum(col) for col in zip(*rows))
+    return dict(zip(TOKEN_FIELDS, (uncached + read + write, out, read, write)))
+
+
 def metrics(env):
     return {
         "cost_usd": env.get("total_cost_usd"),
+        **token_counts(env),
         "num_turns": env.get("num_turns"),
         "duration_ms": env.get("duration_ms"),
         "subtype": env.get("subtype") if re.fullmatch(r"[a-z_]{1,64}", str(env.get("subtype"))) else None,

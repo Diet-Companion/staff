@@ -63,6 +63,16 @@ REASONS = {
 }
 
 
+# A run's token counts (S-GEN-029), summed over the models the run used. tokens_in is the whole input, so it includes
+# the two cache counts: tokens read from the prompt cache, and tokens written to it. Each is priced differently.
+TOKEN_FIELDS = ("tokens_in", "tokens_out", "tokens_cache_read", "tokens_cache_write")
+
+
+def tokens_of(record):
+    """The token fields of a validation result or run record; None for one it lacks (older records, no envelope)."""
+    return {k: record.get(k) for k in TOKEN_FIELDS}
+
+
 # The reasons with which validate_output.py refuses the model's output itself: the whole-output
 # harness refusals of S-GEN-029 (`refusal_codes`; the run ends `crashed`). Not refusals: the run
 # checks on the CLI envelope (envelope_invalid, cost_unknown, cost_cap, max_turns, budget_exceeded,

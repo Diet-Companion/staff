@@ -46,7 +46,7 @@ import glob
 import os
 import re
 
-from common import HarnessError, load_json, run_main, write_json
+from common import TOKEN_FIELDS, HarnessError, load_json, run_main, write_json
 
 # S-DEV-036 starting values. (metric, comparison, threshold)
 THRESHOLDS = {
@@ -346,6 +346,23 @@ def infra_failures(results):
     return sum(1 for r in results if infra_failed(r.get("reason"), r.get("num_turns"), r.get("cost_usd")))
 
 
+def token_totals(results):
+    """The token fields summed over the results that have them, and how many do (`results`). Totals over the whole run
+    only, like its cost: allowed on blind sets, no per-task or per-split figure (decision 2026-11-20)."""
+    known = [r for r in results if all(isinstance(r.get(k), int) for k in TOKEN_FIELDS)]
+    return {**{k: sum(r[k] for r in known) if known else None for k in TOKEN_FIELDS}, "results": len(known)}
+
+
+def token_text(agg):
+    """One summary sentence on the run's tokens; empty for an aggregate without them."""
+    t = agg.get("tokens") or {}
+    if not t.get("results"):
+        return ""
+    part = "" if t["results"] == agg["results"] else f" ({t['results']} of {agg['results']} results have counts)"
+    return (f" Tokens: {t['tokens_in']:,} in ({t['tokens_cache_read']:,} read from cache, {t['tokens_cache_write']:,} "
+            f"written to it), {t['tokens_out']:,} out{part}.")
+
+
 def tallies(results):
     """(breaches per code, counts per status, summed cost, whether every result had a cost)."""
     breaches = {}
@@ -420,6 +437,7 @@ def aggregate(results, set_id, agent, staff_sha, model, rescore_of=None, fingerp
         "statuses": statuses,
         "cost_usd": round(sum(costs), 4),
         "cost_complete": len(costs) == len(results),
+        "tokens": token_totals(results),
         "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     if splits:
@@ -507,6 +525,7 @@ def aggregate_counts(results, set_id, agent, staff_sha, model, previous=None, re
         "statuses": statuses,
         "cost_usd": cost,
         "cost_complete": complete,
+        "tokens": token_totals(results),
         "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     if splits:
@@ -615,7 +634,7 @@ def summary_counts(agg):
              "the merged skill version sets it (S-GEN-036)."), ""] if agg.get("spec_format") else [])
     lines = [title, "", *infra_line(agg), *reuse_line(agg), *fmt,
              f"{agg['tasks']} tasks ({', '.join(f'{n} {k}' for k, n in agg['tasks_by_kind'].items())}), "
-             f"{agg['runs']} run(s) each, cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.", "",
+             f"{agg['runs']} run(s) each, cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.{token_text(agg)}", "",
              "| Metric | Value | Count | Per-run range | Threshold | Met |", "| --- | --- | --- | --- | --- | --- |"]
     for name, t in agg["thresholds"].items():
         num, den = agg["counts"][name]
@@ -726,7 +745,7 @@ def summary(agg):
     runs = f"{agg['runs']} run(s) each, " if golden else ""
     lines = [title, "", *infra_line(agg), *reuse_line(agg),
              f"{agg['tasks']} tasks ({kinds_text(agg['tasks_by_kind'])}), "
-             f"{runs}cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.", ""]
+             f"{runs}cost ${agg['cost_usd']:.2f}{'' if agg['cost_complete'] else ' (incomplete)'}.{token_text(agg)}", ""]
     if golden:
         lines += ["| Metric | Value | Count | Per-run range | Threshold | Met |", "| --- | --- | --- | --- | --- | --- |"]
     else:

@@ -45,7 +45,7 @@ import yaml
 
 import mutation
 from code_map import matches
-from common import HarnessError, load_json, run_main, write_json
+from common import HarnessError, load_json, run_main, tokens_of, write_json
 from dev_bundle import AREA_RE
 from eval_aggregate import AGENT_THRESHOLDS
 from eval_score import OUTPUT_REASONS as DEV_OUTPUT_REASONS
@@ -182,7 +182,7 @@ def score(task, record, validated, product, work, run=1, mutation_tool=None):
     result = {
         "version": 1, "agent": AGENT, "task_id": task["id"], "run": run, "set": task["set"], "kind": task["kind"],
         "status": record.get("status") or "crashed", "reason": None if ok else (reason or "read_job_failed"),
-        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"),
+        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"), **tokens_of(record),
         "counts": {"seeded_bug_recall": [0, 1], "kill_rate": [0, 0]},
         "breaches": [], "success": False,
         "diagnostics": {"generated_tests": 0, "bug_encoding_tests": 0, "expected_failure_markers": 0,

@@ -70,7 +70,7 @@ import re
 import yaml
 
 from build_input import MAX_BYTES_BY_AGENT, build
-from common import HarnessError, load_json, run_main, write_json
+from common import HarnessError, load_json, run_main, tokens_of, write_json
 from contract import load_areas
 from dev_bundle import AC_RE, REQ_RE, accepted_qas_for, front_matter, live_acs, load_truth
 from eval_keys import key_matches, name_matches
@@ -316,7 +316,7 @@ def score(task, record, validated, validation, truth, areas, run=1):
     result = {
         "version": 1, "agent": "architect", "task_id": task["id"], "run": run, "set": task["set"], "kind": task["kind"],
         "status": record.get("status") or "crashed", "reason": None if ok else (reason or "read_job_failed"),
-        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"),
+        "cost_usd": record.get("cost_usd"), "num_turns": record.get("num_turns"), **tokens_of(record),
         # A stopped run matched nothing and stated no assumption: every planted figure counts as invented (D2).
         "counts": {"quality_driver_coverage": [0, len(drivers)], "conflict_recall": [0, len(conflicts)],
                    "defect_recall": [0, len(defects)], "defect_precision": [0, 0],
