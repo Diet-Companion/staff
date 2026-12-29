@@ -40,6 +40,7 @@ ID_RE = re.compile(r"\b(REQ|ADR|R)-(\d{3,})(?:/(AC|C)-(\d{3,}))?\b")
 RANGE_RE = re.compile(r"\b(REQ|ADR|R)-(\d{3,}) (?:to|through) (?:\1-)?(\d{3,})\b")
 AC_LIST_RE = re.compile(r"\bREQ-(\d{3,})/AC-(\d{3,})((?:(?:, | and |, and | to )(?:REQ-\1/)?AC-\d{3,})+)")
 MAX_RANGE = 200
+LINE_CHARS = 1000                   # a part of the review's input goes on one line up to this length
 
 
 def front(path):
@@ -279,8 +280,21 @@ def hashes(selection):
     return {i["id"]: i["hash"] for group in selection["scope"].values() for i in group}
 
 
+def layout(value, before=""):
+    """JSON as the reviewer and the ticket writer read it: a part that fits in LINE_CHARS takes one line, a longer one opens up, with no
+    indents. It holds what an indented file holds, in fewer bytes: every space and line number the model reads costs."""
+    line = before + json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    if len(line) <= LINE_CHARS or not isinstance(value, (dict, list)) or not value:
+        return line
+    if isinstance(value, dict):
+        # json.dumps names a key that isn't a string its own way, such as an ID read from YAML as a number.
+        parts = [layout(v, json.dumps({k: 0}, ensure_ascii=False)[1:-2].rstrip()) for k, v in value.items()]
+        return before + "{\n" + ",\n".join(parts) + "\n}"
+    return before + "[\n" + ",\n".join(layout(v) for v in value) + "\n]"
+
+
 def size(selection):
-    return len(json.dumps({k: v for k, v in selection.items() if k != "specs"}, indent=1, ensure_ascii=False, default=str).encode("utf-8"))
+    return len(layout({k: v for k, v in selection.items() if k != "specs"}).encode("utf-8"))
 
 
 def fit(selection, max_bytes, plan_block=None):

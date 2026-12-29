@@ -190,7 +190,7 @@ class Check(unittest.TestCase):
             return task(siblings=[SIBLING], planted=planted)
 
         # The caps cut, one after the other: the component and the list, a linked operation, the constraint of an ADR out of scope.
-        context, operation, constraint = 6000, 5200, 5050
+        context, operation, constraint = 4300, 3700, 3620
         order = with_list(defect("TR-3", "order", blocker=False, cites=[], sibling=0))
         component = with_list(defect("TR-1", "component", cites=["REQ-001/AC-001"], terms=["the store"]))
         interface = with_list(defect("TR-1", "interface", cites=["REQ-001/AC-001"], terms=["a week"]))
